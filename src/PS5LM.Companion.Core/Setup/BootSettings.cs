@@ -241,9 +241,10 @@ public static class BootSettings
     }
 
     /// <summary>
-    /// How the stored OnionHEN treats kstuff. A slot revision wins. A <c>local/onionhen</c> slot with no revision
-    /// uses the pin when this run uploaded it or the stored ELF hashes to the pin, and otherwise assumes v0.9.x
-    /// so a console that has not been updated still gets the bundled-kstuff switch.
+    /// How the stored OnionHEN treats kstuff. A stored ELF that hashes to the pin, or an upload in this run,
+    /// follows the manifest: slot metadata can lag behind an FTP replace. Otherwise a slot revision wins.
+    /// A <c>local/onionhen</c> slot with no revision and a hash that does not match the pin is treated as
+    /// v0.9.x so an un-updated console still gets the bundled-kstuff switch.
     /// </summary>
     public static async Task<OnionHenKstuffMode> ResolveOnionHenKstuffModeAsync(
         SetupManifest manifest,
@@ -253,33 +254,38 @@ public static class BootSettings
         CancellationToken cancellationToken,
         bool uploadedPin = false)
     {
+        if (await HashMatchesPinAsync(manifest, onion, services, ftpPort, cancellationToken) || uploadedPin)
+        {
+            return ClassifyManifest(manifest);
+        }
+
         if (onion is not null && TrySlotVersion(onion.Slot, out var slotVersion))
         {
             return ClassifyOnionHen(slotVersion);
         }
 
-        if (uploadedPin)
-        {
-            return ClassifyManifest(manifest);
-        }
+        return onion is null ? ClassifyManifest(manifest) : OnionHenKstuffMode.BundledConfigurable;
+    }
 
+    private static async Task<bool> HashMatchesPinAsync(
+        SetupManifest manifest,
+        ManagedPayload? onion,
+        SetupServices services,
+        int ftpPort,
+        CancellationToken cancellationToken)
+    {
         if (onion is null
             || !await services.Probe.PortOpenAsync(ftpPort, cancellationToken)
             || onion.Path is not { Length: > 0 } path
             || !IsPayloadStoragePath(path))
         {
-            return onion is null ? ClassifyManifest(manifest) : OnionHenKstuffMode.BundledConfigurable;
+            return false;
         }
 
         var remote = await services.Files.ReadBytesAsync(path, MaxOnionHenBytes, cancellationToken);
         var pin = manifest.Payloads.FirstOrDefault(payload => payload.Id.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase));
-        if (remote is not null && pin is not null
-            && string.Equals(Convert.ToHexStringLower(SHA256.HashData(remote)), pin.Sha256, StringComparison.Ordinal))
-        {
-            return ClassifyManifest(manifest);
-        }
-
-        return OnionHenKstuffMode.BundledConfigurable;
+        return remote is not null && pin is not null
+            && string.Equals(Convert.ToHexStringLower(SHA256.HashData(remote)), pin.Sha256, StringComparison.Ordinal);
     }
 
     /// <summary>Classifies a parsed OnionHEN version: v1+ requires external kstuff, v0.9.x reads the switch, older builds ignore it.</summary>

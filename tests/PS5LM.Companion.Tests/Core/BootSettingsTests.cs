@@ -178,6 +178,7 @@ public sealed class BootSettingsTests
         var onion = harness.Stored.Single(item => item.FileName == "onionhen.elf");
         harness.Stored.Remove(onion);
         harness.Stored.Add(new ManagedPayload("repo/onionhen@v0.0.13", "onionhen", onion.FileName, onion.Path));
+        harness.Files.AddFile(onion.Path!, "stale onionhen"u8.ToArray());
         var config = "[app_jailbreak]\nexact_title_ids = PPSA00001\n";
         harness.Files.AddFile(ConfigPath, config);
         await harness.Files.DeleteAsync("/data/OnionHEN/no_kstuff", CancellationToken.None);
@@ -306,11 +307,26 @@ public sealed class BootSettingsTests
         var onion = harness.Stored.Single(item => item.FileName == "onionhen.elf");
         harness.Stored.Remove(onion);
         harness.Stored.Add(onion with { Slot = "repo/onionhen@v0.9.0" });
+        harness.Files.AddFile(onion.Path!, "stale onionhen"u8.ToArray());
         harness.Files.AddFile(ConfigPath, harness.Files.Text(ConfigPath) + "[kstuff]\nautoload=true\n");
 
         var outcome = await Check(harness);
 
         Assert.Equal("onionhen-kstuff", Assert.Single(outcome.Drift).Id);
+    }
+
+    [Fact]
+    public async Task A_stale_repo_slot_whose_elf_matches_the_pin_follows_the_pin()
+    {
+        using var harness = await PreparedAsync();
+        var onion = harness.Stored.Single(item => item.FileName == "onionhen.elf");
+        harness.Stored.Remove(onion);
+        harness.Stored.Add(onion with { Slot = "repo/onionhen@v0.9.0" });
+
+        var outcome = await Check(harness);
+
+        Assert.DoesNotContain(outcome.Drift, item => item.Id == "onionhen-kstuff");
+        Assert.Contains(outcome.Lines, line => line.Message.Contains("does not bundle kstuff", StringComparison.Ordinal));
     }
 
     private static async Task<SetupHarness> PreparedAsync(string? onionHenVersion = null)

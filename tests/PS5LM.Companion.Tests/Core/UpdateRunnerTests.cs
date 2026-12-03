@@ -994,4 +994,23 @@ public sealed class UpdateRunnerTests
         Assert.Equal(noKstuff, harness.Files.Text("/data/OnionHEN/no_kstuff"));
         Assert.DoesNotContain(report.Lines, line => line.Message.Contains("update --settings", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task Upgrading_to_v1_without_stored_kstuff_lite_points_at_setup()
+    {
+        using var harness = await PreparedAsync("v0.9.0");
+        harness.Stored.RemoveAll(item => item.FileName == "kstuff-lite.elf");
+        harness.Autoload = harness.Autoload with
+        {
+            List = harness.Autoload.List.Replace("local/kstuff-lite,!8000,", string.Empty, StringComparison.Ordinal),
+        };
+        harness.PinOnionHen("v1.0.0-beta2");
+        Stale(harness, "onionhen.elf");
+        harness.Events.Clear();
+
+        var report = await Runner(harness).RunAsync(CancellationToken.None);
+
+        Assert.Contains(report.Lines, line => line.Component == "OnionHEN" && line.Status == SetupStatus.Warn && line.Message.Contains("Run setup", StringComparison.Ordinal));
+        Assert.DoesNotContain(report.Lines, line => line.Message.Contains("update --settings", StringComparison.Ordinal));
+    }
 }

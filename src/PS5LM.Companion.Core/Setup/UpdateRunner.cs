@@ -812,7 +812,13 @@ public sealed class UpdateRunner
             return;
         }
 
-        const string message = "OnionHEN v1.0 or newer does not bundle kstuff. kstuff-lite is not in the autoload list. Run update --settings (or Fix settings on the dashboard) before rebooting.";
+        var kstuff = _manifest.Payloads.FirstOrDefault(payload =>
+            payload.Id.Equals(BootSettings.KstuffPayloadId, StringComparison.OrdinalIgnoreCase));
+        var kstuffStored = kstuff is not null
+            && SetupRunner.FindStored(await _services.Manager.ListPayloadsAsync(cancellationToken), kstuff) is not null;
+        var message = kstuffStored
+            ? "OnionHEN v1.0 or newer does not bundle kstuff. kstuff-lite is not in the autoload list. Run update --settings (or Fix settings on the dashboard) before rebooting."
+            : "OnionHEN v1.0 or newer does not bundle kstuff. kstuff-lite is not stored. Run setup to install it before rebooting.";
         Add("OnionHEN", SetupStatus.Warn, message);
         _settingWarnings.Add(message);
     }

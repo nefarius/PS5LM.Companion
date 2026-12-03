@@ -166,7 +166,18 @@ internal sealed class SetupHarness : IDisposable
 
     public OnionHenKstuffMode OnionHenMode(string? slot = null)
     {
-        slot ??= Stored.FirstOrDefault(item => item.FileName.Equals("onionhen.elf", StringComparison.OrdinalIgnoreCase))?.Slot;
+        var onion = Manifest.Payloads.FirstOrDefault(payload => payload.Id.Equals("onionhen", StringComparison.OrdinalIgnoreCase));
+        var stored = onion is null ? null : SetupRunner.FindStored(Stored, onion)
+            ?? Stored.FirstOrDefault(item => item.FileName.Equals("onionhen.elf", StringComparison.OrdinalIgnoreCase));
+        var path = stored?.Path ?? BootSettings.PayloadStorageRoot + "onionhen.elf";
+        var pin = onion;
+        if (pin is not null && Files.Files.TryGetValue(path, out var remote)
+            && string.Equals(Convert.ToHexStringLower(SHA256.HashData(remote)), pin.Sha256, StringComparison.Ordinal))
+        {
+            return BootSettings.ClassifyManifest(Manifest);
+        }
+
+        slot ??= stored?.Slot;
         if (slot is not null)
         {
             var at = slot.LastIndexOf('@');
@@ -174,15 +185,6 @@ internal sealed class SetupHarness : IDisposable
             {
                 return BootSettings.ClassifyOnionHen(version);
             }
-        }
-
-        var pin = Manifest.Payloads.FirstOrDefault(payload => payload.Id.Equals("onionhen", StringComparison.OrdinalIgnoreCase));
-        var stored = Stored.FirstOrDefault(item => item.FileName.Equals("onionhen.elf", StringComparison.OrdinalIgnoreCase));
-        var path = stored?.Path ?? BootSettings.PayloadStorageRoot + "onionhen.elf";
-        if (pin is not null && Files.Files.TryGetValue(path, out var remote)
-            && string.Equals(Convert.ToHexStringLower(SHA256.HashData(remote)), pin.Sha256, StringComparison.Ordinal))
-        {
-            return BootSettings.ClassifyManifest(Manifest);
         }
 
         return OnionHenKstuffMode.BundledConfigurable;
