@@ -1,18 +1,18 @@
 {
   "payloadManager": {
-    "version": "0.6.3",
+    "version": "0.6.5",
     "minimumVersion": "0.6.0",
-    "fileName": "pldmgr_v0.6.3.elf",
-    "url": "https://github.com/itsPLK/ps5-payload-manager/releases/download/v0.6.3/pldmgr_v0.6.3.elf",
-    "sha256": "2a42054fd9725e1d9595ff4add95abc30e5b49446fcdcb96c06775a376a841c4"
+    "fileName": "pldmgr_v0.6.5.elf",
+    "url": "https://github.com/itsPLK/ps5-payload-manager/releases/download/v0.6.5/pldmgr_v0.6.5.elf",
+    "sha256": "f1ae270dd4dfafba1a8f186f8437d0c0821fa4eaf9a91ddd25846a9da498102d"
   },
   "payloads": [
     {
       "id": "elfldr",
       "name": "elfldr",
-      "version": "v0.27",
-      "url": "https://github.com/ps5-payload-dev/elfldr/releases/download/v0.27/elfldr-ps5.elf",
-      "sha256": "82f6227610172c98bad6efe68219fc93a10027035991f47eb4b75532d023407d",
+      "version": "v0.28",
+      "url": "https://github.com/ps5-payload-dev/elfldr/releases/download/v0.28/elfldr-ps5.elf",
+      "sha256": "66968bae6159d8fb06125fcd43fb99cf64d6bfdf730c70f37a6f5d056ff63458",
       "ready": { "port": 9021 },
       "delayAfterMs": 6000,
       "readyTimeoutSeconds": 20
@@ -79,9 +79,9 @@
     {
       "id": "ps5-web-file-manager",
       "name": "PS5 Web File Manager",
-      "version": "v1.14",
-      "url": "https://github.com/owendswang/ps5-web-file-manager/releases/download/v1.14/web-file-mgr-v1.14.elf",
-      "sha256": "8493c0bd11d77f9cce4b6c93564ffcae7185a5b530ecf856a768519c2514e231",
+      "version": "v1.15",
+      "url": "https://github.com/owendswang/ps5-web-file-manager/releases/download/v1.15/web-file-mgr-v1.15.elf",
+      "sha256": "a3527dff53bfc783b4321ae42a8a691944f8d7ac4246c2a3c46ea31b6dc1d4ff",
       "ready": { "port": 8888 },
       "readyTimeoutSeconds": 30
     }

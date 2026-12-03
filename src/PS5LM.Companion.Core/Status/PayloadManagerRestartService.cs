@@ -47,19 +47,13 @@ public sealed class PayloadManagerRestartService(
                 return new OperationResult(OperationOutcome.Unavailable, "elfldr is not listening, so a new Payload Manager cannot be started. " + PayloadDependencies.ElfldrBootstrap(options.ElfldrPort));
             }
 
-            // Stopping the old manager cannot be undone remotely, so prove elfldr takes a connection first.
+            // Stopping the old manager cannot be undone remotely, so prove elfldr takes a connection first
+            // and the pinned binary is already on disk.
             if (!await recovery.Elfldr.AcceptsAsync(cancellationToken))
             {
                 return new OperationResult(
                     OperationOutcome.Unavailable,
                     "elfldr accepts connections but closes them at once, so it could not start a new Payload Manager. Nothing was stopped. Reboot the console to reset elfldr.");
-            }
-
-            var port = options.PayloadManagerBaseAddress().Port;
-            var stopped = await StopAsync(recovery, port, cancellationToken);
-            if (stopped is not null)
-            {
-                return stopped;
             }
 
             string path;
@@ -69,7 +63,16 @@ public sealed class PayloadManagerRestartService(
             }
             catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException)
             {
-                return new OperationResult(OperationOutcome.Unavailable, $"The old Payload Manager is stopped, but {recovery.Pinned.FileName} could not be fetched: {ex.Message}");
+                return new OperationResult(
+                    OperationOutcome.Unavailable,
+                    $"{recovery.Pinned.FileName} could not be fetched: {ex.Message} Nothing was stopped.");
+            }
+
+            var port = options.PayloadManagerBaseAddress().Port;
+            var stopped = await StopAsync(recovery, port, cancellationToken);
+            if (stopped is not null)
+            {
+                return stopped;
             }
 
             try

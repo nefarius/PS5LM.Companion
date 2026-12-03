@@ -1,0 +1,1 @@
+Derived 2026-12-03 from the 0.6.3 console capture, with `running_version` and `/version` set to 0.6.5 and the two keys `get_config` gained in v0.6.4 (`AUTOLOAD_RETURN_HOME`) and v0.6.5 (`PAYLOAD_API_ENABLED`). The list, process, history, autoload-status and mutating-GET shapes are unchanged from 0.6.3. Refresh from a console after the hardware smoke test if `/get_config` differs.
