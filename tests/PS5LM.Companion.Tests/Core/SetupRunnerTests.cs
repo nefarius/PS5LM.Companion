@@ -37,12 +37,11 @@ public sealed class SetupRunnerTests
         Assert.Equal("<html>dashboard</html>", harness.Files.Text("/data/voidshell/www/index.html"));
         Assert.DoesNotContain("/data/voidshell/www/index.html.part", harness.Files.Files.Keys);
         Assert.Contains("PPSA00001,PPSA99581", harness.Files.Text("/data/OnionHEN/config.ini"));
-        Assert.Contains("[kstuff]\nautoload=false\n", harness.Files.Text("/data/OnionHEN/config.ini"));
-        Assert.Equal(string.Empty, harness.Files.Text("/data/OnionHEN/no_kstuff"));
+        Assert.DoesNotContain("[kstuff]", harness.Files.Text("/data/OnionHEN/config.ini"));
+        Assert.Null(harness.Files.Text("/data/OnionHEN/no_kstuff"));
         Assert.Equal(OnionConfig, harness.Files.Text("/data/OnionHEN/config.ini.bak"));
-        var kstuffCheck = harness.Messages.FindIndex(message => message.Contains("bundled kstuff", StringComparison.Ordinal));
-        var onionLaunch = harness.Messages.FindIndex(message => message.Equals("Launching OnionHEN", StringComparison.Ordinal));
-        Assert.True(kstuffCheck >= 0 && onionLaunch > kstuffCheck);
+        Assert.True(harness.Events.IndexOf("load:kstuff-lite.elf") < harness.Events.IndexOf("load:onionhen.elf"));
+        Assert.Contains(report.Lines, line => line.Component == "OnionHEN kstuff" && line.Message.Contains("does not bundle kstuff", StringComparison.Ordinal));
         Assert.Equal(SetupHarness.ParamV1, harness.Files.Text("/data/homebrew/PPSA99581/sce_sys/param.json"));
         Assert.Equal("PNG", harness.Files.Text("/data/homebrew/PPSA99581/assets/logo.png"));
         Assert.DoesNotContain(harness.Files.Files.Keys, key => key.StartsWith("/data/ps5lm-companion/staging", StringComparison.Ordinal));
@@ -352,11 +351,24 @@ public sealed class SetupRunnerTests
         var report = await harness.Runner(SetupHarness.Options(app: null) with { SkipApp = true }).RunAsync(CancellationToken.None);
 
         Assert.Equal(0, report.ExitCode);
-        Assert.Contains("[kstuff]\nautoload=false\n", harness.Files.Text("/data/OnionHEN/config.ini"));
+        Assert.DoesNotContain("[kstuff]", harness.Files.Text("/data/OnionHEN/config.ini"));
         Assert.DoesNotContain("PPSA99581", harness.Files.Text("/data/OnionHEN/config.ini"));
-        Assert.Equal(string.Empty, harness.Files.Text("/data/OnionHEN/no_kstuff"));
-        Assert.Equal(OnionConfig, harness.Files.Text("/data/OnionHEN/config.ini.bak"));
+        Assert.Null(harness.Files.Text("/data/OnionHEN/no_kstuff"));
+        Assert.Null(harness.Files.Text("/data/OnionHEN/config.ini.bak"));
         Assert.DoesNotContain(harness.Files.Files.Keys, key => key.StartsWith("/data/homebrew", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Skip_app_on_v090_still_switches_off_bundled_kstuff()
+    {
+        using var harness = Ready().PinOnionHen("v0.9.0");
+
+        var report = await harness.Runner(SetupHarness.Options(app: null) with { SkipApp = true }).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.Contains("[kstuff]\nautoload=false\n", harness.Files.Text("/data/OnionHEN/config.ini"));
+        Assert.Equal(string.Empty, harness.Files.Text("/data/OnionHEN/no_kstuff"));
+        Assert.DoesNotContain("PPSA99581", harness.Files.Text("/data/OnionHEN/config.ini"));
     }
 
     [Fact]
@@ -374,7 +386,7 @@ public sealed class SetupRunnerTests
     [Fact]
     public async Task Bundled_kstuff_is_left_alone_when_the_manifest_has_no_kstuff_lite()
     {
-        using var harness = Ready();
+        using var harness = Ready().PinOnionHen("v0.9.0");
         harness.Manifest = harness.Manifest with
         {
             Payloads = harness.Manifest.Payloads.Where(payload => payload.Id != "kstuff-lite").ToList(),
@@ -389,9 +401,48 @@ public sealed class SetupRunnerTests
     }
 
     [Fact]
-    public async Task Missing_onionhen_config_lets_onionhen_create_it_and_then_switches_bundled_kstuff_off()
+    public async Task Fresh_v1_setup_launches_kstuff_lite_before_onionhen_and_does_not_write_the_switch()
     {
         using var harness = SetupHarness.Fresh();
+        harness.VoidShell.SetUp([SetupHarness.TitleId]);
+
+        var report = await harness.Runner(SetupHarness.Options()).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.False(harness.ConfigExistedBeforeOnionLaunch);
+        Assert.Contains("load:kstuff-lite.elf", harness.Events);
+        Assert.Contains("load:onionhen.elf", harness.Events);
+        Assert.Contains("load:shadowmountplus.elf", harness.Events);
+        Assert.DoesNotContain("[kstuff]", harness.Files.Text("/data/OnionHEN/config.ini"));
+        Assert.Null(harness.Files.Text("/data/OnionHEN/no_kstuff"));
+        Assert.Contains("PPSA99581", harness.Files.Text("/data/OnionHEN/config.ini"));
+        Assert.Contains("local/kstuff-lite", harness.Autoload.List, StringComparison.Ordinal);
+        Assert.True(harness.Events.IndexOf("load:kstuff-lite.elf") < harness.Events.IndexOf("load:voidshell.elf"));
+        Assert.True(harness.Events.IndexOf("load:voidshell.elf") < harness.Events.IndexOf("load:onionhen.elf"));
+        KstuffSafety.AssertBoot(harness, report.ExitCode);
+    }
+
+    [Fact]
+    public async Task Prepared_v090_setup_switches_off_bundled_kstuff()
+    {
+        using var harness = Ready().PinOnionHen("v0.9.0");
+
+        var report = await harness.Runner(SetupHarness.Options()).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.Contains("[kstuff]\nautoload=false\n", harness.Files.Text("/data/OnionHEN/config.ini"));
+        Assert.Equal(string.Empty, harness.Files.Text("/data/OnionHEN/no_kstuff"));
+        Assert.Equal(OnionConfig, harness.Files.Text("/data/OnionHEN/config.ini.bak"));
+        var kstuffCheck = harness.Messages.FindIndex(message => message.Contains("bundled kstuff", StringComparison.Ordinal));
+        var onionLaunch = harness.Messages.FindIndex(message => message.Equals("Launching OnionHEN", StringComparison.Ordinal));
+        Assert.True(kstuffCheck >= 0 && onionLaunch > kstuffCheck);
+        KstuffSafety.AssertBoot(harness, report.ExitCode);
+    }
+
+    [Fact]
+    public async Task Missing_onionhen_config_lets_v090_create_it_and_then_switches_bundled_kstuff_off()
+    {
+        using var harness = SetupHarness.Fresh().PinOnionHen("v0.9.0");
         harness.VoidShell.SetUp([SetupHarness.TitleId]);
 
         var report = await harness.Runner(SetupHarness.Options()).RunAsync(CancellationToken.None);
@@ -443,17 +494,17 @@ public sealed class SetupRunnerTests
 
         Assert.DoesNotContain(harness.Events, e => e is "load:onionhen.elf" or "load:shadowmountplus.elf" or "load:ps5-web-file-manager.elf");
         Assert.Contains("load:ftpsrv.elf", harness.Events);
-        Assert.Contains("[kstuff]\nautoload=false\n", harness.Files.Text("/data/OnionHEN/config.ini"));
+        Assert.DoesNotContain("[kstuff]", harness.Files.Text("/data/OnionHEN/config.ini"));
         var line = Assert.Single(report.Lines, l => l.Component == "Launch");
         Assert.Equal(SetupStatus.Fail, line.Status);
-        Assert.Contains("Bundled kstuff stays off", line.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Bundled kstuff stays off", line.Message, StringComparison.Ordinal);
         Assert.Contains(report.Lines, l => l.Component == "OnionHEN" && l.Status == SetupStatus.Fail && l.Message.Contains("kstuff-lite is not ready", StringComparison.Ordinal));
     }
 
     [Fact]
     public async Task Bundled_kstuff_is_not_edited_when_ftp_is_down()
     {
-        using var harness = Ready();
+        using var harness = Ready().PinOnionHen("v0.9.0");
         harness.LoadFails.Add("ftpsrv.elf");
 
         var report = await harness.Runner(SetupHarness.Options()).RunAsync(CancellationToken.None);
@@ -478,7 +529,7 @@ public sealed class SetupRunnerTests
         var report = await harness.Runner(SetupHarness.Options()).RunAsync(CancellationToken.None);
 
         Assert.DoesNotContain("load:onionhen.elf", harness.Events);
-        Assert.Contains("[kstuff]\nautoload=false\n", harness.Files.Text("/data/OnionHEN/config.ini"));
+        Assert.DoesNotContain("[kstuff]", harness.Files.Text("/data/OnionHEN/config.ini"));
         var line = Assert.Single(report.Lines, l => l.Component == "Launch");
         Assert.Equal(SetupStatus.Fail, line.Status);
         Assert.Contains("did not resolve", line.Message, StringComparison.Ordinal);

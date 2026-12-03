@@ -42,38 +42,47 @@ In a container, mount `/data` so downloads are cached, and pass `--upgrade-paylo
    OnionHEN (25 s), ShadowMountPlus (5 s), PS5 Web File Manager. A longer pause on a payload in the manifest is kept.
    Payload Manager's own countdown (`AUTOLOAD_DELAY`) is raised to 10 s when it is shorter; a longer countdown is left as
    it is. Payload Manager accepts at most 4094 bytes. A longer list, pauses included, is left unchanged and the report says
-   to shorten the existing entries. kstuff-lite is left out of the list, and an existing `local/kstuff-lite` entry is
-   removed, while `/data/OnionHEN/config.ini` does not exist: OnionHEN would otherwise load its bundled copy as well.
-   The entry comes back in the same run once the file exists and `[kstuff] autoload` is false. Plain `update` does not
-   rewrite this list or the countdown. [`update --settings`](update.md#boot-settings) does, on one console or a whole
-   fleet, and leaves a payload that is already running until the next boot. The switch is written before the list, so the
-   two cannot disagree.
+   to shorten the existing entries. On OnionHEN v0.9.x, kstuff-lite is left out of the list, and an existing
+   `local/kstuff-lite` entry is removed, while `/data/OnionHEN/config.ini` does not exist: OnionHEN would otherwise load
+   its bundled copy as well. The entry comes back in the same run once the file exists and `[kstuff] autoload` is false.
+   OnionHEN v1.0 or newer does not bundle kstuff, so kstuff-lite stays in the list on a fresh console too. Plain `update`
+   does not rewrite this list or the countdown. [`update --settings`](update.md#boot-settings) does, on one console or a
+   whole fleet, and leaves a payload that is already running until the next boot. The switch is written before the list,
+   so the two cannot disagree.
 5. Launch what this boot can run safely. elfldr and ftpsrv go first: neither needs kstuff, and ftpsrv is how the config is
    read. If elfldr does not come up, launching stops. Payload Manager sends everything through elfldr and cannot start it.
-   - The config already exists. Bundled kstuff is switched off, then kstuff-lite, VoidShell, OnionHEN and the rest are sent.
-     Anything already running is skipped.
-   - The config does not exist yet and no kstuff is running. This is a fresh console. kstuff-lite is not sent. OnionHEN is,
-     so its bundled kstuff-lite 1.11 (the same build the manifest pins) is the one kstuff for this boot. Setup waits up to
-     60 s for that process and for OnionHEN to create the config, then switches the bundled copy off for later boots and
-     sends VoidShell, ShadowMountPlus and the Web File Manager. VoidShell is not sent unless a kstuff process is up.
-   - kstuff is already running and the config still does not exist. OnionHEN is not sent: it would load a second kstuff.
-     The report says to reboot, then run setup again. The autoload list saved here has no kstuff-lite, so that reboot
-     starts only the bundled copy.
+   The path depends on the stored OnionHEN (slot revision, or SHA-256 of the ELF against the pin when the slot is
+   `local/onionhen`):
+   - OnionHEN v1.0 or newer (the pin). kstuff-lite is sent first, then VoidShell, OnionHEN and the rest. Setup waits up
+     to 60 s for `/data/OnionHEN/config.ini` when FTP is up and the file does not exist yet, so the allow-list edit can
+     succeed on a first run. `[kstuff] autoload` and `/data/OnionHEN/no_kstuff` are not written: v1.x does not read them.
+     OnionHEN is not sent until a kstuff process is up.
+   - OnionHEN v0.9.x, config already exists. Bundled kstuff is switched off, then kstuff-lite, VoidShell, OnionHEN and
+     the rest are sent. Anything already running is skipped.
+   - OnionHEN v0.9.x, config does not exist yet and no kstuff is running. This is a fresh console still on v0.9.0.
+     kstuff-lite is not sent. OnionHEN is, so its bundled kstuff-lite 1.11 is the one kstuff for this boot. Setup waits
+     up to 60 s for that process and for OnionHEN to create the config, then switches the bundled copy off for later
+     boots and sends VoidShell, ShadowMountPlus and the Web File Manager. VoidShell is not sent unless a kstuff process
+     is up.
+   - OnionHEN v0.9.x, kstuff already running and the config still does not exist. OnionHEN is not sent: it would load a
+     second kstuff. The report says to reboot, then run setup again. The autoload list saved here has no kstuff-lite, so
+     that reboot starts only the bundled copy.
    If kstuff-lite did not resolve, or it was sent and did not become ready, OnionHEN and everything after it are not sent.
    A manifest without kstuff-lite does not wait for it. `update` uses the same refusal when it launches a payload: it will
-   not send kstuff-lite while a kstuff process or OnionHEN is already up, and it will not send OnionHEN while a kstuff is
-   running and the bundled copy is not confirmed off. It reads the process list and the config again immediately before
-   each send.
+   not send a second kstuff, and it will not send OnionHEN v1.x unless kstuff is already running. On v0.9.x it will not
+   send OnionHEN while a kstuff is running and the bundled copy is not confirmed off. It reads the process list and the
+   config again immediately before each send.
 6. Place extra files over FTP (VoidShell's `index.html` to `/data/voidshell/www/index.html`). Uploaded as `.part`, then renamed.
    Skipped when the size on the console matches (FTP cannot hash).
-7. Switch off OnionHEN's bundled kstuff, even with `--skip-app`, when the manifest includes kstuff-lite and the payload is
-   stored. On a console whose config already exists, the edit happens after ftpsrv is answering and before OnionHEN is sent.
-   On a fresh console it happens after OnionHEN has created the file. Sets `[kstuff] autoload=false` in
-   `/data/OnionHEN/config.ini` (that is what v0.9.0 reads) and writes an empty `/data/OnionHEN/no_kstuff`, which is what the
-   Toolbox writes alongside the key. The first edit in the run saves `config.ini.bak`; the allow-list edit below does not
-   replace it. Setup does not invent a config. A missing file stays a warning and the autoload list omits kstuff-lite until
-   the file exists. ftpsrv not answering leaves the kstuff-lite entry as it was. `update --settings` and the dashboard's
-   Fix settings do not edit the switch when kstuff-lite is not stored.
+7. Switch off OnionHEN's bundled kstuff, even with `--skip-app`, when the stored OnionHEN is v0.9.x, the manifest includes
+   kstuff-lite and the payload is stored. On a console whose config already exists, the edit happens after ftpsrv is
+   answering and before OnionHEN is sent. On a fresh v0.9.x console it happens after OnionHEN has created the file. Sets
+   `[kstuff] autoload=false` in `/data/OnionHEN/config.ini` (that is what v0.9.0 reads) and writes an empty
+   `/data/OnionHEN/no_kstuff`, which is what the Toolbox writes alongside the key. OnionHEN v1.0 or newer does not bundle
+   kstuff and does not read those keys, so they are left unchanged. The first edit in the run saves `config.ini.bak`; the
+   allow-list edit below does not replace it. Setup does not invent a config. On v0.9.x a missing file stays a warning and
+   the autoload list omits kstuff-lite until the file exists. ftpsrv not answering leaves the kstuff-lite entry as it was.
+   `update --settings` and the dashboard's Fix settings do not edit the switch when kstuff-lite is not stored.
 8. Add the app's title ID to `exact_title_ids` in `[app_jailbreak]` of `/data/OnionHEN/config.ini`, after writing `config.ini.bak`
    when step 7 did not already. A missing file, section or key, or a bracketed list, is only a warning and nothing is changed.
 9. Install the app when it is not already there. A new install is uploaded to `/data/ps5lm-companion/staging/<title>` and renamed
@@ -98,22 +107,32 @@ chain is about a minute.
 | elfldr | 6 s | The new elfldr kills the old one (1 s per attempt) and retries a failed bind of port 9021 every 3 s (`socksrv.c` in ps5-payload-dev/elfldr v0.28). The Y2JB autoloader asks for 4 s after a replacement elfldr. Payload Manager's 5 s `ECONNREFUSED` retry can still run out while that bind retry is in progress, and 3 s was already short enough for kstuff-lite to hit a closed port and be skipped. |
 | kstuff-lite | 8 s | Kernel patching. ShadowMountPlus needs kstuff already active, and OnionHEN gives its own copy up to 15 s before it gives up. |
 | ftpsrv, VoidShell | 3 s | Light services. They do not touch ShellUI, and they are up before OnionHEN, so FTP and the shell still answer if OnionHEN freezes the home screen. The OnionHEN log is `/data/OnionHEN/OnionHEN.log`. |
-| OnionHEN | 25 s | Startup is sequential: private loader on 9020 (up to 10 s), a fixed 3 s sleep, util (up to 15 s), kstuff, daemon (up to 20 s), then the ShellUI injection (`launch_pipeline.c` in aydencharles/onionHEN v0.9.0). A log on [onionHEN#119](https://github.com/aydencharles/onionHEN/issues/119) shows about 13 s from "Activating toolbox" to a ShellUI crash. The owner of [onionHEN#92](https://github.com/aydencharles/onionHEN/issues/92) asks for a delay before OnionHEN and no controller input while it loads. ShadowMountPlus, which starts scanning disks immediately, waits until that window has passed. |
+| OnionHEN | 25 s | Startup is sequential: private loader on 9020 (up to 10 s), a fixed 3 s sleep, util (up to 15 s), kstuff on v0.9.x only, daemon (up to 20 s), then the ShellUI injection (`launch_pipeline.c` in aydencharles/onionHEN). v1.0.0-beta2 does not bundle kstuff and returns -2 unless kstuff is already loaded. A log on [onionHEN#119](https://github.com/aydencharles/onionHEN/issues/119) shows about 13 s from "Activating toolbox" to a ShellUI crash. The owner of [onionHEN#92](https://github.com/aydencharles/onionHEN/issues/92) asks for a delay before OnionHEN and no controller input while it loads. ShadowMountPlus, which starts scanning disks immediately, waits until that window has passed. |
 | ShadowMountPlus | 5 s | Its first scan and mounts are disk-heavy, so they come after OnionHEN has injected. |
 
-That is the boot order. A first setup whose `config.ini` does not exist yet sends OnionHEN before VoidShell, and does not send kstuff-lite, because the bundled copy is the one kstuff for that boot. The list above is what the following boot uses, once the bundled copy has been switched off.
+That is the boot order for a console on the current pin. OnionHEN v1.0.0-beta2 needs kstuff-lite already running, so a first
+setup sends kstuff-lite before VoidShell and OnionHEN. A console still on OnionHEN v0.9.0 whose `config.ini` does not exist
+yet sends OnionHEN before VoidShell, and does not send kstuff-lite, because the bundled copy is the one kstuff for that boot.
+The list above is what the following boot uses, once the bundled copy has been switched off.
 
 Payload Manager 0.6.0 is the oldest build whose `get_config` reports `AUTOLOAD_DELAY`. An older manager is not given a new list.
 The same 0.6.0 build is the first whose `/autoload_status` names the run (`waiting`, `countdown`, `executing`, and the finished states).
 0.5.x answers with the countdown seconds only, so a countdown above zero is waited out and a list that is already sending payloads is not visible.
-OnionHEN 0.9.0 is the oldest build that reads `[kstuff] autoload`. A stored slot that names an older build is left unchanged.
-A slot with no revision is treated as current.
+OnionHEN 0.9.0 is the oldest build that reads `[kstuff] autoload`. A stored slot that names an older build is left unchanged
+unless this run uploaded the pin or the stored ELF hashes to the pin (an FTP replace can leave a stale `repo/onionhen@v0.9.0`
+slot around a v1 file). A `local/onionhen` slot has no revision: the same hash or this-run upload follows the manifest;
+otherwise it is treated as v0.9.x so an un-updated console still gets the bundled-kstuff switch. A SHA-256 compare of the
+stored ELF needs no download.
 
-One kstuff only. OnionHEN v0.9.0 bundles kstuff-lite 1.11, the same build this manifest pins, and loads it unless `[kstuff] autoload`
-is false or `/mnt/usb0/no_kstuff` exists. A `/data/OnionHEN/no_kstuff` file on its own does nothing; the Toolbox writes it when it
-flips the config key, which is why setup writes both. A second kstuff is a reported cause of kernel panics
+One kstuff only. OnionHEN v1.0.0-beta2 does not bundle kstuff and requires the pinned kstuff-lite to be loaded first. OnionHEN
+v0.9.0 bundles kstuff-lite 1.11, the same build this manifest pins, and loads it unless `[kstuff] autoload` is false or
+`/mnt/usb0/no_kstuff` exists. A `/data/OnionHEN/no_kstuff` file on its own does nothing; the Toolbox writes it when it
+flips the config key, which is why setup writes both on v0.9.x. A second kstuff is a reported cause of kernel panics
 ([PS5 JB Guide](https://ps5-jb-guide.vercel.app/en/erros/duplicate-hen-kstuff-autoload),
-[onionHEN#109](https://github.com/aydencharles/onionHEN/issues/109)). Setup keeps the external kstuff-lite and turns the bundled copy off.
+[onionHEN#109](https://github.com/aydencharles/onionHEN/issues/109)). Setup keeps the external kstuff-lite; on v0.9.x it
+turns the bundled copy off, and on v1.x there is no bundled copy.
+
+Existing OnionHEN plugins (`v0.0.1` / `v0.0.2`) should be upgraded to `v0.0.3` by hand. The companion does not manage them.
 
 ## Payload Manager upgrade
 

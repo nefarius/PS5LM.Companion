@@ -199,6 +199,11 @@ public sealed class UpdateRunner
             }
 
             Ui.Info($"Uploading {payload.Name} {payload.Version}");
+            if (payload.Id.Equals("onionhen", StringComparison.OrdinalIgnoreCase))
+            {
+                _setup.OnionHenUploaded = true;
+            }
+
             try
             {
                 await using var file = File.OpenRead(local);
@@ -252,6 +257,8 @@ public sealed class UpdateRunner
                     ? $"Updated to {payload.Version} and running."
                     : $"Uploaded {payload.Version}, but it is not running.{(string.IsNullOrWhiteSpace(note) ? string.Empty : " " + note)}");
         }
+
+        await WarnIfOnionHenNeedsKstuffInAutoloadAsync(uploaded, cancellationToken);
     }
 
     // A running payload cannot be replaced by launching it again when the new copy cannot bind its port. One with a
@@ -774,8 +781,52 @@ public sealed class UpdateRunner
             return;
         }
 
-        await BootSettings.ApplyAsync(_manifest, resolved, _services, _options.FtpPort, new OnionConfigSession(), Add, cancellationToken, onlyWhenKstuffIsStored: true);
+        await BootSettings.ApplyAsync(
+            _manifest,
+            resolved,
+            _services,
+            _options.FtpPort,
+            new OnionConfigSession(),
+            Add,
+            cancellationToken,
+            onlyWhenKstuffIsStored: true,
+            uploadedOnionHen: _setup.OnionHenUploaded);
     }
+
+    private async Task WarnIfOnionHenNeedsKstuffInAutoloadAsync(List<ManifestPayload> uploaded, CancellationToken cancellationToken)
+    {
+        if (_options.IncludeSettings || _options.CheckOnly)
+        {
+            return;
+        }
+
+        if (!uploaded.Any(payload => payload.Id.Equals("onionhen", StringComparison.OrdinalIgnoreCase))
+            || BootSettings.ClassifyManifest(_manifest) != OnionHenKstuffMode.ExternalRequired)
+        {
+            return;
+        }
+
+        var autoload = await _services.Manager.GetAutoloadAsync(cancellationToken);
+        if (autoload is null || ListHasPayload(autoload.List, BootSettings.KstuffPayloadId))
+        {
+            return;
+        }
+
+        var kstuff = _manifest.Payloads.FirstOrDefault(payload =>
+            payload.Id.Equals(BootSettings.KstuffPayloadId, StringComparison.OrdinalIgnoreCase));
+        var kstuffStored = kstuff is not null
+            && SetupRunner.FindStored(await _services.Manager.ListPayloadsAsync(cancellationToken), kstuff) is not null;
+        var message = kstuffStored
+            ? "OnionHEN v1.0 or newer does not bundle kstuff. kstuff-lite is not in the autoload list. Run update --settings (or Fix settings on the dashboard) before rebooting."
+            : "OnionHEN v1.0 or newer does not bundle kstuff. kstuff-lite is not stored. Run setup to install it before rebooting.";
+        Add("OnionHEN", SetupStatus.Warn, message);
+        _settingWarnings.Add(message);
+    }
+
+    private static bool ListHasPayload(string? list, string payloadId) =>
+        (list ?? string.Empty)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Any(entry => !entry.StartsWith('!') && AutoloadListBuilder.PayloadId(entry) is { } id && id.Equals(payloadId, StringComparison.OrdinalIgnoreCase));
 
     private void Pending(string id, string name, string pinned, string detail)
     {

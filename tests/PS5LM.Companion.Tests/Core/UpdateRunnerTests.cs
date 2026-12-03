@@ -12,9 +12,14 @@ public sealed class UpdateRunnerTests
     private const string OldParam = "{\"titleId\":\"PPSA99581\",\"v\":0}";
 
     /// <summary>A console that setup has finished, with the stored payload files holding the pinned bytes.</summary>
-    private static async Task<SetupHarness> PreparedAsync()
+    private static async Task<SetupHarness> PreparedAsync(string? onionHenVersion = null)
     {
         var harness = new SetupHarness();
+        if (onionHenVersion is not null)
+        {
+            harness.PinOnionHen(onionHenVersion);
+        }
+
         harness.VoidShell.SetUp([SetupHarness.TitleId]);
         harness.Files.AddFile("/data/OnionHEN/config.ini", "[app_jailbreak]\nexact_title_ids = PPSA00001\n");
         await harness.Runner(SetupHarness.Options()).RunAsync(CancellationToken.None);
@@ -945,5 +950,67 @@ public sealed class UpdateRunnerTests
         Assert.Equal(config, harness.Files.Text("/data/OnionHEN/config.ini"));
         Assert.Equal(bak, harness.Files.Text("/data/OnionHEN/config.ini.bak"));
         Assert.Empty(report.Settings);
+    }
+
+    [Fact]
+    public async Task Upgrading_v090_to_v1_without_settings_warns_when_kstuff_lite_is_absent()
+    {
+        using var harness = await PreparedAsync("v0.9.0");
+        harness.Autoload = harness.Autoload with
+        {
+            List = harness.Autoload.List.Replace("local/kstuff-lite,!8000,", string.Empty, StringComparison.Ordinal),
+        };
+        harness.PinOnionHen("v1.0.0-beta2");
+        Stale(harness, "onionhen.elf");
+        harness.Events.Clear();
+
+        var report = await Runner(harness).RunAsync(CancellationToken.None);
+
+        Assert.DoesNotContain("kstuff-lite", harness.Autoload.List, StringComparison.Ordinal);
+        Assert.Contains(report.Lines, line => line.Component == "OnionHEN" && line.Status == SetupStatus.Warn && line.Message.Contains("update --settings", StringComparison.Ordinal));
+        Assert.Contains("[kstuff]\nautoload=false\n", harness.Files.Text("/data/OnionHEN/config.ini"));
+        Assert.Equal(string.Empty, harness.Files.Text("/data/OnionHEN/no_kstuff"));
+    }
+
+    [Fact]
+    public async Task Upgrading_v090_to_v1_with_settings_restores_kstuff_lite_without_touching_the_switch()
+    {
+        using var harness = await PreparedAsync("v0.9.0");
+        var config = harness.Files.Text("/data/OnionHEN/config.ini");
+        var noKstuff = harness.Files.Text("/data/OnionHEN/no_kstuff");
+        harness.Autoload = harness.Autoload with
+        {
+            List = harness.Autoload.List.Replace("local/kstuff-lite,!8000,", string.Empty, StringComparison.Ordinal),
+        };
+        harness.PinOnionHen("v1.0.0-beta2");
+        Stale(harness, "onionhen.elf");
+        harness.Events.Clear();
+
+        var report = await Runner(harness, settings: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.Contains("local/kstuff-lite", harness.Autoload.List, StringComparison.Ordinal);
+        Assert.Equal(config, harness.Files.Text("/data/OnionHEN/config.ini"));
+        Assert.Equal(noKstuff, harness.Files.Text("/data/OnionHEN/no_kstuff"));
+        Assert.DoesNotContain(report.Lines, line => line.Message.Contains("update --settings", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Upgrading_to_v1_without_stored_kstuff_lite_points_at_setup()
+    {
+        using var harness = await PreparedAsync("v0.9.0");
+        harness.Stored.RemoveAll(item => item.FileName == "kstuff-lite.elf");
+        harness.Autoload = harness.Autoload with
+        {
+            List = harness.Autoload.List.Replace("local/kstuff-lite,!8000,", string.Empty, StringComparison.Ordinal),
+        };
+        harness.PinOnionHen("v1.0.0-beta2");
+        Stale(harness, "onionhen.elf");
+        harness.Events.Clear();
+
+        var report = await Runner(harness).RunAsync(CancellationToken.None);
+
+        Assert.Contains(report.Lines, line => line.Component == "OnionHEN" && line.Status == SetupStatus.Warn && line.Message.Contains("Run setup", StringComparison.Ordinal));
+        Assert.DoesNotContain(report.Lines, line => line.Message.Contains("update --settings", StringComparison.Ordinal));
     }
 }
