@@ -8,12 +8,13 @@ Payload Manager can stay alive while its HTTP server is stuck: port 8084 accepts
 
 1. Requires elfldr to be listening **and** to keep a connection open for half a second. A wedged elfldr still accepts the
    connection but closes it at once; in that case nothing is stopped, because the old manager cannot be brought back remotely.
-2. If the manager's port is open, asks it to exit (`POST /shutdown`, 5 s). A stuck manager never answers.
-3. If the port is still open, asks VoidShell for `GET /api/processes` and kills every process whose name starts with
+2. Fetches the pinned `pldmgr_vX.Y.Z.elf` from the setup manifest (SHA-256 verified, cached in
+   `<Companion:DataDirectory>/setup-cache`). A download or hash failure leaves the running manager in place.
+3. If the manager's port is open, asks it to exit (`POST /shutdown`, 5 s). A stuck manager never answers.
+4. If the port is still open, asks VoidShell for `GET /api/processes` and kills every process whose name starts with
    `pldmgr` (`POST /api/kill`), then waits for the port to close.
-4. Fetches the pinned `pldmgr_vX.Y.Z.elf` from the setup manifest (SHA-256 verified, cached in
-   `<Companion:DataDirectory>/setup-cache`) and sends it to elfldr.
-5. Waits up to 60 s for `/version`, then refreshes the status.
+5. Sends the pinned file to elfldr.
+6. Waits up to 60 s for `/version`, then refreshes the status.
 
 Only one restart runs per console. Payloads that are already running (kstuff, etaHEN, ShadowMountPlus, ...) are not touched, and
 autoload is not run again.
