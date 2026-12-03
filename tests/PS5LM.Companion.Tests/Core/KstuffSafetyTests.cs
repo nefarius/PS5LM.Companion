@@ -17,6 +17,7 @@ public sealed class KstuffSafetyTests
         ConfigNever,
         FtpDown,
         OldOnion,
+        OnionV09,
         BootAutoloadRunning,
     }
 
@@ -52,7 +53,7 @@ public sealed class KstuffSafetyTests
     [Fact]
     public async Task A_config_that_never_appears_keeps_kstuff_lite_out_of_autoload()
     {
-        using var harness = SetupHarness.Fresh();
+        using var harness = SetupHarness.Fresh().PinOnionHen("v0.9.0");
         harness.ConfigCreation = OnionConfigCreation.Never;
         harness.VoidShell.SetUp([SetupHarness.TitleId]);
 
@@ -68,7 +69,7 @@ public sealed class KstuffSafetyTests
     [Fact]
     public async Task Kstuff_already_running_without_a_config_asks_for_a_reboot_and_does_not_wait()
     {
-        using var harness = SetupHarness.Fresh();
+        using var harness = SetupHarness.Fresh().PinOnionHen("v0.9.0");
         harness.Processes.Add("kstuff.elf");
         harness.KstuffCount = 1;
         harness.VoidShell.SetUp([SetupHarness.TitleId]);
@@ -90,7 +91,7 @@ public sealed class KstuffSafetyTests
     [Fact]
     public async Task Update_refuses_kstuff_lite_while_onionhen_may_still_load_its_copy()
     {
-        using var harness = await PreparedUpdateConsoleAsync();
+        using var harness = await PreparedUpdateConsoleAsync("v0.9.0");
         harness.Files.AddFile("/data/OnionHEN/config.ini", "[app_jailbreak]\nexact_title_ids = PPSA00001\n[kstuff]\nautoload=true\n");
         harness.Processes.Remove("kstuff.elf");
         Stale(harness, "kstuff-lite.elf");
@@ -104,7 +105,7 @@ public sealed class KstuffSafetyTests
     [Fact]
     public async Task Update_refuses_onionhen_while_kstuff_is_already_running()
     {
-        using var harness = await PreparedUpdateConsoleAsync();
+        using var harness = await PreparedUpdateConsoleAsync("v0.9.0");
         await harness.Files.DeleteAsync("/data/OnionHEN/config.ini", CancellationToken.None);
         harness.Processes.Remove("onion_daemon.elf");
         Stale(harness, "onionhen.elf");
@@ -126,21 +127,20 @@ public sealed class KstuffSafetyTests
 
         await Update(harness, SafetyCommand.UpdateRestart, settings: true).RunAsync(CancellationToken.None);
 
-        var switched = harness.Messages.FindIndex(message => message.Contains("bundled kstuff", StringComparison.Ordinal));
         var autoload = harness.Messages.FindIndex(message => message.StartsWith("Enabling autoload", StringComparison.Ordinal));
         var handoff = harness.Messages.FindIndex(message => message.Contains("replace the running copy", StringComparison.Ordinal));
-        Assert.True(switched >= 0 && autoload > switched && handoff > autoload);
+        Assert.True(autoload >= 0 && handoff > autoload);
         Assert.Contains("!8000", harness.Autoload.List, StringComparison.Ordinal);
     }
 
-    private static async Task<SetupHarness> ConsoleAsync(ConsoleState state, bool update)
+    private static async Task<SetupHarness> ConsoleAsync(ConsoleState state, bool update, string? onionHenVersion = null)
     {
         if (!update)
         {
-            return New(state);
+            return New(state, onionHenVersion);
         }
 
-        var harness = New(ConsoleState.Prepared);
+        var harness = New(ConsoleState.Prepared, onionHenVersion);
         await harness.Runner(SetupHarness.Options()).RunAsync(CancellationToken.None);
         await SeedPayloadBytesAsync(harness);
         harness.Events.Clear();
@@ -148,11 +148,21 @@ public sealed class KstuffSafetyTests
         return harness;
     }
 
-    private static SetupHarness New(ConsoleState state)
+    private static SetupHarness New(ConsoleState state, string? onionHenVersion = null)
     {
-        var harness = state is ConsoleState.Prepared or ConsoleState.OldOnion
+        var harness = state is ConsoleState.Prepared or ConsoleState.OldOnion or ConsoleState.OnionV09
             ? SetupHarness.Prepared("[app_jailbreak]\nexact_title_ids = PPSA00001\n")
             : SetupHarness.Fresh();
+        if (state is ConsoleState.OnionV09)
+        {
+            onionHenVersion ??= "v0.9.0";
+        }
+
+        if (onionHenVersion is not null)
+        {
+            harness.PinOnionHen(onionHenVersion);
+        }
+
         harness.VoidShell.SetUp([SetupHarness.TitleId]);
         Apply(harness, state);
         return harness;
@@ -201,9 +211,86 @@ public sealed class KstuffSafetyTests
         }
     }
 
-    private static async Task<SetupHarness> PreparedUpdateConsoleAsync()
+    [Fact]
+    public async Task V1_keeps_kstuff_lite_in_autoload_when_config_never_appears()
     {
-        var harness = await ConsoleAsync(ConsoleState.Prepared, update: true);
+        using var harness = SetupHarness.Fresh();
+        harness.ConfigCreation = OnionConfigCreation.Never;
+        harness.VoidShell.SetUp([SetupHarness.TitleId]);
+
+        var report = await harness.Runner(SetupHarness.Options()).RunAsync(CancellationToken.None);
+
+        Assert.Null(harness.Files.Text("/data/OnionHEN/config.ini"));
+        Assert.Contains("kstuff-lite", harness.Autoload.List, StringComparison.Ordinal);
+        Assert.Contains("local/onionhen", harness.Autoload.List, StringComparison.Ordinal);
+        KstuffSafety.AssertBoot(harness, report.ExitCode);
+    }
+
+    [Fact]
+    public async Task V1_launches_onionhen_while_kstuff_is_running_without_a_config()
+    {
+        using var harness = SetupHarness.Fresh();
+        harness.Processes.Add("kstuff.elf");
+        harness.KstuffCount = 1;
+        harness.VoidShell.SetUp([SetupHarness.TitleId]);
+
+        var report = await harness.Runner(SetupHarness.Options()).RunAsync(CancellationToken.None);
+
+        Assert.Contains("load:onionhen.elf", harness.Events);
+        Assert.Contains("load:voidshell.elf", harness.Events);
+        Assert.Contains("kstuff-lite", harness.Autoload.List, StringComparison.Ordinal);
+        Assert.Contains("PPSA99581", harness.Files.Text("/data/OnionHEN/config.ini"));
+        Assert.Equal(0, report.ExitCode);
+        KstuffSafety.AssertBoot(harness, report.ExitCode);
+    }
+
+    [Fact]
+    public async Task V1_update_launches_kstuff_lite_while_onionhen_is_running()
+    {
+        using var harness = await PreparedUpdateConsoleAsync();
+        harness.Files.AddFile("/data/OnionHEN/config.ini", "[app_jailbreak]\nexact_title_ids = PPSA00001\n");
+        harness.Processes.Remove("kstuff.elf");
+        Stale(harness, "kstuff-lite.elf");
+
+        var report = await Update(harness, SafetyCommand.Update).RunAsync(CancellationToken.None);
+
+        Assert.Contains("load:kstuff-lite.elf", harness.Events);
+        Assert.DoesNotContain(report.Lines, line => line.Component == "kstuff-lite" && line.Message.Contains("bundled kstuff is not confirmed off", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task V1_update_launches_onionhen_while_kstuff_is_running_without_config()
+    {
+        using var harness = await PreparedUpdateConsoleAsync();
+        await harness.Files.DeleteAsync("/data/OnionHEN/config.ini", CancellationToken.None);
+        harness.Processes.Remove("onion_daemon.elf");
+        Stale(harness, "onionhen.elf");
+
+        var report = await Update(harness, SafetyCommand.Update).RunAsync(CancellationToken.None);
+
+        Assert.Contains("load:onionhen.elf", harness.Events);
+        Assert.DoesNotContain(report.Lines, line => line.Component == "OnionHEN" && line.Message.Contains("Reboot the console", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task V1_guard_refuses_onionhen_when_kstuff_is_not_running()
+    {
+        using var harness = await PreparedUpdateConsoleAsync();
+        harness.Processes.Remove("kstuff.elf");
+        harness.Processes.Remove("kstuff-lite.elf");
+        harness.KstuffCount = 0;
+        harness.Processes.Remove("onion_daemon.elf");
+        Stale(harness, "onionhen.elf");
+
+        var report = await Update(harness, SafetyCommand.Update).RunAsync(CancellationToken.None);
+
+        Assert.DoesNotContain("load:onionhen.elf", harness.Events);
+        Assert.Contains(report.Lines, line => line.Component == "OnionHEN" && line.Message.Contains("does not bundle kstuff", StringComparison.Ordinal));
+    }
+
+    private static async Task<SetupHarness> PreparedUpdateConsoleAsync(string? onionHenVersion = null)
+    {
+        var harness = onionHenVersion is null ? await ConsoleAsync(ConsoleState.Prepared, update: true) : await ConsoleAsync(ConsoleState.Prepared, update: true, onionHenVersion);
         harness.Events.Clear();
         return harness;
     }

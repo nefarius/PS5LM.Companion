@@ -1,9 +1,11 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 
 using PS5LM.Companion.Core.Abstractions;
 using PS5LM.Companion.Core.Domain;
 using PS5LM.Companion.Core.Setup;
+using PS5LM.Companion.Core.Updates;
 
 namespace PS5LM.Companion.Tests.Support;
 
@@ -51,6 +53,7 @@ internal sealed class SetupHarness : IDisposable
         VoidShell = new FakeAppProvider(AppProviderKind.VoidShell);
         Files = new FakeFileSystem();
         Files.BeforeRead = OnRead;
+        Manifest = WithDummyOnionHenHash(SetupManifest.LoadEmbedded());
     }
 
     /// <summary>A console with nothing but Payload Manager. OnionHEN has never written a config.</summary>
@@ -140,7 +143,60 @@ internal sealed class SetupHarness : IDisposable
 
     public FakeFileSystem Files { get; }
 
-    public SetupManifest Manifest { get; set; } = SetupManifest.LoadEmbedded();
+    public SetupManifest Manifest { get; set; } = null!;
+
+    /// <summary>Bytes FakeStore writes for a payload ELF, and the SHA-256 the harness pins so hash detection matches.</summary>
+    public static byte[] DummyElf(string fileName) => Encoding.UTF8.GetBytes("ELF:" + fileName);
+
+    public static string DummySha256(string fileName) => Convert.ToHexStringLower(SHA256.HashData(DummyElf(fileName)));
+
+    /// <summary>A custom-manifest rollback to OnionHEN v0.9.0. Dummy bytes still match, so hash detection follows the pin.</summary>
+    public SetupHarness PinOnionHen(string version)
+    {
+        Manifest = Manifest with
+        {
+            Payloads = Manifest.Payloads
+                .Select(payload => payload.Id.Equals("onionhen", StringComparison.OrdinalIgnoreCase)
+                    ? payload with { Version = version }
+                    : payload)
+                .ToList(),
+        };
+        return this;
+    }
+
+    public OnionHenKstuffMode OnionHenMode(string? slot = null)
+    {
+        slot ??= Stored.FirstOrDefault(item => item.FileName.Equals("onionhen.elf", StringComparison.OrdinalIgnoreCase))?.Slot;
+        if (slot is not null)
+        {
+            var at = slot.LastIndexOf('@');
+            if (at >= 0 && at < slot.Length - 1 && SemanticVersion.TryParse(slot[(at + 1)..], out var version))
+            {
+                return BootSettings.ClassifyOnionHen(version);
+            }
+        }
+
+        var pin = Manifest.Payloads.FirstOrDefault(payload => payload.Id.Equals("onionhen", StringComparison.OrdinalIgnoreCase));
+        var stored = Stored.FirstOrDefault(item => item.FileName.Equals("onionhen.elf", StringComparison.OrdinalIgnoreCase));
+        var path = stored?.Path ?? BootSettings.PayloadStorageRoot + "onionhen.elf";
+        if (pin is not null && Files.Files.TryGetValue(path, out var remote)
+            && string.Equals(Convert.ToHexStringLower(SHA256.HashData(remote)), pin.Sha256, StringComparison.Ordinal))
+        {
+            return BootSettings.ClassifyManifest(Manifest);
+        }
+
+        return OnionHenKstuffMode.BundledConfigurable;
+    }
+
+    private static SetupManifest WithDummyOnionHenHash(SetupManifest manifest) =>
+        manifest with
+        {
+            Payloads = manifest.Payloads
+                .Select(payload => payload.Id.Equals("onionhen", StringComparison.OrdinalIgnoreCase)
+                    ? payload with { Sha256 = DummySha256(payload.UploadName) }
+                    : payload)
+                .ToList(),
+        };
 
     public static SetupOptions Options(string? app = "ps5lmplus") => new("ps5.test", app) { WaitOverride = TimeSpan.FromMilliseconds(2), UpgradePayloadManager = false };
 
@@ -176,7 +232,7 @@ internal sealed class SetupHarness : IDisposable
 
     public bool BundledWouldLoad(string? slot)
     {
-        if (!BootSettings.SupportsBundledKstuffSwitch(slot is null ? null : new ManagedPayload(slot, "onionhen", "onionhen.elf", null)))
+        if (OnionHenMode(slot) != OnionHenKstuffMode.BundledConfigurable)
         {
             return false;
         }
@@ -271,6 +327,13 @@ internal sealed class SetupHarness : IDisposable
         else if (fileName.Equals("onionhen.elf", StringComparison.OrdinalIgnoreCase))
         {
             ConfigExistedBeforeOnionLaunch = Files.Has(BootSettings.OnionConfigPath);
+            var mode = OnionHenMode(slot);
+            if (mode == OnionHenKstuffMode.ExternalRequired && !kstuffAlready)
+            {
+                Loads.Add(new LoadKstuff(fileName, before, false));
+                return;
+            }
+
             if (BundledWouldLoad(slot))
             {
                 bundled = true;
@@ -283,15 +346,18 @@ internal sealed class SetupHarness : IDisposable
                 Processes.Add("kstuff.elf");
             }
 
-            switch (ConfigCreation)
+            if (mode != OnionHenKstuffMode.ExternalRequired || kstuffAlready)
             {
-                case OnionConfigCreation.WhenLaunched when !Files.Has(BootSettings.OnionConfigPath):
-                    Files.AddFile(BootSettings.OnionConfigPath, OnionCreatedConfig);
-                    break;
-                case OnionConfigCreation.OnSecondRead when !Files.Has(BootSettings.OnionConfigPath):
-                    // The decision already observed the missing file. The next read, from the wait, is when it appears.
-                    _configReadsRemaining = 1;
-                    break;
+                switch (ConfigCreation)
+                {
+                    case OnionConfigCreation.WhenLaunched when !Files.Has(BootSettings.OnionConfigPath):
+                        Files.AddFile(BootSettings.OnionConfigPath, OnionCreatedConfig);
+                        break;
+                    case OnionConfigCreation.OnSecondRead when !Files.Has(BootSettings.OnionConfigPath):
+                        // The decision already observed the missing file. The next read, from the wait, is when it appears.
+                        _configReadsRemaining = 1;
+                        break;
+                }
             }
         }
 
@@ -334,7 +400,9 @@ internal sealed class SetupHarness : IDisposable
             if (!fileName.StartsWith("pldmgr", StringComparison.Ordinal))
             {
                 var slot = owner.LegacyList ? string.Empty : "local/" + Path.GetFileNameWithoutExtension(fileName);
-                owner.Stored.Add(new ManagedPayload(slot, null, fileName, "/data/pldmgr/payloads/" + fileName));
+                var path = BootSettings.PayloadStorageRoot + fileName;
+                owner.Stored.Add(new ManagedPayload(slot, null, fileName, path));
+                owner.Files.AddFile(path, buffer.ToArray());
             }
         }
 
@@ -349,7 +417,10 @@ internal sealed class SetupHarness : IDisposable
             owner.Events.Add("load:" + stored.FileName);
             owner.LoadTargets.Add(target);
             var kstuffAlready = owner.Processes.Contains("kstuff.elf") || owner.Processes.Contains("kstuff-lite.elf");
-            if (Effects.TryGetValue(stored.FileName, out var effect))
+            var onionNeedsKstuff = stored.FileName.Equals("onionhen.elf", StringComparison.OrdinalIgnoreCase)
+                && owner.OnionHenMode(stored.Slot) == OnionHenKstuffMode.ExternalRequired
+                && !kstuffAlready;
+            if (!onionNeedsKstuff && Effects.TryGetValue(stored.FileName, out var effect))
             {
                 if (effect.Port > 0)
                 {
@@ -379,7 +450,7 @@ internal sealed class SetupHarness : IDisposable
             }
 
             owner.NoteKstuffLoad(stored.FileName, stored.Slot, kstuffAlready);
-            return Task.FromResult(new PayloadLaunchResult(true, 200, "OK"));
+            return Task.FromResult(new PayloadLaunchResult(!onionNeedsKstuff, onionNeedsKstuff ? 500 : 200, onionNeedsKstuff ? "kstuff required" : "OK"));
         }
 
         public Task<IReadOnlySet<string>?> GetProcessesAsync(CancellationToken cancellationToken) =>
@@ -492,7 +563,7 @@ internal sealed class SetupHarness : IDisposable
             }
             else
             {
-                File.WriteAllText(path, "ELF:" + name);
+                File.WriteAllBytes(path, DummyElf(name.ToLowerInvariant()));
             }
 
             return Task.FromResult(path);

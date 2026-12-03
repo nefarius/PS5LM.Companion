@@ -22,7 +22,7 @@ internal static class UpdateCommand
           --host <console>              Console IP or host name. Repeat for more than one console
           --all-consoles                Every console in PS5:Consoles and in the stored consoles.json
           --apps                        Also update the installed PS5LM / PS5LM Plus app
-          --settings                    Rewrite the autoload list, countdown and OnionHEN bundled-kstuff switch
+          --settings                    Rewrite the autoload list, countdown and OnionHEN bundled-kstuff switch (v0.9.x)
           --variant <ps5lm|ps5lmplus>   Limit the app update to one variant
           --restart                     Stop and relaunch an updated payload that is still running (VoidShell by its pid file, ShadowMountPlus by launching the new copy)
           --check                       Only report what is out of date (exit code 3 when something is)
