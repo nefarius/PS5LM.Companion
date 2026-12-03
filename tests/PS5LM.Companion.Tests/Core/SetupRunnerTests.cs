@@ -533,11 +533,11 @@ public sealed class SetupRunnerTests
 
         Assert.Equal(0, report.ExitCode);
         var events = harness.Events;
-        Assert.Equal("upload:pldmgr_v0.6.3.elf", events[0]);
+        Assert.Equal("upload:pldmgr_v0.6.5.elf", events[0]);
         var elfldrLoad = events.IndexOf("load:elfldr.elf");
         var shutdown = events.IndexOf("shutdown");
         Assert.InRange(elfldrLoad, 1, shutdown - 1);
-        Assert.Equal("elfldr-send:pldmgr_v0.6.3.elf", events[shutdown + 1]);
+        Assert.Equal("elfldr-send:pldmgr_v0.6.5.elf", events[shutdown + 1]);
         Assert.Contains(report.Lines, l => l.Component == "Payload Manager" && l.Message.StartsWith("Upgraded", StringComparison.Ordinal));
     }
 

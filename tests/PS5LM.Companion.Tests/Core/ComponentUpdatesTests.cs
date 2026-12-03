@@ -18,9 +18,9 @@ public sealed class ComponentUpdatesTests
     }
 
     [Theory]
-    [InlineData("0.6.3", "1.1.1-nefarius.4")]
-    [InlineData("0.6.4", "2.0.0-nefarius.0")]
-    [InlineData("v0.6.3", "v1.1.1-nefarius.4")]
+    [InlineData("0.6.5", "1.1.1-nefarius.4")]
+    [InlineData("0.6.6", "2.0.0-nefarius.0")]
+    [InlineData("v0.6.5", "v1.1.1-nefarius.4")]
     public void An_equal_or_newer_live_version_is_not_flagged(string manager, string voidShell)
     {
         Assert.Empty(ComponentUpdates.Live(Manifest, manager, voidShell));

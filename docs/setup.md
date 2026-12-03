@@ -88,13 +88,14 @@ In a container, mount `/data` so downloads are cached, and pass `--upgrade-paylo
 ## Boot timing
 
 Payload Manager does not wait for a payload to become ready. It sends the ELF to `127.0.0.1:9021` and then waits 500 ms plus the
-`!ms` pause in the list (`src/autoload.c` and `src/ps5_launcher.c` in itsPLK/ps5-payload-manager v0.6.3). A closed port fails the
-launch immediately, with no retry. The pauses below are what give each step time to finish before the next ELF is sent. From
-Payload Manager's own 10 s countdown, the chain is about a minute.
+`!ms` pause in the list (`src/autoload.c` and `src/ps5_launcher.c` in itsPLK/ps5-payload-manager v0.6.5). As of v0.6.4,
+`connect_loader` retries `ECONNREFUSED` every 250 ms for up to 5000 ms; any other connect error still fails immediately. The
+pauses below are what give each step time to finish before the next ELF is sent. From Payload Manager's own 10 s countdown, the
+chain is about a minute.
 
 | After | Pause | Why |
 |---|---|---|
-| elfldr | 6 s | The new elfldr kills the old one (1 s per attempt) and retries a failed bind of port 9021 every 3 s (`socksrv.c` in ps5-payload-dev/elfldr v0.27). The Y2JB autoloader asks for 4 s after a replacement elfldr. 3 s was short enough for kstuff-lite to hit a closed port and be skipped. |
+| elfldr | 6 s | The new elfldr kills the old one (1 s per attempt) and retries a failed bind of port 9021 every 3 s (`socksrv.c` in ps5-payload-dev/elfldr v0.28). The Y2JB autoloader asks for 4 s after a replacement elfldr. Payload Manager's 5 s `ECONNREFUSED` retry can still run out while that bind retry is in progress, and 3 s was already short enough for kstuff-lite to hit a closed port and be skipped. |
 | kstuff-lite | 8 s | Kernel patching. ShadowMountPlus needs kstuff already active, and OnionHEN gives its own copy up to 15 s before it gives up. |
 | ftpsrv, VoidShell | 3 s | Light services. They do not touch ShellUI, and they are up before OnionHEN, so FTP and the shell still answer if OnionHEN freezes the home screen. The OnionHEN log is `/data/OnionHEN/OnionHEN.log`. |
 | OnionHEN | 25 s | Startup is sequential: private loader on 9020 (up to 10 s), a fixed 3 s sleep, util (up to 15 s), kstuff, daemon (up to 20 s), then the ShellUI injection (`launch_pipeline.c` in aydencharles/onionHEN v0.9.0). A log on [onionHEN#119](https://github.com/aydencharles/onionHEN/issues/119) shows about 13 s from "Activating toolbox" to a ShellUI crash. The owner of [onionHEN#92](https://github.com/aydencharles/onionHEN/issues/92) asks for a delay before OnionHEN and no controller input while it loads. ShadowMountPlus, which starts scanning disks immediately, waits until that window has passed. |
@@ -117,7 +118,7 @@ flips the config key, which is why setup writes both. A second kstuff is a repor
 ## Payload Manager upgrade
 
 Payload Manager 0.5.x and 0.6.x look in `/data/pldmgr/payloads/pldmgr/` at startup for a newer `pldmgr*.elf` and hand off to it.
-Setup uploads `pldmgr_v0.6.3.elf` (the `_vX.Y.Z` suffix is what puts it in that folder), which makes the upgrade survive reboots.
+Setup uploads `pldmgr_v0.6.5.elf` (the `_vX.Y.Z` suffix is what puts it in that folder), which makes the upgrade survive reboots.
 To switch now it then:
 
 1. makes sure elfldr listens on 9021 (stores and launches it through the old manager if not);
