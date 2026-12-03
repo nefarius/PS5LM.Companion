@@ -264,6 +264,10 @@ public sealed class KstuffSafetyTests
         using var harness = await PreparedUpdateConsoleAsync();
         await harness.Files.DeleteAsync("/data/OnionHEN/config.ini", CancellationToken.None);
         harness.Processes.Remove("onion_daemon.elf");
+        var local = harness.Stored.Single(item => item.FileName == "onionhen.elf");
+        harness.Stored.Insert(0, new ManagedPayload("repo/onionhen@v0.9.0", "onionhen", "OnionHEN.elf", "/data/pldmgr/payloads/repo/onionhen@v0.9.0/OnionHEN.elf"));
+        harness.Files.AddFile("/data/pldmgr/payloads/repo/onionhen@v0.9.0/OnionHEN.elf", "stale repo onionhen"u8.ToArray());
+        Assert.Equal(local.Slot, SetupRunner.FindStored(harness.Stored, harness.Manifest.Payloads.Single(payload => payload.Id == "onionhen"))!.Slot);
         Stale(harness, "onionhen.elf");
 
         var report = await Update(harness, SafetyCommand.Update).RunAsync(CancellationToken.None);

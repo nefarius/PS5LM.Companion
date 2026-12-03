@@ -79,11 +79,11 @@ public static class KstuffGuard
         CancellationToken cancellationToken,
         bool uploadedOnionHen)
     {
-        var inventory = await services.Manager.ListPayloadsAsync(cancellationToken);
-        var onion = inventory.FirstOrDefault(item =>
-            item.Id?.Equals(BootSettings.OnionHenPayloadId, StringComparison.OrdinalIgnoreCase) == true
-            || item.FileName.Contains("onion", StringComparison.OrdinalIgnoreCase)
-            || (AutoloadListBuilder.PayloadId(item.Slot)?.Equals(BootSettings.OnionHenPayloadId, StringComparison.OrdinalIgnoreCase) == true));
+        var onionPayload = manifest.Payloads.FirstOrDefault(payload =>
+            payload.Id.Equals(BootSettings.OnionHenPayloadId, StringComparison.OrdinalIgnoreCase));
+        var onion = onionPayload is null
+            ? null
+            : SetupRunner.FindStored(await services.Manager.ListPayloadsAsync(cancellationToken), onionPayload);
         return await BootSettings.ResolveOnionHenKstuffModeAsync(manifest, onion, services, ftpPort, cancellationToken, uploadedOnionHen);
     }
 
