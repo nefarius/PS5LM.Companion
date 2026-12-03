@@ -129,7 +129,7 @@ The companion refuses to start on a non-loopback address without `Companion:Acce
 `setup` is a one-shot command for a console that only runs [PS5 Payload Manager](https://github.com/itsPLK/ps5-payload-manager) on
 port 8084. It does not start the dashboard. It upgrades Payload Manager if needed, uploads the payloads (elfldr, kstuff-lite,
 ftpsrv, VoidShell with its `index.html`, OnionHEN, ShadowMountPlus, PS5 Web File Manager), enables autoload with a pause between
-every payload, launches them, switches off OnionHEN's bundled kstuff, installs PS5LM or PS5LM Plus for ShadowMountPlus,
+every payload, launches them, switches off OnionHEN's bundled kstuff when the stored build still loads one, installs PS5LM or PS5LM Plus for ShadowMountPlus,
 and prints a report. Downloads
 come from a pinned manifest with SHA-256 checksums. Details: [docs/setup.md](docs/setup.md).
 
@@ -156,7 +156,7 @@ docker run -it --rm --pull always -v ps5lm-companion:/data containinger/ps5lm-co
   update --host 192.168.1.50 --restart
 ```
 
-`--check` reports what is out of date and changes nothing. `--restart` stops a running VoidShell and launches the uploaded build, and relaunches ShadowMountPlus so the new copy replaces the running one. Add `--apps` to update an installed PS5LM or PS5LM Plus app, and `--variant ps5lm` or `--variant ps5lmplus` to limit that to one title. `--settings` rewrites the autoload order, pauses, countdown and OnionHEN bundled-kstuff switch; repeat `--host` or pass `--all-consoles` to do that for a fleet. The new boot configuration takes effect at the next boot.
+`--check` reports what is out of date and changes nothing. `--restart` stops a running VoidShell and launches the uploaded build, and relaunches ShadowMountPlus so the new copy replaces the running one. Add `--apps` to update an installed PS5LM or PS5LM Plus app, and `--variant ps5lm` or `--variant ps5lmplus` to limit that to one title. `--settings` rewrites the autoload order, pauses, countdown and OnionHEN bundled-kstuff switch (v0.9.x only; v1.x does not bundle kstuff); repeat `--host` or pass `--all-consoles` to do that for a fleet. The new boot configuration takes effect at the next boot. OnionHEN v1.0.0-beta2 needs kstuff-lite in that list before it.
 
 ## Dashboard
 

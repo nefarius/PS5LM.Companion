@@ -10,7 +10,8 @@ namespace PS5LM.Companion.Core.Setup;
 /// <summary>
 /// Brings a console that only runs Payload Manager to a working PS5LM host: upgrades the manager when asked,
 /// uploads and autoloads the pinned payloads, launches them, places their extra files, switches off OnionHEN's
-/// bundled kstuff, allow-lists the app in OnionHEN, installs PS5LM or PS5LM Plus for ShadowMountPlus, and finishes
+/// bundled kstuff when the stored build still loads one, allow-lists the app in OnionHEN, installs PS5LM or
+/// PS5LM Plus for ShadowMountPlus, and finishes
 /// with a reachability report.
 /// Every step is safe to repeat. An app that is already installed is kept, even when its build differs from the pin;
 /// <c>update --apps</c> is the upgrade. <see cref="SetupOptions.Force"/> still replaces it.
@@ -29,6 +30,7 @@ public sealed class SetupRunner(SetupManifest manifest, SetupOptions options, Se
     private readonly List<ReportLine> _lines = [];
     private readonly Dictionary<string, string> _notes = new(StringComparer.OrdinalIgnoreCase);
     private readonly OnionConfigSession _onionConfig = new();
+    internal bool OnionHenUploaded { get; set; }
     internal IReadOnlyList<ReportLine> Lines => _lines;
 
     private ISetupUi Ui => services.Ui;
@@ -271,6 +273,10 @@ public sealed class SetupRunner(SetupManifest manifest, SetupOptions options, Se
     {
         var inventory = await services.Manager.ListPayloadsAsync(cancellationToken);
         var missing = manifest.Payloads.Where(p => options.Force || FindStored(inventory, p) is null).ToList();
+        if (missing.Any(payload => payload.Id.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase)))
+        {
+            OnionHenUploaded = true;
+        }
         Ui.Info(missing.Count == 0
             ? "All payloads are already stored in Payload Manager."
             : $"Missing in Payload Manager: {string.Join(", ", missing.Select(p => p.Name))}");
@@ -305,7 +311,7 @@ public sealed class SetupRunner(SetupManifest manifest, SetupOptions options, Se
 
     // elfldr and ftpsrv do not need kstuff, and ftpsrv is what makes the OnionHEN config readable. Everything else
     // waits until a kstuff is actually running. The autoload list is written after that decision, so it cannot name
-    // kstuff-lite while OnionHEN would also load its bundled copy.
+    // kstuff-lite while a v0.9.x OnionHEN would also load its bundled copy. v1.x never bundles kstuff.
     private async Task LaunchPinnedAsync(List<(ManifestPayload Payload, ManagedPayload Stored)> resolved, CancellationToken cancellationToken)
     {
         var early = resolved.Where(item => IsEarlyPayload(item.Payload.Id)).ToList();
@@ -336,6 +342,15 @@ public sealed class SetupRunner(SetupManifest manifest, SetupOptions options, Se
         var beforeOnion = onionAt < 0 ? rest : rest.Take(onionAt).ToList();
         var fromOnion = onionAt < 0 ? [] : rest.Skip(onionAt).ToList();
         var afterOnion = fromOnion.Skip(1).ToList();
+        var onionStored = resolved.FirstOrDefault(item => item.Payload.Id.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase)).Stored;
+        var mode = await BootSettings.ResolveOnionHenKstuffModeAsync(
+            manifest, onionStored, services, options.FtpPort, cancellationToken, OnionHenUploaded);
+
+        if (mode == OnionHenKstuffMode.ExternalRequired)
+        {
+            await LaunchWhenOnionHenNeedsExternalKstuffAsync(kstuff, beforeOnion, fromOnion, resolved, cancellationToken);
+            return;
+        }
 
         if (kstuff.Payload is null)
         {
@@ -416,8 +431,40 @@ public sealed class SetupRunner(SetupManifest manifest, SetupOptions options, Se
         await LaunchPayloadsAsync(beforeOnion.Concat(afterOnion).ToList(), cancellationToken);
     }
 
+    private async Task LaunchWhenOnionHenNeedsExternalKstuffAsync(
+        (ManifestPayload Payload, ManagedPayload Stored) kstuff,
+        List<(ManifestPayload Payload, ManagedPayload Stored)> beforeOnion,
+        List<(ManifestPayload Payload, ManagedPayload Stored)> fromOnion,
+        List<(ManifestPayload Payload, ManagedPayload Stored)> resolved,
+        CancellationToken cancellationToken)
+    {
+        if (kstuff.Payload is not null && !await IsReadyAsync(kstuff.Payload, cancellationToken))
+        {
+            await LaunchPayloadsAsync([kstuff], cancellationToken);
+        }
+
+        if (!await KstuffReadyForHenAsync(kstuff.Payload is null ? [] : [kstuff], fromOnion, cancellationToken, bundled: false))
+        {
+            NoteSkipped(beforeOnion, "kstuff is not active, so VoidShell was not launched.");
+            await ApplyBootAsync(resolved, cancellationToken);
+            return;
+        }
+
+        await LaunchPayloadsAsync(beforeOnion.Concat(fromOnion).ToList(), cancellationToken);
+        if (await services.Probe.PortOpenAsync(options.FtpPort, cancellationToken)
+            && await services.Files.ReadTextAsync(BootSettings.OnionConfigPath, MaxTextBytes, cancellationToken) is null)
+        {
+            await WaitForAsync(
+                async token => await services.Files.ReadTextAsync(BootSettings.OnionConfigPath, MaxTextBytes, token) is not null,
+                options.Wait(options.OnionConfigTimeout),
+                cancellationToken);
+        }
+
+        await ApplyBootAsync(resolved, cancellationToken);
+    }
+
     private Task ApplyBootAsync(List<(ManifestPayload Payload, ManagedPayload Stored)> resolved, CancellationToken cancellationToken) =>
-        BootSettings.ApplyAsync(manifest, resolved, services, options.FtpPort, _onionConfig, Add, cancellationToken);
+        BootSettings.ApplyAsync(manifest, resolved, services, options.FtpPort, _onionConfig, Add, cancellationToken, uploadedOnionHen: OnionHenUploaded);
 
     private static bool IsEarlyPayload(string id) =>
         id.Equals("elfldr", StringComparison.OrdinalIgnoreCase) || id.Equals("ftpsrv", StringComparison.OrdinalIgnoreCase);
@@ -425,23 +472,27 @@ public sealed class SetupRunner(SetupManifest manifest, SetupOptions options, Se
     private static bool IsKstuff(string id) => id.Equals(BootSettings.KstuffPayloadId, StringComparison.OrdinalIgnoreCase);
 
     // False when the manifest requires kstuff-lite and it did not resolve, or the resolved copy is not ready.
-    // A manifest without kstuff-lite is unaffected. The bundled copy stays off.
+    // A manifest without kstuff-lite is unaffected.
     private async Task<bool> KstuffReadyForHenAsync(
         List<(ManifestPayload Payload, ManagedPayload Stored)> beforeHen,
         List<(ManifestPayload Payload, ManagedPayload Stored)> fromHen,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool bundled = true)
     {
         if (!manifest.Payloads.Any(payload => payload.Id.Equals(BootSettings.KstuffPayloadId, StringComparison.OrdinalIgnoreCase)))
         {
             return true;
         }
 
+        var suffix = bundled
+            ? ", so OnionHEN and the payloads after it were not launched. Bundled kstuff stays off."
+            : ", so OnionHEN and the payloads after it were not launched.";
         var kstuff = beforeHen.Concat(fromHen).FirstOrDefault(item => item.Payload.Id.Equals(BootSettings.KstuffPayloadId, StringComparison.OrdinalIgnoreCase)).Payload;
         if (kstuff is null)
         {
             var why = _notes.GetValueOrDefault(BootSettings.KstuffPayloadId);
             var detail = string.IsNullOrWhiteSpace(why) ? "kstuff-lite did not resolve" : "kstuff-lite did not resolve (" + why + ")";
-            SkipAfterKstuff(fromHen, detail + ", so OnionHEN and the payloads after it were not launched. Bundled kstuff stays off.");
+            SkipAfterKstuff(fromHen, detail + suffix);
             return false;
         }
 
@@ -452,7 +503,7 @@ public sealed class SetupRunner(SetupManifest manifest, SetupOptions options, Se
 
         var reason = _notes.GetValueOrDefault(BootSettings.KstuffPayloadId);
         var unready = string.IsNullOrWhiteSpace(reason) ? "kstuff-lite is not ready" : "kstuff-lite is not ready (" + reason + ")";
-        SkipAfterKstuff(fromHen, unready + ", so OnionHEN and the payloads after it were not launched. Bundled kstuff stays off.");
+        SkipAfterKstuff(fromHen, unready + suffix);
         return false;
     }
 
@@ -486,7 +537,7 @@ public sealed class SetupRunner(SetupManifest manifest, SetupOptions options, Se
                 continue;
             }
 
-            var refusal = await KstuffGuard.RefusalAsync(payload, services, options.FtpPort, cancellationToken);
+            var refusal = await KstuffGuard.RefusalAsync(payload, manifest, services, options.FtpPort, cancellationToken, OnionHenUploaded);
             if (refusal is not null)
             {
                 Ui.Info(refusal);

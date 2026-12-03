@@ -16,7 +16,7 @@ The `docker` line uses the published [`containinger/ps5lm-companion`](https://hu
 | `--host` | Console IP or host name. Repeat the option to visit more than one console |
 | `--all-consoles` | Every console in `PS5:Consoles` and in `{Companion__DataDirectory}/consoles.json`. A stored console whose id is already configured is skipped. Cannot be combined with `--host` |
 | `--apps` | Also update the installed PS5LM / PS5LM Plus app |
-| `--settings` | Rewrite the autoload list, the Payload Manager countdown and OnionHEN's bundled-kstuff switch. With `--check`, only report them |
+| `--settings` | Rewrite the autoload list, the Payload Manager countdown and OnionHEN's bundled-kstuff switch (v0.9.x). With `--check`, only report them |
 | `--variant` | With `--apps`: only that variant (an explicit variant that is not installed is a warning) |
 | `--restart` | Stop and relaunch an updated payload that is still running (VoidShell by its pid file, ShadowMountPlus by launching the new copy; see below) |
 | `--check` | Report what is out of date and change nothing |
@@ -71,15 +71,16 @@ that are not pinned payloads are kept. The check flags only the pinned entries:
 - A payload id is listed twice, or more than one kstuff is listed. `--settings` does not save that list; remove the extra entry and run it again.
 - Autoload is off.
 - `AUTOLOAD_DELAY` is reported and is under 10 s. A manager that does not report the countdown is not flagged.
-- OnionHEN's `[kstuff] autoload` is not `false` while kstuff-lite is stored. A console that does not have it stored is not flagged, and its bundled kstuff is left as it is.
-- kstuff-lite is in the autoload list while OnionHEN is stored and `/data/OnionHEN/config.ini` does not exist. That is drift: the next boot would load two kstuffs. `--settings` removes the kstuff-lite entry. A list that already omits it is not drift; the missing file stays a warning and boot settings stay pending until OnionHEN creates the file. A console with no stored OnionHEN keeps kstuff-lite in the list, because nothing there loads a bundled copy. Once the file exists, the recommendation is kstuff-lite in the list and the bundled copy off, and the same `--settings` run writes the switch before the list.
+- OnionHEN v0.9.x still loads its bundled kstuff: `[kstuff] autoload` is not `false` while kstuff-lite is stored. A console that does not have it stored is not flagged, and its bundled kstuff is left as it is. OnionHEN v1.0 or newer does not bundle kstuff, so this switch is not flagged and not written.
+- On OnionHEN v0.9.x, kstuff-lite is in the autoload list while OnionHEN is stored and `/data/OnionHEN/config.ini` does not exist. That is drift: the next boot would load two kstuffs. `--settings` removes the kstuff-lite entry. A list that already omits it is not drift; the missing file stays a warning and boot settings stay pending until OnionHEN creates the file. A console with no stored OnionHEN, or one on OnionHEN v1.x, keeps kstuff-lite in the list. Once the file exists on v0.9.x, the recommendation is kstuff-lite in the list and the bundled copy off, and the same `--settings` run writes the switch before the list.
 
-`update` will not launch kstuff-lite or OnionHEN when that send would put two kstuffs on the kernel. It reads the process list and the config again immediately before the send. Replacing ftpsrv (`--restart`) happens after `--settings`, so the config read is not racing an ftpsrv handoff.
+`update` will not launch a second kstuff, and will not send OnionHEN v1.x unless kstuff is already running. On v0.9.x it will not send OnionHEN while a kstuff is running and the bundled copy is not confirmed off. It reads the process list and the config again immediately before the send. Replacing ftpsrv (`--restart`) happens after `--settings`, so the config read is not racing an ftpsrv handoff. Replacing OnionHEN with a v1.x build without `--settings` warns when kstuff-lite is missing from the autoload list: run `update --settings` (or Fix settings on the dashboard) before rebooting.
 
 Payload Manager older than 0.6.0 does not store `AUTOLOAD_DELAY` (`get_config` arrived in 0.6.0). Those consoles are not flagged
 and the list is not written. An OnionHEN slot that names a build older than 0.9.0 (`repo/onionhen@v0.0.13`) does not read
-`[kstuff] autoload`, so that switch is not flagged and not written. A `local/onionhen` slot has no revision and is treated as
-current. FTP not answering is reported as not confirmed and is not drift; a kstuff-lite entry that is already in the list is left there.
+`[kstuff] autoload`, so that switch is not flagged and not written. A `local/onionhen` slot has no revision: if this run
+uploaded the pin, or the stored ELF hashes to the pin, it follows the manifest version; otherwise it is treated as v0.9.x.
+FTP not answering is reported as not confirmed and is not drift; a kstuff-lite entry that is already in the list is left there.
 
 The background file check records these findings on `updates.settings` next to the outdated payloads. `POST /api/consoles/{id}/updates/check`
 refreshes both.

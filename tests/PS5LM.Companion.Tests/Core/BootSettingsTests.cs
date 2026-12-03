@@ -16,7 +16,7 @@ public sealed class BootSettingsTests
         var outcome = await Check(harness);
 
         Assert.Empty(outcome.Drift);
-        Assert.Contains(outcome.Lines, line => line.Status == SetupStatus.Ok && line.Message.Contains("match the recommendation", StringComparison.Ordinal));
+        Assert.Contains(outcome.Lines, line => line.Status == SetupStatus.Ok && (line.Message.Contains("match the recommendation", StringComparison.Ordinal) || line.Message.Contains("does not bundle kstuff", StringComparison.Ordinal)));
     }
 
     [Fact]
@@ -73,7 +73,7 @@ public sealed class BootSettingsTests
     [Fact]
     public async Task Bundled_kstuff_left_on_is_drift()
     {
-        using var harness = await PreparedAsync();
+        using var harness = await PreparedAsync("v0.9.0");
         harness.Files.AddFile(ConfigPath, harness.Files.Text(ConfigPath)!.Replace("autoload=false", "autoload=true", StringComparison.Ordinal));
 
         var outcome = await Check(harness);
@@ -84,7 +84,7 @@ public sealed class BootSettingsTests
     [Fact]
     public async Task A_missing_config_is_pending_and_kstuff_lite_in_the_list_is_drift()
     {
-        using var harness = await PreparedAsync();
+        using var harness = await PreparedAsync("v0.9.0");
         await harness.Files.DeleteAsync(ConfigPath, CancellationToken.None);
 
         var withKstuff = await Check(harness);
@@ -199,7 +199,7 @@ public sealed class BootSettingsTests
     [Fact]
     public async Task Apply_is_idempotent_and_keeps_a_foreign_entry()
     {
-        using var harness = await PreparedAsync();
+        using var harness = await PreparedAsync("v0.9.0");
         harness.Autoload = new AutoloadConfig(true, harness.Autoload.List.Replace("!8000", "!1000", StringComparison.Ordinal) + ",!3000,local/mine", 4, true);
         var lines = new List<(string Component, SetupStatus Status, string Message)>();
         var resolved = Resolved(harness);
@@ -262,9 +262,65 @@ public sealed class BootSettingsTests
         Assert.Equal(transfer || loading || command, BootSettings.IsBusy(status, transfer));
     }
 
-    private static async Task<SetupHarness> PreparedAsync()
+    [Fact]
+    public async Task V1_does_not_flag_bundled_kstuff_or_a_missing_config()
+    {
+        using var harness = await PreparedAsync();
+        harness.Files.AddFile(ConfigPath, harness.Files.Text(ConfigPath) + "[kstuff]\nautoload=true\n");
+
+        var withSwitchOn = await Check(harness);
+
+        Assert.DoesNotContain(withSwitchOn.Drift, item => item.Id == "onionhen-kstuff");
+        Assert.Contains(withSwitchOn.Lines, line => line.Message.Contains("does not bundle kstuff", StringComparison.Ordinal));
+        Assert.Contains("local/kstuff-lite", harness.Autoload.List, StringComparison.Ordinal);
+
+        await harness.Files.DeleteAsync(ConfigPath, CancellationToken.None);
+        var missing = await Check(harness);
+
+        Assert.DoesNotContain(missing.Drift, item => item.Id is "onionhen-kstuff" or "autoload-kstuff");
+        Assert.DoesNotContain(missing.Lines, line => line.Message.Contains("pending", StringComparison.Ordinal));
+        Assert.Contains("local/kstuff-lite", harness.Autoload.List, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Unupdated_local_onionhen_still_enforces_the_bundled_switch()
+    {
+        using var harness = await PreparedAsync();
+        var onion = harness.Stored.Single(item => item.FileName == "onionhen.elf");
+        harness.Files.AddFile(onion.Path!, "stale onionhen"u8.ToArray());
+        harness.Files.AddFile(ConfigPath, harness.Files.Text(ConfigPath)!.Replace("autoload=false", "autoload=true", StringComparison.OrdinalIgnoreCase));
+        if (!harness.Files.Text(ConfigPath)!.Contains("[kstuff]", StringComparison.Ordinal))
+        {
+            harness.Files.AddFile(ConfigPath, harness.Files.Text(ConfigPath) + "[kstuff]\nautoload=true\n");
+        }
+
+        var outcome = await Check(harness);
+
+        Assert.Equal("onionhen-kstuff", Assert.Single(outcome.Drift).Id);
+    }
+
+    [Fact]
+    public async Task Repo_slot_v090_still_enforces_the_bundled_switch()
+    {
+        using var harness = await PreparedAsync();
+        var onion = harness.Stored.Single(item => item.FileName == "onionhen.elf");
+        harness.Stored.Remove(onion);
+        harness.Stored.Add(onion with { Slot = "repo/onionhen@v0.9.0" });
+        harness.Files.AddFile(ConfigPath, harness.Files.Text(ConfigPath) + "[kstuff]\nautoload=true\n");
+
+        var outcome = await Check(harness);
+
+        Assert.Equal("onionhen-kstuff", Assert.Single(outcome.Drift).Id);
+    }
+
+    private static async Task<SetupHarness> PreparedAsync(string? onionHenVersion = null)
     {
         var harness = new SetupHarness();
+        if (onionHenVersion is not null)
+        {
+            harness.PinOnionHen(onionHenVersion);
+        }
+
         harness.VoidShell.SetUp([SetupHarness.TitleId]);
         harness.Files.AddFile(ConfigPath, "[general]\nx=1\n[app_jailbreak]\nexact_title_ids = PPSA00001\n");
         await harness.Runner(SetupHarness.Options()).RunAsync(CancellationToken.None);
