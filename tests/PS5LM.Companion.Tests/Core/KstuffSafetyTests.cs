@@ -133,6 +133,21 @@ public sealed class KstuffSafetyTests
     }
 
     [Fact]
+    public async Task Update_refuses_legacy_onionhen_while_kstuff_is_already_running()
+    {
+        using var harness = await PreparedUpdateConsoleAsync();
+        harness.PinOnionHen("v0.0.13");
+        harness.Processes.Remove("onion_daemon.elf");
+        Stale(harness, "onionhen.elf");
+
+        var report = await Update(harness, SafetyCommand.Update).RunAsync(CancellationToken.None);
+
+        Assert.Contains("upload:onionhen.elf", harness.Events);
+        Assert.DoesNotContain("load:onionhen.elf", harness.Events);
+        Assert.Contains(report.Lines, line => line.Component == "OnionHEN" && line.Message.Contains("always loads its bundled copy", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Settings_are_applied_before_an_ftpsrv_handoff()
     {
         using var harness = await PreparedUpdateConsoleAsync();
@@ -156,6 +171,7 @@ public sealed class KstuffSafetyTests
             return New(state, onionHenVersion);
         }
 
+        onionHenVersion ??= state is ConsoleState.OnionV09 ? "v0.9.0" : null;
         var harness = New(ConsoleState.Prepared, onionHenVersion);
         await harness.Runner(SetupHarness.Options()).RunAsync(CancellationToken.None);
         await SeedPayloadBytesAsync(harness);

@@ -68,7 +68,16 @@ public static class KstuffGuard
 
         if (onionMode == OnionHenKstuffMode.BundledLegacy)
         {
-            return null;
+            return kstuffRunning
+                ? "OnionHEN was not launched: kstuff is already running and this OnionHEN always loads its bundled copy. Reboot the console, then run setup again."
+                : null;
+        }
+
+        if (onionMode == OnionHenKstuffMode.Unverified)
+        {
+            return kstuffRunning && await BundledMayLoadAsync(services, ftpPort, cancellationToken)
+                ? "OnionHEN was not launched: kstuff is already running and OnionHEN's bundled kstuff is not confirmed off. Reboot the console, then run setup again."
+                : null;
         }
 
         if (kstuffRunning && await BundledMayLoadAsync(services, ftpPort, cancellationToken))

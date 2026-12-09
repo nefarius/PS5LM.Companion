@@ -198,6 +198,37 @@ public sealed class BootSettingsTests
     }
 
     [Fact]
+    public async Task An_unreadable_onionhen_elf_leaves_autoload_kstuff_alone()
+    {
+        using var harness = await PreparedAsync();
+        var onion = harness.Stored.Single(item => item.FileName == "onionhen.elf");
+        harness.Files.Unreadable.Add(onion.Path!);
+        await harness.Files.DeleteAsync(ConfigPath, CancellationToken.None);
+        var list = harness.Autoload.List;
+
+        var lines = new List<string>();
+        var decision = await BootSettings.ApplyKstuffAsync(
+            harness.Manifest,
+            Resolved(harness),
+            Services(harness),
+            2121,
+            new OnionConfigSession(),
+            (_, _, message) => lines.Add(message),
+            CancellationToken.None);
+        await BootSettings.ApplyAutoloadAsync(
+            Resolved(harness),
+            Services(harness),
+            (_, _, _) => { },
+            CancellationToken.None,
+            decision);
+
+        Assert.Equal(KstuffAutoload.Leave, decision);
+        Assert.Contains(lines, line => line.Contains("unverified", StringComparison.Ordinal));
+        Assert.Contains("local/kstuff-lite", harness.Autoload.List, StringComparison.Ordinal);
+        Assert.Equal(list, harness.Autoload.List);
+    }
+
+    [Fact]
     public async Task Apply_is_idempotent_and_keeps_a_foreign_entry()
     {
         using var harness = await PreparedAsync("v0.9.0");

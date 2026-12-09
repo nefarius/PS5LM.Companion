@@ -210,6 +210,12 @@ public static class BootSettings
             return KstuffAutoload.Include;
         }
 
+        if (mode == OnionHenKstuffMode.Unverified)
+        {
+            report("OnionHEN kstuff", SetupStatus.Warn, "Could not read the stored OnionHEN ELF, so its kstuff model is unverified. Bundled kstuff was left unchanged and kstuff-lite was not removed from autoload.");
+            return KstuffAutoload.Leave;
+        }
+
         if (!await services.Probe.PortOpenAsync(ftpPort, cancellationToken))
         {
             report("OnionHEN kstuff", SetupStatus.Warn, $"ftpsrv is not answering, so {OnionConfigPath} was not checked. Bundled kstuff is not confirmed off.");
@@ -254,7 +260,13 @@ public static class BootSettings
         CancellationToken cancellationToken,
         bool uploadedPin = false)
     {
-        if (uploadedPin || await HashMatchesPinAsync(manifest, onion, services, ftpPort, cancellationToken))
+        if (uploadedPin)
+        {
+            return ClassifyManifest(manifest);
+        }
+
+        var hash = await HashMatchesPinAsync(manifest, onion, services, ftpPort, cancellationToken);
+        if (hash == true)
         {
             return ClassifyManifest(manifest);
         }
@@ -262,6 +274,11 @@ public static class BootSettings
         if (onion is not null && TrySlotVersion(onion.Slot, out var slotVersion))
         {
             return ClassifyOnionHen(slotVersion);
+        }
+
+        if (hash is null)
+        {
+            return OnionHenKstuffMode.Unverified;
         }
 
         return onion is null ? ClassifyManifest(manifest) : OnionHenKstuffMode.BundledConfigurable;
@@ -310,7 +327,8 @@ public static class BootSettings
         || item.FileName.Contains("onion", StringComparison.OrdinalIgnoreCase)
         || AutoloadListBuilder.PayloadId(item.Slot)?.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase) == true;
 
-    private static async Task<bool> HashMatchesPinAsync(
+    /// <summary>True when the stored ELF hashes to the pin, false when it differs or cannot be considered, null when the file could not be read.</summary>
+    private static async Task<bool?> HashMatchesPinAsync(
         SetupManifest manifest,
         ManagedPayload? onion,
         SetupServices services,
@@ -326,8 +344,13 @@ public static class BootSettings
         }
 
         var remote = await services.Files.ReadBytesAsync(path, MaxOnionHenBytes, cancellationToken);
+        if (remote is null)
+        {
+            return null;
+        }
+
         var pin = manifest.Payloads.FirstOrDefault(payload => payload.Id.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase));
-        return remote is not null && pin is not null
+        return pin is not null
             && string.Equals(Convert.ToHexStringLower(SHA256.HashData(remote)), pin.Sha256, StringComparison.Ordinal);
     }
 
@@ -504,6 +527,12 @@ public static class BootSettings
         if (mode == OnionHenKstuffMode.BundledLegacy)
         {
             lines.Add(new ReportLine("OnionHEN kstuff", SetupStatus.Ok, $"OnionHEN {SlotRevision(onion.Slot)} does not read [kstuff] autoload, so it was not compared."));
+            yield break;
+        }
+
+        if (mode == OnionHenKstuffMode.Unverified)
+        {
+            lines.Add(new ReportLine("OnionHEN kstuff", SetupStatus.Warn, "Could not read the stored OnionHEN ELF, so its kstuff model was not compared."));
             yield break;
         }
 
@@ -688,6 +717,9 @@ public enum OnionHenKstuffMode
 
     /// <summary>Older than 0.9.0: bundles kstuff and ignores the config key.</summary>
     BundledLegacy,
+
+    /// <summary>Stored ELF could not be read and no versioned slot named the build.</summary>
+    Unverified,
 }
 
 /// <summary>Whether the autoload list may name kstuff-lite.</summary>
