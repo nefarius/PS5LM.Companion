@@ -32,8 +32,8 @@ public sealed class SetupBuildersTests
         Assert.Null(shadow.PidFile);
         Assert.False(shadow.HandoffWhileTitleRuns);
         var ftpsrv = manifest.Payloads.Single(p => p.Id == "ftpsrv");
-        Assert.Equal("v0.21.1-nefarius.1", ftpsrv.Version);
-        Assert.StartsWith("https://github.com/nefarius/ftpsrv/releases/download/v0.21.1-nefarius.1/", ftpsrv.Url, StringComparison.Ordinal);
+        Assert.Equal("v0.22-nefarius.1", ftpsrv.Version);
+        Assert.StartsWith("https://github.com/nefarius/ftpsrv/releases/download/v0.22-nefarius.1/", ftpsrv.Url, StringComparison.Ordinal);
         Assert.True(ftpsrv.SelfReplacing);
         Assert.True(ftpsrv.HandoffWhileTitleRuns);
         Assert.Equal(2121, ftpsrv.Ready.Port);

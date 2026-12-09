@@ -26,7 +26,9 @@ Start the companion with `PS5__Consoles__<id>__Host=<console>` and open the dash
    claim the model is loading forever.
 4. **Unload**: press Unload. The app restarts without a model and the status returns to *No model loaded*.
 5. **Download**: queue a small GGUF. Watch download then upload progress; the file appears under `models/` only
-   when complete (never as `.part` in the model list); the Models page shows it afterwards.
+   when complete (never as `.part` in the model list); the Models page shows it afterwards. On internal storage
+   with the pinned ftpsrv fork, a multi-hundred-megabyte upload should sit near 100 MB/s rather than the ~65 MB/s
+   of `v0.21.1-nefarius.1`.
 6. **Interrupted upload**: pull the network cable or sleep the console mid-upload. The transfer fails, no partial
    `.gguf` remains, and queuing the file again reuses the verified download from the cache.
 7. **Storage**: with ps5-exporter running, free space shows on the dashboard and a download larger than the free

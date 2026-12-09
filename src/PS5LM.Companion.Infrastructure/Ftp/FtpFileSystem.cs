@@ -436,7 +436,10 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
     {
         ConnectTimeout = (int)ConnectTimeout.TotalMilliseconds,
         DataConnectionConnectTimeout = (int)ConnectTimeout.TotalMilliseconds,
-        ReadTimeout = 20_000,
+        // Large GGUF uploads end with fsync on BFS; 20 s was enough for 256 MiB, 60 s leaves headroom.
+        ReadTimeout = 60_000,
+        // Default 4 KiB local reads were slower than a raw FTP client against the same ftpsrv.
+        LocalFileBufferSize = 1024 * 1024,
         RetryAttempts = 1,
         // ftpsrv speaks plain FTP, and its listings are Unix style.
         EncryptionMode = FtpEncryptionMode.None,

@@ -166,17 +166,27 @@ so a failed start is a warning; that does not make the companion work without Vo
 
 ## ftpsrv fork build
 
-Upstream ftpsrv v0.21.1 passes an uninitialised `addr_len` to `accept()` in `ftp_data_open()`. Depending on what is on the stack, `accept()`
-fails with `EINVAL` and `RETR` answers `550 Invalid argument` (directory listings keep working) until the console is rebooted. The upstream fix
-([ps5-payload-dev/ftpsrv#31](https://github.com/ps5-payload-dev/ftpsrv/pull/31)) is not merged yet, so the manifest pins the reproducible fork build
-[nefarius/ftpsrv `v0.21.1-nefarius.1`](https://github.com/nefarius/ftpsrv/releases/tag/v0.21.1-nefarius.1): upstream master (v0.21.1 plus the kernel offsets for
-firmware 14.00 to 14.22) with that one-line fix, built with ps5-payload-sdk v0.45 in Docker. The MLSD, `RETR` and `STOR` behaviour the companion relies on is unchanged,
-so the recorded fixtures under `Fixtures/ftpsrv/0.21.1` still apply. Unlike VoidShell, the fork is not a hard requirement: upstream ftpsrv works wherever the bug does not show.
+The manifest pins the reproducible fork build
+[nefarius/ftpsrv `v0.22-nefarius.1`](https://github.com/nefarius/ftpsrv/releases/tag/v0.22-nefarius.1):
+upstream master (v0.22 plus the kernel offsets for firmware 14.00 to 14.23) with BFS-accelerated uploads from
+[ps5-payload-dev/ftpsrv#34](https://github.com/ps5-payload-dev/ftpsrv/pull/34). `sceFsBfsExtendFile` is resolved with
+`dlopen`/`dlsym` so a missing `libSceFsInternalForVsh` export does not prevent `ftpsrv` from starting. Built with
+ps5-payload-sdk v0.45 in Docker.
 
-To fix a console that already runs upstream ftpsrv, run [`update --restart`](update.md). ftpsrv stops any other `ftpsrv.elf` when it starts, so the new copy takes over
-without a reboot and without waiting for a running title. If ftpsrv is dead, plain `update` uploads and launches the pinned build through Payload Manager.
+Upstream v0.22 already includes the `addr_len` `accept()` fix from
+[ps5-payload-dev/ftpsrv#31](https://github.com/ps5-payload-dev/ftpsrv/pull/31). The fork stays pinned because #34 is not
+merged yet: internal SSD `STOR` of a new empty file (the companion's `{model}.part` uploads) preallocates on BFS and
+overlaps TCP reception with disk writes. Uploads to the app sandbox, M.2 and USB still use ordinary writes. The MLSD,
+`RETR` and `DELE` behaviour the companion relies on is unchanged, so the recorded fixtures under
+`Fixtures/ftpsrv/0.21.1` still apply. Unlike VoidShell, the fork is not a hard requirement: upstream ftpsrv works, it
+is just slower on internal storage.
 
-To go back to upstream once it ships the fix, repin `version`, `url` and `sha256` of `ftpsrv` and run `setup --verify-manifest`.
+To put the pinned build on a console that already runs another ftpsrv, run [`update --restart`](update.md). ftpsrv
+stops any other `ftpsrv.elf` when it starts, so the new copy takes over without a reboot and without waiting for a
+running title. If ftpsrv is dead, plain `update` uploads and launches the pinned build through Payload Manager.
+
+To go back to upstream once it ships the BFS upload path, repin `version`, `url` and `sha256` of `ftpsrv` and run
+`setup --verify-manifest`.
 
 ## ShadowMountPlus configuration
 

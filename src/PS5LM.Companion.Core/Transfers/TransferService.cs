@@ -638,6 +638,9 @@ public sealed partial class TransferService
         var part = final + PartSuffix;
         try
         {
+            // A leftover .part from a previous failed cleanup is not empty, so ftpsrv's BFS fast path
+            // (new files from offset 0) would skip it. Delete first; a missing file is a no-op.
+            await console.FileSystem.DeleteAsync(part, token);
             await using var stream = File.OpenRead(cachePath);
             await console.FileSystem.UploadAsync(
                 stream,
