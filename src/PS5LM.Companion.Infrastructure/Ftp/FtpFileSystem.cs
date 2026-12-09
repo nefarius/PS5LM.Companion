@@ -380,7 +380,7 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
         slot.Holder = new Holder(name, started);
         try
         {
-            await using var client = new AsyncFtpClient(options.Host, "anonymous", "anonymous", options.FtpPort, CreateConfig());
+            await using var client = new AsyncFtpClient(options.Host, "anonymous", "anonymous", options.FtpPort, CreateConfig(lane));
             using var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             connectTimeout.CancelAfter(ConnectTimeout);
             try
@@ -432,12 +432,14 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
 
     private sealed record Holder(string Name, long Started);
 
-    private static FtpConfig CreateConfig() => new()
+    private static FtpConfig CreateConfig(Lane lane) => new()
     {
         ConnectTimeout = (int)ConnectTimeout.TotalMilliseconds,
         DataConnectionConnectTimeout = (int)ConnectTimeout.TotalMilliseconds,
-        // Large GGUF uploads end with fsync on BFS; 20 s was enough for 256 MiB, 60 s leaves headroom.
-        ReadTimeout = 60_000,
+        // STOR waits for ftpsrv's BFS fsync on the bulk lane (20 s covered 256 MiB; 60 s leaves headroom).
+        // Control-lane listings and small writes keep FluentFTP's 15 s default so a silent server does not
+        // occupy that lane for a full minute and delay model load, unload, and status.
+        ReadTimeout = lane == Lane.Bulk ? 60_000 : 15_000,
         RetryAttempts = 1,
         // ftpsrv speaks plain FTP, and its listings are Unix style.
         EncryptionMode = FtpEncryptionMode.None,
