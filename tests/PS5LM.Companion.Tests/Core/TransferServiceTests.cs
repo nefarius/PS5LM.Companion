@@ -41,6 +41,24 @@ public sealed class TransferServiceTests
     }
 
     [Fact]
+    public async Task A_stale_part_file_is_deleted_before_upload()
+    {
+        var (harness, queued) = await EnqueuedAsync(h => h.FileSystem.AddFile("/data/PS5LM/models/tiny-Q4.gguf.part", "stale"));
+        await using var _ = harness;
+        harness.StartWorker();
+
+        var done = await harness.WaitUntilFinishedAsync(queued.Id);
+
+        Assert.Equal(TransferState.Completed, done.State);
+        Assert.Equal(FakeHub.Content, harness.FileSystem.Files[Final]);
+        Assert.DoesNotContain(harness.FileSystem.Files.Keys, k => k.EndsWith(".part", StringComparison.Ordinal));
+        const string part = "/data/PS5LM/models/tiny-Q4.gguf.part";
+        var delete = harness.FileSystem.Operations.FindIndex(op => op == ("Delete", part));
+        var upload = harness.FileSystem.Operations.FindIndex(op => op == ("Upload", part));
+        Assert.True(delete >= 0 && upload > delete);
+    }
+
+    [Fact]
     public async Task A_hash_mismatch_discards_the_download_and_uploads_nothing()
     {
         var (harness, queued) = await EnqueuedAsync();

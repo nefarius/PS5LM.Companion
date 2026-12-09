@@ -18,6 +18,12 @@ public sealed partial class TransferService
 {
     private const string PartSuffix = ".part";
 
+    /// <summary>
+    /// Local read buffer when streaming a verified file to the console. The FTP client does not apply its
+    /// own local-file buffer to a caller-supplied stream.
+    /// </summary>
+    private const int UploadReadBufferSize = 1024 * 1024;
+
     private readonly IModelHub _hub;
     private readonly IConsoleRegistry _consoles;
     private readonly ITransferStore _store;
@@ -636,9 +642,27 @@ public sealed partial class TransferService
     {
         var final = $"{target.FtpPath}/{transfer.FileName}";
         var part = final + PartSuffix;
+        var startedUpload = false;
         try
         {
-            await using var stream = File.OpenRead(cachePath);
+            // A leftover .part from a previous failed cleanup is not empty, so ftpsrv's BFS fast path
+            // (new files from offset 0) would skip it. A missing file is a no-op. STOR still replaces
+            // the file if this lookup or DELE fails, so a control-lane error must not skip the upload.
+            try
+            {
+                await console.FileSystem.DeleteAsync(part, token);
+            }
+            catch (ConsoleUnreachableException)
+            {
+            }
+
+            await using var stream = new FileStream(
+                cachePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                UploadReadBufferSize);
+            startedUpload = true;
             await console.FileSystem.UploadAsync(
                 stream,
                 part,
@@ -648,14 +672,18 @@ public sealed partial class TransferService
         }
         catch
         {
-            // Never leave a partial model behind on the console. The cache keeps the verified download for a retry.
-            try
+            // Only a STOR that may have created a partial file needs an uncancellable cleanup. A cancel
+            // during the pre-upload delete must not hold the control lane and block the next transfer.
+            if (startedUpload)
             {
-                await console.FileSystem.DeleteAsync(part, CancellationToken.None);
-            }
-            catch (ConsoleUnreachableException)
-            {
-                // The console is gone; the leftover .part is ignored by the apps.
+                try
+                {
+                    await console.FileSystem.DeleteAsync(part, CancellationToken.None);
+                }
+                catch (ConsoleUnreachableException)
+                {
+                    // The console is gone; the leftover .part is ignored by the apps.
+                }
             }
 
             throw;
