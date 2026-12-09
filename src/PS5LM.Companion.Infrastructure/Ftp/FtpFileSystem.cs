@@ -23,6 +23,12 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
 {
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(5);
 
+    /// <summary>FluentFTP's default. Listings, small writes, and RETR fail a silent server on this budget.</summary>
+    private const int DefaultReadTimeoutMs = 15_000;
+
+    /// <summary>STOR waits for ftpsrv's BFS fsync; 20 s covered 256 MiB, 60 s leaves headroom.</summary>
+    private const int UploadReadTimeoutMs = 60_000;
+
     /// <summary>Waiting this long behind another operation is worth a log line.</summary>
     private static readonly TimeSpan SlowGateWait = TimeSpan.FromSeconds(1);
 
@@ -137,7 +143,8 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
                 return true;
             },
             cancellationToken,
-            Lane.Bulk);
+            Lane.Bulk,
+            UploadReadTimeoutMs);
 
     public Task DownloadToAsync(string path, Stream destination, IProgress<long>? progress, CancellationToken cancellationToken) =>
         RunAsync(
@@ -350,7 +357,12 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
         Bulk,
     }
 
-    private async Task<T> RunAsync<T>(Func<AsyncFtpClient, Task<T>> operation, CancellationToken cancellationToken, Lane lane = Lane.Control, [CallerMemberName] string name = "")
+    private async Task<T> RunAsync<T>(
+        Func<AsyncFtpClient, Task<T>> operation,
+        CancellationToken cancellationToken,
+        Lane lane = Lane.Control,
+        int readTimeoutMs = DefaultReadTimeoutMs,
+        [CallerMemberName] string name = "")
     {
         var slot = lane == Lane.Bulk ? _bulk : _control;
         var queued = Stopwatch.GetTimestamp();
@@ -380,7 +392,7 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
         slot.Holder = new Holder(name, started);
         try
         {
-            await using var client = new AsyncFtpClient(options.Host, "anonymous", "anonymous", options.FtpPort, CreateConfig(lane));
+            await using var client = new AsyncFtpClient(options.Host, "anonymous", "anonymous", options.FtpPort, CreateConfig(readTimeoutMs));
             using var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             connectTimeout.CancelAfter(ConnectTimeout);
             try
@@ -432,14 +444,11 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
 
     private sealed record Holder(string Name, long Started);
 
-    private static FtpConfig CreateConfig(Lane lane) => new()
+    private static FtpConfig CreateConfig(int readTimeoutMs) => new()
     {
         ConnectTimeout = (int)ConnectTimeout.TotalMilliseconds,
         DataConnectionConnectTimeout = (int)ConnectTimeout.TotalMilliseconds,
-        // STOR waits for ftpsrv's BFS fsync on the bulk lane (20 s covered 256 MiB; 60 s leaves headroom).
-        // Control-lane listings and small writes keep FluentFTP's 15 s default so a silent server does not
-        // occupy that lane for a full minute and delay model load, unload, and status.
-        ReadTimeout = lane == Lane.Bulk ? 60_000 : 15_000,
+        ReadTimeout = readTimeoutMs,
         RetryAttempts = 1,
         // ftpsrv speaks plain FTP, and its listings are Unix style.
         EncryptionMode = FtpEncryptionMode.None,
