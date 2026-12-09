@@ -223,6 +223,7 @@ public sealed class UpdateRunner
 
         if (uploaded.Count == 0)
         {
+            await WarnIfOnionHenNeedsKstuffInAutoloadAsync(uploaded, cancellationToken);
             return;
         }
 
@@ -800,33 +801,54 @@ public sealed class UpdateRunner
             return;
         }
 
-        if (!uploaded.Any(payload => payload.Id.Equals("onionhen", StringComparison.OrdinalIgnoreCase))
-            || BootSettings.ClassifyManifest(_manifest) != OnionHenKstuffMode.ExternalRequired)
+        var inventory = await _services.Manager.ListPayloadsAsync(cancellationToken);
+        var onionPin = _manifest.Payloads.FirstOrDefault(payload =>
+            payload.Id.Equals(BootSettings.OnionHenPayloadId, StringComparison.OrdinalIgnoreCase));
+        var storedOnion = onionPin is null ? null : SetupRunner.FindStored(inventory, onionPin);
+        if (storedOnion is null)
+        {
+            return;
+        }
+
+        var mode = await BootSettings.ResolveOnionHenKstuffModeAsync(
+            _manifest,
+            storedOnion,
+            _services,
+            _options.FtpPort,
+            cancellationToken,
+            uploaded.Any(payload => payload.Id.Equals(BootSettings.OnionHenPayloadId, StringComparison.OrdinalIgnoreCase)));
+        if (mode != OnionHenKstuffMode.ExternalRequired)
         {
             return;
         }
 
         var autoload = await _services.Manager.GetAutoloadAsync(cancellationToken);
-        if (autoload is null || ListHasPayload(autoload.List, BootSettings.KstuffPayloadId))
+        if (autoload is { Enabled: true } && KstuffPrecedesOnionHen(autoload.List))
         {
             return;
         }
 
         var kstuff = _manifest.Payloads.FirstOrDefault(payload =>
             payload.Id.Equals(BootSettings.KstuffPayloadId, StringComparison.OrdinalIgnoreCase));
-        var kstuffStored = kstuff is not null
-            && SetupRunner.FindStored(await _services.Manager.ListPayloadsAsync(cancellationToken), kstuff) is not null;
+        var kstuffStored = kstuff is not null && SetupRunner.FindStored(inventory, kstuff) is not null;
         var message = kstuffStored
-            ? "OnionHEN v1.0 or newer does not bundle kstuff. kstuff-lite is not in the autoload list. Run update --settings (or Fix settings on the dashboard) before rebooting."
+            ? "OnionHEN v1.0 or newer does not bundle kstuff. kstuff-lite is not enabled in the autoload list ahead of OnionHEN. Run update --settings (or Fix settings on the dashboard) before rebooting."
             : "OnionHEN v1.0 or newer does not bundle kstuff. kstuff-lite is not stored. Run setup to install it before rebooting.";
         Add("OnionHEN", SetupStatus.Warn, message);
         _settingWarnings.Add(message);
     }
 
-    private static bool ListHasPayload(string? list, string payloadId) =>
-        (list ?? string.Empty)
+    private static bool KstuffPrecedesOnionHen(string? list)
+    {
+        var ids = (list ?? string.Empty)
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Any(entry => !entry.StartsWith('!') && AutoloadListBuilder.PayloadId(entry) is { } id && id.Equals(payloadId, StringComparison.OrdinalIgnoreCase));
+            .Where(entry => !entry.StartsWith('!'))
+            .Select(AutoloadListBuilder.PayloadId)
+            .ToList();
+        var kstuff = ids.FindIndex(id => string.Equals(id, BootSettings.KstuffPayloadId, StringComparison.OrdinalIgnoreCase));
+        var onion = ids.FindIndex(id => string.Equals(id, BootSettings.OnionHenPayloadId, StringComparison.OrdinalIgnoreCase));
+        return kstuff >= 0 && (onion < 0 || kstuff < onion);
+    }
 
     private void Pending(string id, string name, string pinned, string detail)
     {

@@ -1013,4 +1013,41 @@ public sealed class UpdateRunnerTests
         Assert.Contains(report.Lines, line => line.Component == "OnionHEN" && line.Status == SetupStatus.Warn && line.Message.Contains("Run setup", StringComparison.Ordinal));
         Assert.DoesNotContain(report.Lines, line => line.Message.Contains("update --settings", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task Retry_after_onionhen_v1_is_current_still_warns_when_autoload_lacks_kstuff()
+    {
+        using var harness = await PreparedAsync("v0.9.0");
+        harness.Autoload = harness.Autoload with
+        {
+            List = harness.Autoload.List.Replace("local/kstuff-lite,!8000,", string.Empty, StringComparison.Ordinal),
+        };
+        harness.PinOnionHen("v1.0.0-beta2");
+        Stale(harness, "onionhen.elf");
+        harness.Events.Clear();
+        await Runner(harness).RunAsync(CancellationToken.None);
+        harness.Events.Clear();
+
+        var report = await Runner(harness).RunAsync(CancellationToken.None);
+
+        Assert.Empty(harness.Events);
+        Assert.DoesNotContain("kstuff-lite", harness.Autoload.List, StringComparison.Ordinal);
+        Assert.Contains(report.Lines, line => line.Component == "OnionHEN" && line.Status == SetupStatus.Warn && line.Message.Contains("update --settings", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Current_v1_console_warns_when_autoload_lists_kstuff_after_onionhen()
+    {
+        using var harness = await PreparedAsync();
+        harness.Autoload = harness.Autoload with
+        {
+            List = "local/elfldr,!6000,local/onionhen,!25000,local/kstuff-lite,!8000,local/ftpsrv",
+        };
+        harness.Events.Clear();
+
+        var report = await Runner(harness).RunAsync(CancellationToken.None);
+
+        Assert.Empty(harness.Events);
+        Assert.Contains(report.Lines, line => line.Component == "OnionHEN" && line.Status == SetupStatus.Warn && line.Message.Contains("ahead of OnionHEN", StringComparison.Ordinal));
+    }
 }

@@ -254,7 +254,7 @@ public static class BootSettings
         CancellationToken cancellationToken,
         bool uploadedPin = false)
     {
-        if (await HashMatchesPinAsync(manifest, onion, services, ftpPort, cancellationToken) || uploadedPin)
+        if (uploadedPin || await HashMatchesPinAsync(manifest, onion, services, ftpPort, cancellationToken))
         {
             return ClassifyManifest(manifest);
         }
@@ -266,6 +266,49 @@ public static class BootSettings
 
         return onion is null ? ClassifyManifest(manifest) : OnionHenKstuffMode.BundledConfigurable;
     }
+
+    /// <summary>
+    /// How the live OnionHEN process treats kstuff. Versioned inventory slots and a this-run upload win over the
+    /// on-disk hash: an FTP replace can leave a v0.9.x process running around a file that already hashes to the
+    /// v1 pin, and <c>repo/onionhen@v0.9.0</c> can remain listed beside <c>local/onionhen</c>. When neither
+    /// signal applies, the stored classification is used so a stable v1 process is not blocked by the switch.
+    /// </summary>
+    public static OnionHenKstuffMode ResolveRunningOnionHenKstuffMode(
+        IReadOnlyList<ManagedPayload> inventory,
+        bool uploadedPin,
+        OnionHenKstuffMode storedMode)
+    {
+        var olderBuildListed = false;
+        var versionedExternal = false;
+        foreach (var item in inventory)
+        {
+            if (!IsOnionHenInventoryItem(item) || !TrySlotVersion(item.Slot, out var version))
+            {
+                continue;
+            }
+
+            if (ClassifyOnionHen(version) == OnionHenKstuffMode.ExternalRequired)
+            {
+                versionedExternal = true;
+            }
+            else
+            {
+                olderBuildListed = true;
+            }
+        }
+
+        if (olderBuildListed || uploadedPin)
+        {
+            return OnionHenKstuffMode.BundledConfigurable;
+        }
+
+        return versionedExternal ? OnionHenKstuffMode.ExternalRequired : storedMode;
+    }
+
+    private static bool IsOnionHenInventoryItem(ManagedPayload item) =>
+        item.Id?.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase) == true
+        || item.FileName.Contains("onion", StringComparison.OrdinalIgnoreCase)
+        || AutoloadListBuilder.PayloadId(item.Slot)?.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase) == true;
 
     private static async Task<bool> HashMatchesPinAsync(
         SetupManifest manifest,

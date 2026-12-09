@@ -103,6 +103,22 @@ public sealed class KstuffSafetyTests
     }
 
     [Fact]
+    public async Task Update_refuses_kstuff_lite_after_v1_upload_while_v09_onionhen_still_runs()
+    {
+        using var harness = await PreparedUpdateConsoleAsync("v0.9.0");
+        harness.Files.AddFile("/data/OnionHEN/config.ini", "[app_jailbreak]\nexact_title_ids = PPSA00001\n[kstuff]\nautoload=true\n");
+        harness.Processes.Remove("kstuff.elf");
+        harness.PinOnionHen("v1.0.0-beta2");
+        Stale(harness, "onionhen.elf");
+        Stale(harness, "kstuff-lite.elf");
+
+        var report = await Update(harness, SafetyCommand.Update).RunAsync(CancellationToken.None);
+
+        Assert.DoesNotContain("load:kstuff-lite.elf", harness.Events);
+        Assert.Contains(report.Lines, line => line.Component == "kstuff-lite" && line.Message.Contains("bundled kstuff is not confirmed off", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Update_refuses_onionhen_while_kstuff_is_already_running()
     {
         using var harness = await PreparedUpdateConsoleAsync("v0.9.0");
