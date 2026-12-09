@@ -48,6 +48,9 @@ internal sealed class FakeFileSystem : IPS5FileSystem
     /// <summary>Renames passed to <see cref="MoveAsync"/>, in order.</summary>
     public List<(string From, string To)> Moves { get; } = [];
 
+    /// <summary>Deletes and uploads in call order.</summary>
+    public List<(string Name, string Path)> Operations { get; } = [];
+
     public FakeFileSystem AddDirectory(string path)
     {
         var current = string.Empty;
@@ -165,6 +168,7 @@ internal sealed class FakeFileSystem : IPS5FileSystem
     public async Task UploadAsync(Stream content, string path, IProgress<long>? progress, CancellationToken cancellationToken)
     {
         ThrowIfUnreachable();
+        Operations.Add(("Upload", path));
         UploadStarted?.TrySetResult();
         if (UploadGate is not null)
         {
@@ -259,7 +263,11 @@ internal sealed class FakeFileSystem : IPS5FileSystem
         });
 
     public Task DeleteAsync(string path, CancellationToken cancellationToken) =>
-        Run(() => IgnoreDeletes || _files.Remove(path));
+        Run(() =>
+        {
+            Operations.Add(("Delete", path));
+            return IgnoreDeletes || _files.Remove(path);
+        });
 
     private Task<T> Run<T>(Func<T> action)
     {

@@ -52,6 +52,10 @@ public sealed class TransferServiceTests
         Assert.Equal(TransferState.Completed, done.State);
         Assert.Equal(FakeHub.Content, harness.FileSystem.Files[Final]);
         Assert.DoesNotContain(harness.FileSystem.Files.Keys, k => k.EndsWith(".part", StringComparison.Ordinal));
+        const string part = "/data/PS5LM/models/tiny-Q4.gguf.part";
+        var delete = harness.FileSystem.Operations.FindIndex(op => op == ("Delete", part));
+        var upload = harness.FileSystem.Operations.FindIndex(op => op == ("Upload", part));
+        Assert.True(delete >= 0 && upload > delete);
     }
 
     [Fact]
