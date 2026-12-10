@@ -28,6 +28,8 @@ public sealed class PayloadManagerRestartTests
 
         public bool ElfldrAccepts { get; set; } = true;
 
+        public bool FetchWorks { get; set; } = true;
+
         public Task<bool> AcceptsAsync(CancellationToken cancellationToken) => Task.FromResult(ElfldrAccepts);
 
         public bool Started { get; private set; }
@@ -78,7 +80,8 @@ public sealed class PayloadManagerRestartTests
             return Task.CompletedTask;
         }
 
-        public Task<string> FetchAsync(string url, string sha256, CancellationToken cancellationToken) => Task.FromResult("cache/" + sha256);
+        public Task<string> FetchAsync(string url, string sha256, CancellationToken cancellationToken) =>
+            FetchWorks ? Task.FromResult("cache/" + sha256) : throw new IOException("offline");
 
         public Task<IReadOnlyList<ManagedPayload>> ListPayloadsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
 
@@ -201,6 +204,21 @@ public sealed class PayloadManagerRestartTests
         Assert.Equal(OperationOutcome.Unavailable, result.Outcome);
         Assert.Contains("elfldr", result.Message, StringComparison.Ordinal);
         Assert.Empty(console.Killed);
+    }
+
+    [Fact]
+    public async Task A_pin_that_cannot_be_fetched_is_refused_before_anything_is_stopped()
+    {
+        var console = new Console { FetchWorks = false, ShutdownWorks = true };
+
+        var result = await Service(console).RestartAsync(CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Unavailable, result.Outcome);
+        Assert.Contains("could not be fetched", result.Message, StringComparison.Ordinal);
+        Assert.Contains("Nothing was stopped", result.Message, StringComparison.Ordinal);
+        Assert.True(console.PortOpen);
+        Assert.Empty(console.Killed);
+        Assert.Empty(console.Sent);
     }
 
     [Fact]

@@ -13,6 +13,7 @@ namespace PS5LM.Companion.Tests.Contracts;
 public sealed class PayloadManagerContractTests
 {
     [Theory]
+    [InlineData("0.6.5")]
     [InlineData("0.6.3")]
     [InlineData("0.5.2")]
     public async Task Version_text_parses(string version)
@@ -20,21 +21,25 @@ public sealed class PayloadManagerContractTests
         Assert.Equal(version, await Admin(version).GetVersionAsync(CancellationToken.None));
     }
 
-    [Fact]
-    public async Task Version_06_lists_slots_and_05_lists_paths()
+    [Theory]
+    [InlineData("0.6.5")]
+    [InlineData("0.6.3")]
+    public async Task Version_06_lists_slots_and_05_lists_paths(string version)
     {
-        var current = await Admin("0.6.3").ListPayloadsAsync(CancellationToken.None);
+        var current = await Admin(version).ListPayloadsAsync(CancellationToken.None);
         var legacy = await Admin("0.5.2").ListPayloadsAsync(CancellationToken.None);
 
         Assert.Contains(current, payload => payload.Slot == "local/elfldr" && payload.FileName == "elfldr.elf");
         Assert.Contains(legacy, payload => payload.Slot == string.Empty && payload.FileName == "elfldr.elf");
     }
 
-    [Fact]
-    public async Task Version_06_config_and_processes_round_trip()
+    [Theory]
+    [InlineData("0.6.5")]
+    [InlineData("0.6.3")]
+    public async Task Version_06_config_and_processes_round_trip(string version)
     {
         string? posted = null;
-        var admin = Admin("0.6.3", body => posted = body);
+        var admin = Admin(version, body => posted = body);
 
         var config = await admin.GetAutoloadAsync(CancellationToken.None);
         Assert.NotNull(config);
@@ -45,6 +50,9 @@ public sealed class PayloadManagerContractTests
         await admin.SetAutoloadAsync(true, config.List, config.DelaySeconds, CancellationToken.None);
         Assert.Contains("local/elfldr", posted, StringComparison.Ordinal);
         Assert.Contains("\"AUTOLOAD_DELAY\":5", posted, StringComparison.Ordinal);
+        Assert.Contains("\"AUTOLOAD_ENABLED\":true", posted, StringComparison.Ordinal);
+        Assert.DoesNotContain("AUTOLOAD_RETURN_HOME", posted, StringComparison.Ordinal);
+        Assert.DoesNotContain("PAYLOAD_API_ENABLED", posted, StringComparison.Ordinal);
 
         var processes = await admin.GetProcessesAsync(CancellationToken.None);
         Assert.Contains("kstuff.elf", processes!);
@@ -52,6 +60,7 @@ public sealed class PayloadManagerContractTests
     }
 
     [Theory]
+    [InlineData("0.6.5", 91)]
     [InlineData("0.6.3", 91)]
     [InlineData("0.5.2", 90)]
     public async Task Process_ids_return_bare_elf_names(string version, int pid)
@@ -62,10 +71,12 @@ public sealed class PayloadManagerContractTests
         Assert.Equal("kstuff.elf", processes[pid]);
     }
 
-    [Fact]
-    public async Task Version_06_rejects_a_mutating_get_and_accepts_post()
+    [Theory]
+    [InlineData("0.6.5")]
+    [InlineData("0.6.3")]
+    public async Task Version_06_rejects_a_mutating_get_and_accepts_post(string version)
     {
-        var http = Http("0.6.3");
+        var http = Http(version);
         using (var get = await http.GetAsync("/loadpayload:local/elfldr", CancellationToken.None))
         {
             Assert.Equal(HttpStatusCode.MethodNotAllowed, get.StatusCode);
@@ -82,10 +93,12 @@ public sealed class PayloadManagerContractTests
         Assert.Equal(HttpStatusCode.OK, get.StatusCode);
     }
 
-    [Fact]
-    public async Task Catalog_reads_06_process_names_and_skips_items_without_an_id()
+    [Theory]
+    [InlineData("0.6.5")]
+    [InlineData("0.6.3")]
+    public async Task Catalog_reads_06_process_names_and_skips_items_without_an_id(string version)
     {
-        var snapshot = await new PayloadManagerClient(RestService.For<IPayloadManagerApi>(Http("0.6.3"))).ReadAsync(CancellationToken.None);
+        var snapshot = await new PayloadManagerClient(RestService.For<IPayloadManagerApi>(Http(version))).ReadAsync(CancellationToken.None);
 
         Assert.True(snapshot.Available);
         Assert.Empty(snapshot.Installed);
