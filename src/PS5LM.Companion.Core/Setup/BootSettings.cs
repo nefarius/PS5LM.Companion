@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 
 using PS5LM.Companion.Core.Abstractions;
@@ -23,6 +24,8 @@ public static class BootSettings
     public const string OnionHenPayloadId = "onionhen";
     public const string OnionConfigPath = "/data/OnionHEN/config.ini";
     public const string NoKstuffPath = "/data/OnionHEN/no_kstuff";
+    public const string PayloadStorageRoot = "/data/pldmgr/payloads/";
+    private const int MaxOnionHenBytes = 16 * 1024 * 1024;
 
     /// <summary>Payload Manager 0.6.0 is the first release whose <c>get_config</c> reports <c>AUTOLOAD_DELAY</c>.</summary>
     public static readonly Version AutoloadDelaySince = new(0, 6, 0);
@@ -64,7 +67,9 @@ public static class BootSettings
             config = await services.Files.ReadTextAsync(OnionConfigPath, MaxTextBytes, cancellationToken);
         }
 
-        return Inspect(manifest, resolved, autoload, delayApi, ftpOpen, config);
+        var onion = resolved.FirstOrDefault(item => item.Payload.Id.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase)).Stored;
+        var mode = await ResolveOnionHenKstuffModeAsync(manifest, onion, services, ftpPort, cancellationToken);
+        return Inspect(manifest, resolved, autoload, delayApi, ftpOpen, config, mode);
     }
 
     /// <summary>
@@ -80,14 +85,15 @@ public static class BootSettings
         OnionConfigSession backup,
         Action<string, SetupStatus, string> report,
         CancellationToken cancellationToken,
-        bool onlyWhenKstuffIsStored = false)
+        bool onlyWhenKstuffIsStored = false,
+        bool uploadedOnionHen = false)
     {
         // setup edits the switch from the manifest, including when the upload did not stick.
         // update and the dashboard leave a console alone when kstuff-lite is not stored there.
         var stored = resolved.Any(item => item.Payload.Id.Equals(KstuffPayloadId, StringComparison.OrdinalIgnoreCase));
         var kstuff = onlyWhenKstuffIsStored && !stored
             ? KstuffAutoload.Include
-            : await ApplyKstuffAsync(manifest, resolved, services, ftpPort, backup, report, cancellationToken);
+            : await ApplyKstuffAsync(manifest, resolved, services, ftpPort, backup, report, cancellationToken, uploadedOnionHen: uploadedOnionHen);
         await ApplyAutoloadAsync(resolved, services, report, cancellationToken, kstuff);
     }
 
@@ -99,6 +105,12 @@ public static class BootSettings
         CancellationToken cancellationToken,
         KstuffAutoload kstuff = KstuffAutoload.Include)
     {
+        if (kstuff == KstuffAutoload.Preserve)
+        {
+            report("Autoload", SetupStatus.Warn, "Autoload was not enabled, and its list and countdown were left unchanged.");
+            return;
+        }
+
         if (resolved.Count == 0)
         {
             report("Autoload", SetupStatus.Warn, "No pinned payloads are stored, so the autoload list was not changed. Run setup to install them.");
@@ -168,6 +180,7 @@ public static class BootSettings
     /// no OnionHEN is stored, or the stored OnionHEN is older than 0.9.0 and the key does not apply.
     /// <see cref="KstuffAutoload.Exclude"/> when a stored OnionHEN can load bundled kstuff and <c>config.ini</c> is absent.
     /// <see cref="KstuffAutoload.Leave"/> when FTP is not answering, so a list that already names kstuff-lite is kept.
+    /// <see cref="KstuffAutoload.Preserve"/> when the stored ELF could not be read, so autoload is not written at all.
     /// </summary>
     public static async Task<KstuffAutoload> ApplyKstuffAsync(
         SetupManifest manifest,
@@ -176,7 +189,9 @@ public static class BootSettings
         int ftpPort,
         OnionConfigSession backup,
         Action<string, SetupStatus, string> report,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        OnionHenKstuffMode? mode = null,
+        bool uploadedOnionHen = false)
     {
         if (!manifest.Payloads.Any(payload => payload.Id.Equals(KstuffPayloadId, StringComparison.OrdinalIgnoreCase)))
         {
@@ -189,10 +204,23 @@ public static class BootSettings
             return KstuffAutoload.Include;
         }
 
-        if (!SupportsBundledKstuffSwitch(onion))
+        mode ??= await ResolveOnionHenKstuffModeAsync(manifest, onion, services, ftpPort, cancellationToken, uploadedOnionHen);
+        if (mode == OnionHenKstuffMode.ExternalRequired)
+        {
+            report("OnionHEN kstuff", SetupStatus.Ok, $"OnionHEN {DescribeOnionHen(onion)} does not bundle kstuff, so [kstuff] autoload was not changed.");
+            return KstuffAutoload.Include;
+        }
+
+        if (mode == OnionHenKstuffMode.BundledLegacy)
         {
             report("OnionHEN kstuff", SetupStatus.Ok, $"OnionHEN {SlotRevision(onion.Slot)} does not read [kstuff] autoload, so bundled kstuff was left unchanged.");
             return KstuffAutoload.Include;
+        }
+
+        if (mode == OnionHenKstuffMode.Unverified)
+        {
+            report("OnionHEN kstuff", SetupStatus.Warn, "Could not read the stored OnionHEN ELF, so its kstuff model is unverified. Bundled kstuff was left unchanged.");
+            return KstuffAutoload.Preserve;
         }
 
         if (!await services.Probe.PortOpenAsync(ftpPort, cancellationToken))
@@ -226,17 +254,126 @@ public static class BootSettings
     }
 
     /// <summary>
-    /// False when the slot names an OnionHEN older than 0.9.0. A missing revision stays lenient and is treated as supported,
-    /// because a <c>local/onionhen</c> slot does not say which build it is.
+    /// How the stored OnionHEN treats kstuff. A stored ELF that hashes to the pin, or an upload in this run,
+    /// follows the manifest: slot metadata can lag behind an FTP replace. Otherwise a slot revision wins.
+    /// A <c>local/onionhen</c> slot with no revision and a hash that does not match the pin is treated as
+    /// v0.9.x so an un-updated console still gets the bundled-kstuff switch.
     /// </summary>
-    public static bool SupportsBundledKstuffSwitch(ManagedPayload? onion)
+    public static async Task<OnionHenKstuffMode> ResolveOnionHenKstuffModeAsync(
+        SetupManifest manifest,
+        ManagedPayload? onion,
+        SetupServices services,
+        int ftpPort,
+        CancellationToken cancellationToken,
+        bool uploadedPin = false)
     {
-        if (onion is null || !TrySlotVersion(onion.Slot, out var version))
+        if (uploadedPin)
         {
-            return true;
+            return ClassifyManifest(manifest);
         }
 
-        return version.Major > 0 || version.Minor >= 9;
+        var hash = await HashMatchesPinAsync(manifest, onion, services, ftpPort, cancellationToken);
+        if (hash == true)
+        {
+            return ClassifyManifest(manifest);
+        }
+
+        if (onion is not null && TrySlotVersion(onion.Slot, out var slotVersion))
+        {
+            return ClassifyOnionHen(slotVersion);
+        }
+
+        if (hash is null)
+        {
+            return OnionHenKstuffMode.Unverified;
+        }
+
+        return onion is null ? ClassifyManifest(manifest) : OnionHenKstuffMode.BundledConfigurable;
+    }
+
+    /// <summary>
+    /// How the live OnionHEN process treats kstuff. Versioned inventory slots and a this-run upload win over the
+    /// on-disk hash: an FTP replace can leave a v0.9.x process running around a file that already hashes to the
+    /// v1 pin, and <c>repo/onionhen@v0.9.0</c> can remain listed beside <c>local/onionhen</c>. When neither
+    /// signal applies, the stored classification is used so a stable v1 process is not blocked by the switch.
+    /// </summary>
+    public static OnionHenKstuffMode ResolveRunningOnionHenKstuffMode(
+        IReadOnlyList<ManagedPayload> inventory,
+        bool uploadedPin,
+        OnionHenKstuffMode storedMode)
+    {
+        var olderBuildListed = false;
+        var versionedExternal = false;
+        foreach (var item in inventory)
+        {
+            if (!IsOnionHenInventoryItem(item) || !TrySlotVersion(item.Slot, out var version))
+            {
+                continue;
+            }
+
+            if (ClassifyOnionHen(version) == OnionHenKstuffMode.ExternalRequired)
+            {
+                versionedExternal = true;
+            }
+            else
+            {
+                olderBuildListed = true;
+            }
+        }
+
+        if (olderBuildListed || uploadedPin)
+        {
+            return OnionHenKstuffMode.BundledConfigurable;
+        }
+
+        return versionedExternal ? OnionHenKstuffMode.ExternalRequired : storedMode;
+    }
+
+    private static bool IsOnionHenInventoryItem(ManagedPayload item) =>
+        item.Id?.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase) == true
+        || item.FileName.Contains("onion", StringComparison.OrdinalIgnoreCase)
+        || AutoloadListBuilder.PayloadId(item.Slot)?.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase) == true;
+
+    /// <summary>True when the stored ELF hashes to the pin, false when it differs or cannot be considered, null when the file could not be read.</summary>
+    private static async Task<bool?> HashMatchesPinAsync(
+        SetupManifest manifest,
+        ManagedPayload? onion,
+        SetupServices services,
+        int ftpPort,
+        CancellationToken cancellationToken)
+    {
+        if (onion is null
+            || !await services.Probe.PortOpenAsync(ftpPort, cancellationToken)
+            || onion.Path is not { Length: > 0 } path
+            || !IsPayloadStoragePath(path))
+        {
+            return false;
+        }
+
+        var remote = await services.Files.ReadBytesAsync(path, MaxOnionHenBytes, cancellationToken);
+        if (remote is null)
+        {
+            return null;
+        }
+
+        var pin = manifest.Payloads.FirstOrDefault(payload => payload.Id.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase));
+        return pin is not null
+            && string.Equals(Convert.ToHexStringLower(SHA256.HashData(remote)), pin.Sha256, StringComparison.Ordinal);
+    }
+
+    /// <summary>Classifies a parsed OnionHEN version: v1+ requires external kstuff, v0.9.x reads the switch, older builds ignore it.</summary>
+    public static OnionHenKstuffMode ClassifyOnionHen(SemanticVersion version) =>
+        version.Major >= 1 ? OnionHenKstuffMode.ExternalRequired
+        : version.Minor >= 9 ? OnionHenKstuffMode.BundledConfigurable
+        : OnionHenKstuffMode.BundledLegacy;
+
+    /// <summary>Classifies the manifest pin, or v0.9.x when the pin cannot be parsed.</summary>
+    public static OnionHenKstuffMode ClassifyManifest(SetupManifest manifest)
+    {
+        var pin = manifest.Payloads.FirstOrDefault(payload => payload.Id.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase));
+        return pin is not null && SemanticVersion.TryParse(pin.Version, out var version)
+            ? ClassifyOnionHen(version)
+            : OnionHenKstuffMode.BundledConfigurable;
     }
 
     internal static BootSettingsOutcome Inspect(
@@ -245,7 +382,8 @@ public static class BootSettings
         AutoloadConfig? autoload,
         bool delayApi,
         bool ftpOpen,
-        string? onionConfig)
+        string? onionConfig,
+        OnionHenKstuffMode mode)
     {
         if (resolved.Count == 0)
         {
@@ -254,7 +392,7 @@ public static class BootSettings
 
         var drift = new List<SettingDrift>();
         var lines = new List<ReportLine>();
-        var includeKstuff = RecommendKstuff(resolved, ftpOpen, onionConfig);
+        var includeKstuff = RecommendKstuff(resolved, ftpOpen, onionConfig, mode);
         var forList = includeKstuff
             ? resolved
             : resolved.Where(item => !item.Payload.Id.Equals(KstuffPayloadId, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -279,7 +417,7 @@ public static class BootSettings
             lines.Add(new ReportLine("Autoload", SetupStatus.Warn, "Payload Manager did not report its autoload settings, so they were not compared."));
         }
 
-        drift.AddRange(KstuffDrift(manifest, resolved, ftpOpen, onionConfig, lines));
+        drift.AddRange(KstuffDrift(manifest, resolved, ftpOpen, onionConfig, mode, lines));
         if (drift.Count == 0 && lines.Count == 0)
         {
             lines.Add(new ReportLine("Boot settings", SetupStatus.Ok, "Boot settings match the recommendation."));
@@ -373,6 +511,7 @@ public static class BootSettings
         IReadOnlyList<(ManifestPayload Payload, ManagedPayload Stored)> resolved,
         bool ftpOpen,
         string? onionConfig,
+        OnionHenKstuffMode mode,
         List<ReportLine> lines)
     {
         if (!resolved.Any(item => item.Payload.Id.Equals(KstuffPayloadId, StringComparison.OrdinalIgnoreCase)))
@@ -386,9 +525,21 @@ public static class BootSettings
             yield break;
         }
 
-        if (!SupportsBundledKstuffSwitch(onion))
+        if (mode == OnionHenKstuffMode.ExternalRequired)
+        {
+            lines.Add(new ReportLine("OnionHEN kstuff", SetupStatus.Ok, $"OnionHEN {DescribeOnionHen(onion)} does not bundle kstuff, so [kstuff] autoload was not compared."));
+            yield break;
+        }
+
+        if (mode == OnionHenKstuffMode.BundledLegacy)
         {
             lines.Add(new ReportLine("OnionHEN kstuff", SetupStatus.Ok, $"OnionHEN {SlotRevision(onion.Slot)} does not read [kstuff] autoload, so it was not compared."));
+            yield break;
+        }
+
+        if (mode == OnionHenKstuffMode.Unverified)
+        {
+            lines.Add(new ReportLine("OnionHEN kstuff", SetupStatus.Warn, "Could not read the stored OnionHEN ELF, so its kstuff model was not compared."));
             yield break;
         }
 
@@ -417,12 +568,13 @@ public static class BootSettings
 
     /// <summary>
     /// False only when a stored OnionHEN can load bundled kstuff, FTP answered, and <c>config.ini</c> is missing.
-    /// No stored OnionHEN, an older OnionHEN, or a closed FTP port leaves kstuff-lite in the recommendation.
+    /// No stored OnionHEN, v1.x, an older OnionHEN, or a closed FTP port leaves kstuff-lite in the recommendation.
     /// </summary>
     private static bool RecommendKstuff(
         IReadOnlyList<(ManifestPayload Payload, ManagedPayload Stored)> resolved,
         bool ftpOpen,
-        string? onionConfig)
+        string? onionConfig,
+        OnionHenKstuffMode mode)
     {
         if (!resolved.Any(item => item.Payload.Id.Equals(KstuffPayloadId, StringComparison.OrdinalIgnoreCase)))
         {
@@ -430,7 +582,7 @@ public static class BootSettings
         }
 
         var onion = resolved.FirstOrDefault(item => item.Payload.Id.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase)).Stored;
-        if (onion is null || !SupportsBundledKstuffSwitch(onion) || !ftpOpen)
+        if (onion is null || mode != OnionHenKstuffMode.BundledConfigurable || !ftpOpen)
         {
             return true;
         }
@@ -549,7 +701,32 @@ public static class BootSettings
         return at >= 0 && at < slot.Length - 1 ? slot[(at + 1)..] : slot;
     }
 
+    private static string DescribeOnionHen(ManagedPayload onion) =>
+        TrySlotVersion(onion.Slot, out _) ? SlotRevision(onion.Slot) : onion.Slot;
+
+    internal static bool IsPayloadStoragePath(string path) =>
+        path.StartsWith(PayloadStorageRoot, StringComparison.Ordinal)
+        && path.Length > PayloadStorageRoot.Length
+        && !path.EndsWith('/')
+        && path[PayloadStorageRoot.Length..].Split('/').All(segment => segment.Length > 0 && segment is not "." and not "..");
+
     private readonly record struct ListEntry(string? Slot, int? PauseMs);
+}
+
+/// <summary>How a stored OnionHEN build treats kstuff.</summary>
+public enum OnionHenKstuffMode
+{
+    /// <summary>v1.0+: no bundled kstuff; kstuff-lite must already be running.</summary>
+    ExternalRequired,
+
+    /// <summary>v0.9.x: bundles kstuff unless <c>[kstuff] autoload</c> is false.</summary>
+    BundledConfigurable,
+
+    /// <summary>Older than 0.9.0: bundles kstuff and ignores the config key.</summary>
+    BundledLegacy,
+
+    /// <summary>Stored ELF could not be read and no versioned slot named the build.</summary>
+    Unverified,
 }
 
 /// <summary>Whether the autoload list may name kstuff-lite.</summary>
@@ -563,6 +740,9 @@ public enum KstuffAutoload
 
     /// <summary>The config could not be read. A kstuff-lite entry that is already there stays; one that is not there is not added.</summary>
     Leave,
+
+    /// <summary>The stored OnionHEN could not be classified. Autoload is not enabled, and its list and countdown stay as they are.</summary>
+    Preserve,
 }
 
 /// <summary>The first config.ini edit in a run keeps the previous file; a later edit does not replace that backup.</summary>

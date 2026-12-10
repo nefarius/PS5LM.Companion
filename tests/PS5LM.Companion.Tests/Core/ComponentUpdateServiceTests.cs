@@ -133,7 +133,7 @@ public sealed class ComponentUpdateServiceTests
     [Fact]
     public async Task A_missing_onionhen_config_stays_an_unconfirmed_warning()
     {
-        using var harness = await PreparedAsync();
+        using var harness = await PreparedAsync("v0.9.0");
         await harness.Files.DeleteAsync("/data/OnionHEN/config.ini", CancellationToken.None);
         var store = new CompanionStatusStore();
         store.Publish(CompanionStatus.Initial with { UpdatedAt = DateTimeOffset.UtcNow });
@@ -149,9 +149,29 @@ public sealed class ComponentUpdateServiceTests
         Assert.Contains(store.Current.Updates!.Warnings, warning => warning.Contains("not confirmed off", StringComparison.Ordinal));
     }
 
-    private static async Task<SetupHarness> PreparedAsync()
+    [Fact]
+    public async Task A_missing_onionhen_config_on_v1_keeps_kstuff_lite_and_is_not_pending()
+    {
+        using var harness = await PreparedAsync();
+        await harness.Files.DeleteAsync("/data/OnionHEN/config.ini", CancellationToken.None);
+        var store = new CompanionStatusStore();
+        store.Publish(CompanionStatus.Initial with { UpdatedAt = DateTimeOffset.UtcNow });
+
+        var status = await Service(harness, store).CheckAsync(CancellationToken.None);
+
+        Assert.Contains("local/kstuff-lite", harness.Autoload.List, StringComparison.Ordinal);
+        Assert.DoesNotContain(status.Settings, item => item.Id == "onionhen-kstuff");
+        Assert.DoesNotContain(status.Warnings, warning => warning.Contains("not confirmed off", StringComparison.Ordinal));
+    }
+
+    private static async Task<SetupHarness> PreparedAsync(string? onionHenVersion = null)
     {
         var harness = new SetupHarness();
+        if (onionHenVersion is not null)
+        {
+            harness.PinOnionHen(onionHenVersion);
+        }
+
         harness.VoidShell.SetUp([SetupHarness.TitleId]);
         harness.Files.AddFile("/data/OnionHEN/config.ini", "[app_jailbreak]\nexact_title_ids = PPSA00001\n");
         await harness.Runner(SetupHarness.Options()).RunAsync(CancellationToken.None);

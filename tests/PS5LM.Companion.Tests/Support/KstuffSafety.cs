@@ -30,6 +30,12 @@ internal static class KstuffSafety
         if (exitCode == 0 && boot.Started.Any(id => id.Equals(BootSettings.OnionHenPayloadId, StringComparison.OrdinalIgnoreCase)))
         {
             Assert.Equal(1, boot.Kstuff);
+            if (harness.OnionHenMode() == OnionHenKstuffMode.ExternalRequired)
+            {
+                var kstuffAt = boot.Started.ToList().FindIndex(id => id.Equals(BootSettings.KstuffPayloadId, StringComparison.OrdinalIgnoreCase));
+                var onionAt = boot.Started.ToList().FindIndex(id => id.Equals(BootSettings.OnionHenPayloadId, StringComparison.OrdinalIgnoreCase));
+                Assert.True(kstuffAt >= 0 && kstuffAt < onionAt, "OnionHEN v1.x in autoload needs kstuff-lite before it: " + harness.Autoload.List);
+            }
         }
     }
 }

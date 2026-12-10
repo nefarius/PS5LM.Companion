@@ -1,8 +1,8 @@
 namespace PS5LM.Companion.Core.Setup;
 
 /// <summary>
-/// Refuses a launch that would put two kstuffs on the kernel. Read fresh on every call: a payload can start or
-/// stop between an upload and the launch that follows it.
+/// Refuses a launch that would put two kstuffs on the kernel, or start OnionHEN v1.x without kstuff.
+/// Read fresh on every call: a payload can start or stop between an upload and the launch that follows it.
 /// </summary>
 public static class KstuffGuard
 {
@@ -13,9 +13,12 @@ public static class KstuffGuard
     /// <summary>Null when <paramref name="payload"/> may be sent. Otherwise the reason it must not be.</summary>
     public static async Task<string?> RefusalAsync(
         ManifestPayload payload,
+        SetupManifest manifest,
         SetupServices services,
         int ftpPort,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool uploadedOnionHen = false,
+        OnionHenKstuffMode? mode = null)
     {
         var kind = Kind(payload.Id);
         if (kind == PayloadKind.Other)
@@ -31,6 +34,10 @@ public static class KstuffGuard
 
         var kstuffRunning = Running(processes, KstuffProcesses);
         var onionRunning = Running(processes, OnionProcesses);
+        var inventory = await services.Manager.ListPayloadsAsync(cancellationToken);
+        var onion = FindStoredOnion(manifest, inventory);
+        var onionMode = mode ?? await BootSettings.ResolveOnionHenKstuffModeAsync(
+            manifest, onion, services, ftpPort, cancellationToken, uploadedOnionHen);
         if (kind == PayloadKind.Kstuff)
         {
             if (kstuffRunning)
@@ -38,12 +45,39 @@ public static class KstuffGuard
                 return "kstuff-lite was not launched: a kstuff process is already running. A second kstuff panics the kernel.";
             }
 
-            if (onionRunning && await BundledMayLoadAsync(services, ftpPort, cancellationToken))
+            // The stored ELF is what a later launch would load; the live process may still be an older build.
+            var runningMode = onionRunning
+                ? BootSettings.ResolveRunningOnionHenKstuffMode(inventory, uploadedOnionHen, onionMode)
+                : onionMode;
+            if (onionRunning
+                && runningMode != OnionHenKstuffMode.ExternalRequired
+                && await BundledMayLoadAsync(services, ftpPort, cancellationToken))
             {
                 return "kstuff-lite was not launched: OnionHEN is running and its bundled kstuff is not confirmed off. A second kstuff panics the kernel.";
             }
 
             return null;
+        }
+
+        if (onionMode == OnionHenKstuffMode.ExternalRequired)
+        {
+            return kstuffRunning
+                ? null
+                : "OnionHEN was not launched: OnionHEN v1.0 or newer does not bundle kstuff. Load kstuff-lite first.";
+        }
+
+        if (onionMode == OnionHenKstuffMode.BundledLegacy)
+        {
+            return kstuffRunning
+                ? "OnionHEN was not launched: kstuff is already running and this OnionHEN always loads its bundled copy. Reboot the console, then run setup again."
+                : null;
+        }
+
+        if (onionMode == OnionHenKstuffMode.Unverified)
+        {
+            return kstuffRunning && await BundledMayLoadAsync(services, ftpPort, cancellationToken)
+                ? "OnionHEN was not launched: kstuff is already running and OnionHEN's bundled kstuff is not confirmed off. Reboot the console, then run setup again."
+                : null;
         }
 
         if (kstuffRunning && await BundledMayLoadAsync(services, ftpPort, cancellationToken))
@@ -54,18 +88,15 @@ public static class KstuffGuard
         return null;
     }
 
+    private static ManagedPayload? FindStoredOnion(SetupManifest manifest, IReadOnlyList<ManagedPayload> inventory)
+    {
+        var onionPayload = manifest.Payloads.FirstOrDefault(payload =>
+            payload.Id.Equals(BootSettings.OnionHenPayloadId, StringComparison.OrdinalIgnoreCase));
+        return onionPayload is null ? null : SetupRunner.FindStored(inventory, onionPayload);
+    }
+
     private static async Task<bool> BundledMayLoadAsync(SetupServices services, int ftpPort, CancellationToken cancellationToken)
     {
-        var inventory = await services.Manager.ListPayloadsAsync(cancellationToken);
-        var onion = inventory.FirstOrDefault(item =>
-            item.Id?.Equals(BootSettings.OnionHenPayloadId, StringComparison.OrdinalIgnoreCase) == true
-            || item.FileName.Contains("onion", StringComparison.OrdinalIgnoreCase)
-            || (AutoloadListBuilder.PayloadId(item.Slot)?.Equals(BootSettings.OnionHenPayloadId, StringComparison.OrdinalIgnoreCase) == true));
-        if (!BootSettings.SupportsBundledKstuffSwitch(onion))
-        {
-            return false;
-        }
-
         if (!await services.Probe.PortOpenAsync(ftpPort, cancellationToken))
         {
             return true;
