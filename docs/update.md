@@ -81,6 +81,7 @@ and the list is not written. An OnionHEN slot that names a build older than 0.9.
 `[kstuff] autoload`, so that switch is not flagged and not written, unless this run uploaded the pin or the stored ELF hashes
 to the pin. A `local/onionhen` slot has no revision: if this run uploaded the pin, or the stored ELF hashes to the pin, it
 follows the manifest version; otherwise it is treated as v0.9.x.
+An ELF that cannot be read, and a slot with no revision, is unverified. The switch is not compared, and `--settings` does not enable autoload or change its list or countdown.
 FTP not answering is reported as not confirmed and is not drift; a kstuff-lite entry that is already in the list is left there.
 
 The background file check records these findings on `updates.settings` next to the outdated payloads. `POST /api/consoles/{id}/updates/check`

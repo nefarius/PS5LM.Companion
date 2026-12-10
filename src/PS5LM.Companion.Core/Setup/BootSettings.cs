@@ -105,6 +105,12 @@ public static class BootSettings
         CancellationToken cancellationToken,
         KstuffAutoload kstuff = KstuffAutoload.Include)
     {
+        if (kstuff == KstuffAutoload.Preserve)
+        {
+            report("Autoload", SetupStatus.Warn, "Autoload was not enabled, and its list and countdown were left unchanged.");
+            return;
+        }
+
         if (resolved.Count == 0)
         {
             report("Autoload", SetupStatus.Warn, "No pinned payloads are stored, so the autoload list was not changed. Run setup to install them.");
@@ -174,6 +180,7 @@ public static class BootSettings
     /// no OnionHEN is stored, or the stored OnionHEN is older than 0.9.0 and the key does not apply.
     /// <see cref="KstuffAutoload.Exclude"/> when a stored OnionHEN can load bundled kstuff and <c>config.ini</c> is absent.
     /// <see cref="KstuffAutoload.Leave"/> when FTP is not answering, so a list that already names kstuff-lite is kept.
+    /// <see cref="KstuffAutoload.Preserve"/> when the stored ELF could not be read, so autoload is not written at all.
     /// </summary>
     public static async Task<KstuffAutoload> ApplyKstuffAsync(
         SetupManifest manifest,
@@ -212,8 +219,8 @@ public static class BootSettings
 
         if (mode == OnionHenKstuffMode.Unverified)
         {
-            report("OnionHEN kstuff", SetupStatus.Warn, "Could not read the stored OnionHEN ELF, so its kstuff model is unverified. Bundled kstuff was left unchanged and kstuff-lite was not removed from autoload.");
-            return KstuffAutoload.Leave;
+            report("OnionHEN kstuff", SetupStatus.Warn, "Could not read the stored OnionHEN ELF, so its kstuff model is unverified. Bundled kstuff was left unchanged.");
+            return KstuffAutoload.Preserve;
         }
 
         if (!await services.Probe.PortOpenAsync(ftpPort, cancellationToken))
@@ -733,6 +740,9 @@ public enum KstuffAutoload
 
     /// <summary>The config could not be read. A kstuff-lite entry that is already there stays; one that is not there is not added.</summary>
     Leave,
+
+    /// <summary>The stored OnionHEN could not be classified. Autoload is not enabled, and its list and countdown stay as they are.</summary>
+    Preserve,
 }
 
 /// <summary>The first config.ini edit in a run keeps the previous file; a later edit does not replace that backup.</summary>
