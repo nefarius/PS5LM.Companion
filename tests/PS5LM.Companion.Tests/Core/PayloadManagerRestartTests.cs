@@ -22,6 +22,8 @@ public sealed class PayloadManagerRestartTests
 
         public bool KillWorks { get; set; } = true;
 
+        public bool ExitsAfterListing { get; set; }
+
         public bool ElfldrWorks { get; set; } = true;
 
         public bool NewManagerAnswers { get; set; } = true;
@@ -53,8 +55,15 @@ public sealed class PayloadManagerRestartTests
 
         public Task<bool> PortOpenAsync(int port, CancellationToken cancellationToken) => Task.FromResult(PortOpen);
 
-        public Task<IReadOnlyList<RemoteProcess>?> ListAsync(CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<RemoteProcess>?>(ProcessApi ? [new(1, "init"), new(77, "pldmgr_v0.6.3.el"), new(90, "ftpsrv.elf")] : null);
+        public Task<IReadOnlyList<RemoteProcess>?> ListAsync(CancellationToken cancellationToken)
+        {
+            if (ExitsAfterListing)
+            {
+                PortOpen = false;
+            }
+
+            return Task.FromResult<IReadOnlyList<RemoteProcess>?>(ProcessApi ? [new(1, "init"), new(77, "pldmgr_v0.6.3.el"), new(90, "ftpsrv.elf")] : null);
+        }
 
         public Task<bool> KillAsync(int pid, CancellationToken cancellationToken)
         {
@@ -192,6 +201,17 @@ public sealed class PayloadManagerRestartTests
         Assert.Equal(OperationOutcome.Unavailable, result.Outcome);
         Assert.Contains("Reboot", result.Message, StringComparison.Ordinal);
         Assert.Empty(console.Sent);
+    }
+
+    [Fact]
+    public async Task A_manager_that_exits_between_the_listing_and_the_kill_continues_the_recovery()
+    {
+        var console = new Console { KillWorks = false, ExitsAfterListing = true };
+
+        var result = await Service(console).RestartAsync(CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Completed, result.Outcome);
+        Assert.Equal(["cache/abc"], console.Sent);
     }
 
     [Fact]

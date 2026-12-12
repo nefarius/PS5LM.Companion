@@ -147,6 +147,27 @@ public sealed class BootSettingsTests
     }
 
     [Fact]
+    public async Task An_unverified_onionhen_without_config_excludes_kstuff_lite_from_autoload()
+    {
+        using var harness = await PreparedAsync();
+        var onion = harness.Stored.Single(item => item.FileName == "onionhen.elf");
+        harness.Stored.Remove(onion);
+        harness.Stored.Add(onion with { Slot = "local/onionhen", Path = null });
+        await harness.Files.DeleteAsync(ConfigPath, CancellationToken.None);
+
+        var decision = await BootSettings.ApplyKstuffAsync(
+            harness.Manifest,
+            Resolved(harness),
+            Services(harness),
+            2121,
+            new OnionConfigSession(),
+            (_, _, _) => { },
+            CancellationToken.None);
+
+        Assert.Equal(KstuffAutoload.Exclude, decision);
+    }
+
+    [Fact]
     public async Task An_unprepared_console_has_no_findings()
     {
         using var harness = new SetupHarness();

@@ -219,7 +219,23 @@ public static class BootSettings
 
         if (mode == OnionHenKstuffMode.Unverified)
         {
-            report("OnionHEN kstuff", SetupStatus.Warn, "Could not read the stored OnionHEN ELF, so its kstuff model is unverified. Bundled kstuff was left unchanged.");
+            if (await services.Probe.PortOpenAsync(ftpPort, cancellationToken))
+            {
+                var config = await services.Files.ReadTextAsync(OnionConfigPath, MaxTextBytes, cancellationToken);
+                if (config is null)
+                {
+                    report(
+                        "OnionHEN kstuff",
+                        SetupStatus.Warn,
+                        "The stored OnionHEN build could not be verified and config.ini is missing, so kstuff-lite was kept out of autoload for the next boot. Verify the stored OnionHEN ELF before rebooting; a build that still bundles kstuff alongside kstuff-lite can panic.");
+                    return KstuffAutoload.Exclude;
+                }
+            }
+
+            report(
+                "OnionHEN kstuff",
+                SetupStatus.Warn,
+                "Could not read the stored OnionHEN ELF, so its kstuff model is unverified. Autoload was not rewritten; verify the stored build before rebooting.");
             return KstuffAutoload.Preserve;
         }
 
