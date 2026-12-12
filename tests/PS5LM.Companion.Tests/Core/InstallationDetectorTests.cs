@@ -55,8 +55,20 @@ public sealed class InstallationDetectorTests
         var configured = await Detect(fs, PS5Variant.PS5LMPlus);
 
         Assert.Null(ambiguous.Profile);
-        Assert.Contains("PS5:Variant", ambiguous.Message);
+        Assert.Contains("PS5:Consoles:{id}:Variant", ambiguous.Message);
         Assert.Equal(PS5Variant.PS5LMPlus, configured.Profile?.Variant);
+    }
+
+    [Fact]
+    public async Task A_configured_variant_that_is_not_installed_is_reported_instead_of_guessing_a_state_folder()
+    {
+        var fs = ConsoleFixtures.PS5LMInstalled().AddDirectory("/data/PS5LM");
+
+        var installation = await Detect(fs, PS5Variant.PS5LMPlus);
+
+        Assert.Null(installation.Profile);
+        Assert.Null(installation.StateRoot);
+        Assert.Contains("not installed", installation.Message, StringComparison.Ordinal);
     }
 
     [Fact]

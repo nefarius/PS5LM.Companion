@@ -192,4 +192,16 @@ public sealed class ComponentUpdateServiceTests
         new SetupServices(harness.Manager, harness.Artifacts, harness.Files, harness.Probe, harness.Elfldr, harness.VoidShell, new SetupHarness.FakeUi(harness), TimeProvider.System),
         store,
         TimeProvider.System);
+
+    [Fact]
+    public async Task Concurrent_store_updates_are_not_lost()
+    {
+        var store = new CompanionStatusStore();
+        store.Publish(CompanionStatus.Initial with { Message = "0" });
+
+        await Task.WhenAll(Enumerable.Range(0, 200).Select(_ => Task.Run(() =>
+            store.Update(current => current with { Message = (int.Parse(current.Message!, System.Globalization.CultureInfo.InvariantCulture) + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) }))));
+
+        Assert.Equal("200", store.Current.Message);
+    }
 }

@@ -24,7 +24,7 @@ public sealed record RepoFit(RepoFitKind Kind, string Label, string Detail)
 
     public static RepoFit? Estimate(long? parameters, string? architecture, double budgetGib)
     {
-        if (parameters is not > 0 || budgetGib <= 0 || double.IsNaN(budgetGib))
+        if (parameters is not > 0 || budgetGib <= 0 || !double.IsFinite(budgetGib))
         {
             return null;
         }

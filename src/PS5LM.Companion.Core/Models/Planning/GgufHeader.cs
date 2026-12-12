@@ -14,6 +14,8 @@ public static class GgufHeader
 
     private const ulong MaxCountedArray = 4096;
 
+    private const int MaxArrayDepth = 8;
+
     public static async Task<GgufModelInfo> ReadAsync(Stream stream, string name, ulong fileBytes, CancellationToken cancellationToken)
     {
         var fileName = FileNameOf(name);
@@ -27,7 +29,17 @@ public static class GgufHeader
             return Failed(fileName, fileBytes, "not a GGUF file");
         }
 
-        _ = await reader.U32Async(cancellationToken);
+        var version = await reader.U32Async(cancellationToken);
+        if (reader.Bad)
+        {
+            return Failed(fileName, fileBytes, "metadata could not be read");
+        }
+
+        if (version is not (2 or 3))
+        {
+            return Failed(fileName, fileBytes, $"unsupported GGUF version {version}");
+        }
+
         _ = await reader.U64Async(cancellationToken);
         var count = await reader.U64Async(cancellationToken);
         var ints = new Dictionary<string, ulong>(StringComparer.Ordinal);
@@ -79,18 +91,20 @@ public static class GgufHeader
         var prefix = architecture + ".";
         ulong Num(string key, ulong fallback = 0) => ints.TryGetValue(prefix + key, out var value) ? value : fallback;
 
-        var layers = (uint)(Num("block_count") - Num("nextn_predict_layers"));
+        var blocks = Num("block_count");
+        var nextn = Num("nextn_predict_layers");
+        var layers = ClampUInt(nextn >= blocks ? 0 : blocks - nextn);
         var heads = Num("attention.head_count");
         var embedding = Num("embedding_length");
         var headDim = heads == 0 ? 0 : embedding / heads;
-        var interval = (uint)Math.Max(1UL, Num("full_attention_interval", 1));
+        var interval = ClampUInt(Math.Max(1UL, Num("full_attention_interval", 1)));
         var kvLayers = interval > 1 ? layers / interval : layers;
         var swaLayers = 0u;
         var swaWindow = 0u;
         if (sums.TryGetValue(prefix + "attention.sliding_window_pattern", out var pattern) && Num("attention.sliding_window") > 0)
         {
-            swaLayers = (uint)Math.Min(pattern, kvLayers);
-            swaWindow = (uint)Num("attention.sliding_window");
+            swaLayers = ClampUInt(Math.Min(pattern, kvLayers));
+            swaWindow = ClampUInt(Num("attention.sliding_window"));
         }
 
         var inner = Num("ssm.inner_size");
@@ -100,8 +114,15 @@ public static class GgufHeader
         {
             var groups = Num("ssm.group_count", 1);
             var conv = Num("ssm.conv_kernel", 4);
-            var recurrent = (ulong)layers - kvLayers;
-            stateBytes = recurrent * (inner * state + (conv - 1) * (inner + (2 * groups * state))) * 4;
+            var recurrent = (ulong)layers - Math.Min(kvLayers, layers);
+            try
+            {
+                stateBytes = checked(recurrent * ((inner * state) + ((conv > 0 ? conv - 1 : 0) * (inner + (2 * groups * state)))) * 4);
+            }
+            catch (OverflowException)
+            {
+                return Failed(fileName, fileBytes, "metadata values are out of range", modelName, architecture);
+            }
         }
 
         var info = new GgufModelInfo
@@ -112,21 +133,23 @@ public static class GgufHeader
             Decision = strings.GetValueOrDefault(prefix + "decision.type") ?? string.Empty,
             FileBytes = fileBytes,
             LayerCount = layers,
-            FeedForwardLength = (uint)Num("feed_forward_length"),
-            KeyValueHeads = (uint)Num("attention.head_count_kv", heads),
-            KeyLength = (uint)Num("attention.key_length", headDim),
-            ValueLength = (uint)Num("attention.value_length", headDim),
+            FeedForwardLength = ClampUInt(Num("feed_forward_length")),
+            KeyValueHeads = ClampUInt(Num("attention.head_count_kv", heads)),
+            KeyLength = ClampUInt(Num("attention.key_length", headDim)),
+            ValueLength = ClampUInt(Num("attention.value_length", headDim)),
             FullAttentionInterval = interval,
             SlidingWindowLayers = swaLayers,
             SlidingWindow = swaWindow,
-            TrainedContext = (uint)Num("context_length"),
-            ExpertCount = (uint)Num("expert_count"),
+            TrainedContext = ClampUInt(Num("context_length")),
+            ExpertCount = ClampUInt(Num("expert_count")),
             StateBytes = stateBytes,
             Ok = layers > 0,
             Error = layers > 0 ? null : "no layer count for architecture '" + architecture + "'",
         };
         return info;
     }
+
+    private static uint ClampUInt(ulong value) => value > uint.MaxValue ? uint.MaxValue : (uint)value;
 
     private static async Task ReadArrayAsync(
         Reader reader,
@@ -142,14 +165,9 @@ public static class GgufHeader
             return;
         }
 
-        if (element == (uint)ValueType.String)
+        if (element is (uint)ValueType.String or (uint)ValueType.Array)
         {
-            for (ulong i = 0; i < count && !reader.Bad; i++)
-            {
-                var length = await reader.U64Async(cancellationToken);
-                await reader.SkipAsync(length, cancellationToken);
-            }
-
+            await SkipArrayAsync(reader, element, count, depth: 1, cancellationToken);
             return;
         }
 
@@ -181,6 +199,48 @@ public static class GgufHeader
         }
 
         await reader.SkipAsync(count * scalar, cancellationToken);
+    }
+
+    /// <summary>Skips <paramref name="count"/> elements of a string or nested array, without keeping them.</summary>
+    private static async Task SkipArrayAsync(Reader reader, uint element, ulong count, int depth, CancellationToken cancellationToken)
+    {
+        if (element is not ((uint)ValueType.String or (uint)ValueType.Array))
+        {
+            var scalar = ScalarSize(element);
+            if (scalar == 0 || count > ulong.MaxValue / scalar)
+            {
+                reader.Bad = true;
+                return;
+            }
+
+            await reader.SkipAsync(count * scalar, cancellationToken);
+            return;
+        }
+
+        if (depth > MaxArrayDepth)
+        {
+            reader.Bad = true;
+            return;
+        }
+
+        for (ulong i = 0; i < count && !reader.Bad; i++)
+        {
+            if (element == (uint)ValueType.String)
+            {
+                var length = await reader.U64Async(cancellationToken);
+                await reader.SkipAsync(length, cancellationToken);
+                continue;
+            }
+
+            var inner = await reader.U32Async(cancellationToken);
+            var innerCount = await reader.U64Async(cancellationToken);
+            if (reader.Bad)
+            {
+                return;
+            }
+
+            await SkipArrayAsync(reader, inner, innerCount, depth + 1, cancellationToken);
+        }
     }
 
     private static ulong ScalarSize(uint type) => type switch
@@ -274,14 +334,24 @@ public static class GgufHeader
                 return string.Empty;
             }
 
-            var bytes = new byte[length];
-            if (!await ReadExactAsync(bytes, cancellationToken))
+            // Grow with the bytes that actually arrive, so a lying length cannot reserve 16 MiB up front.
+            var chunk = new byte[Math.Min(length, 4096UL)];
+            using var collected = new MemoryStream();
+            var remaining = length;
+            while (remaining > 0)
             {
-                Bad = true;
-                return string.Empty;
+                var take = (int)Math.Min(remaining, (ulong)chunk.Length);
+                if (!await ReadExactAsync(chunk.AsMemory(0, take), cancellationToken))
+                {
+                    Bad = true;
+                    return string.Empty;
+                }
+
+                collected.Write(chunk, 0, take);
+                remaining -= (ulong)take;
             }
 
-            return Encoding.UTF8.GetString(bytes);
+            return Encoding.UTF8.GetString(collected.GetBuffer(), 0, (int)collected.Length);
         }
 
         /// <summary>A scalar as an integer. Floats are truncated toward zero. Strings and arrays are 0.</summary>

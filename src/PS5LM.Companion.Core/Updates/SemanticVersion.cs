@@ -5,7 +5,7 @@ namespace PS5LM.Companion.Core.Updates;
 /// <summary>
 /// Compares Semantic Version numbers, including prerelease precedence. Build metadata is ignored.
 /// </summary>
-public readonly record struct SemanticVersion
+public readonly record struct SemanticVersion : IComparable<SemanticVersion>
 {
     private readonly string[] _prerelease;
 
@@ -41,6 +41,11 @@ public readonly record struct SemanticVersion
         var metadata = text.IndexOf('+');
         if (metadata >= 0)
         {
+            if (metadata == text.Length - 1)
+            {
+                return false;
+            }
+
             text = text[..metadata];
         }
 
@@ -92,6 +97,23 @@ public readonly record struct SemanticVersion
         }
 
         return latest.CompareTo(local) > 0;
+    }
+
+    /// <summary>Equal when precedence is equal; build metadata is ignored.</summary>
+    public bool Equals(SemanticVersion other) => CompareTo(other) == 0;
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Major);
+        hash.Add(Minor);
+        hash.Add(Patch);
+        foreach (var identifier in _prerelease ?? [])
+        {
+            hash.Add(identifier, StringComparer.Ordinal);
+        }
+
+        return hash.ToHashCode();
     }
 
     public int CompareTo(SemanticVersion other)

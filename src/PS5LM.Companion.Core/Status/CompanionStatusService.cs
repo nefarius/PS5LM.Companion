@@ -27,7 +27,8 @@ public sealed class CompanionStatusService(
     private readonly TelemetryCalculator _telemetry = new();
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private Installation? _installation;
-    private DateTimeOffset _installationAt = DateTimeOffset.MinValue;
+    // UtcTicks of the last lookup; 0 means none. A long is written atomically, a DateTimeOffset is not.
+    private long _installationAtTicks;
     private FtpView? _lastFtp;
 
     /// <summary>
@@ -40,7 +41,7 @@ public sealed class CompanionStatusService(
     public Installation? LastInstallation => _installation;
 
     /// <summary>Forgets the cached installation, e.g. after the user changed the console settings.</summary>
-    public void InvalidateInstallation() => _installationAt = DateTimeOffset.MinValue;
+    public void InvalidateInstallation() => Volatile.Write(ref _installationAtTicks, 0);
 
     /// <summary>
     /// Refreshes the status. Calls are serialized, because the monitor, transfers, model control and payload
@@ -68,7 +69,19 @@ public sealed class CompanionStatusService(
         var catalogTask = payloads.ReadAsync(cancellationToken);
         var elfldrTask = elfldr.IsListeningAsync(cancellationToken);
         var appTask = ReadAppControlAsync(cancellationToken);
-        var ftp = await ReadFtpWithinBudgetAsync(now, cancellationToken);
+        Task[] probes = [llamaTask, sensorTask, catalogTask, elfldrTask, appTask];
+        FtpView ftp;
+        try
+        {
+            ftp = await ReadFtpWithinBudgetAsync(now, cancellationToken);
+        }
+        catch
+        {
+            // Do not leave the parallel probes running unobserved: wait for them and drop their outcome.
+            await ObserveAsync(probes);
+            throw;
+        }
+
         var probe = await llamaTask;
         var sensors = await sensorTask;
         var catalog = await catalogTask;
@@ -116,6 +129,21 @@ public sealed class CompanionStatusService(
             appSnapshots?.FirstOrDefault(snapshot => snapshot is { Available: true, Kind: AppProviderKind.VoidShell, Firmware: { Length: > 0 } })?.Firmware,
             FormatInstalledVersion(ftp.Installation),
             MergeUpdates(catalog.ManagerVersion, VoidShellSemVer(appSnapshots)));
+    }
+
+    private static async Task ObserveAsync(Task[] tasks)
+    {
+        foreach (var task in tasks)
+        {
+            try
+            {
+                await task;
+            }
+            catch (Exception)
+            {
+                // The caller is already failing with the first error; these are only observed.
+            }
+        }
     }
 
     /// <summary>
@@ -251,10 +279,11 @@ public sealed class CompanionStatusService(
     {
         try
         {
-            if (_installation is null || now - _installationAt >= TimeSpan.FromSeconds(options.DiscoveryCacheSeconds))
+            var cachedAt = Volatile.Read(ref _installationAtTicks);
+            if (_installation is null || cachedAt == 0 || now.UtcTicks - cachedAt >= TimeSpan.FromSeconds(options.DiscoveryCacheSeconds).Ticks)
             {
                 _installation = await InstallationDetector.DetectAsync(fileSystem, options.Variant, cancellationToken);
-                _installationAt = now;
+                Volatile.Write(ref _installationAtTicks, Math.Max(1, now.UtcTicks));
             }
 
             var root = _installation.StateRoot;
@@ -263,8 +292,7 @@ public sealed class CompanionStatusService(
                 return new FtpView(true, _installation, false, false, null);
             }
 
-            var pending = await fileSystem.FileExistsAsync($"{root.FtpPath}/{VariantProfile.LoadCommandFile}", cancellationToken)
-                          || await fileSystem.FileExistsAsync($"{root.FtpPath}/{VariantProfile.UnloadCommandFile}", cancellationToken);
+            var pending = await ConsoleCommandGate.IsPendingAsync(fileSystem, root, cancellationToken);
             var settings = await fileSystem.FileExistsAsync($"{root.FtpPath}/{VariantProfile.SettingsFile}", cancellationToken);
             return new FtpView(true, _installation, pending, settings, null);
         }

@@ -230,7 +230,7 @@ public sealed class ComponentUpdateService
     private ComponentUpdateStatus Publish()
     {
         var status = CurrentStatus();
-        _store.Publish(_store.Current with { Updates = status });
+        _store.Update(current => current with { Updates = status });
         return status;
     }
 }

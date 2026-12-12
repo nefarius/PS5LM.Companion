@@ -105,9 +105,9 @@ public sealed class PayloadManagerRestartService(
         }
 
         // A manager that still serves requests exits on its own; a stuck one never answers, so the wait is short.
-        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        using (var deadline = new CancellationTokenSource(WaitOverride ?? TimeSpan.FromSeconds(5), time))
+        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token))
         {
-            timeout.CancelAfter(WaitOverride ?? TimeSpan.FromSeconds(5));
             try
             {
                 await recovery.Manager.ShutdownAsync(timeout.Token);
@@ -137,9 +137,15 @@ public sealed class PayloadManagerRestartService(
             return new OperationResult(OperationOutcome.Unavailable, $"Port {port} is open but no process named {ProcessPrefix}* runs, so something else holds it. Reboot the console.");
         }
 
+        var killed = false;
         foreach (var process in managers)
         {
-            await recovery.Processes!.KillAsync(process.Pid, cancellationToken);
+            killed |= await recovery.Processes!.KillAsync(process.Pid, cancellationToken);
+        }
+
+        if (!killed)
+        {
+            return new OperationResult(OperationOutcome.Unavailable, $"VoidShell did not stop {managers[0].Name} (pid {managers[0].Pid}). Reboot the console.");
         }
 
         return await WaitAsync(async ct => !await recovery.Probe.PortOpenAsync(port, ct), 10, cancellationToken)

@@ -261,6 +261,8 @@ public sealed partial class TransferService
     {
         List<Guid> itemIds;
         List<Guid> childIds;
+        var idleChildren = new List<Guid>();
+        var idleItems = new List<Guid>();
         lock (_gate)
         {
             if (!_batches.TryGetValue(batchId, out var batch))
@@ -273,19 +275,23 @@ public sealed partial class TransferService
                 return new OperationResult(OperationOutcome.NoChange);
             }
 
+            // Everything is decided in this one acquisition: running work is signalled and flagged as a user
+            // cancel, idle work is cancelled in place and never flagged, so no stale flag outlives the batch.
             itemIds = batch.ItemIds.ToList();
             childIds = _transfers.Values.Where(transfer => transfer.CopyBatchId == batchId && transfer.IsActive).Select(transfer => transfer.Id).ToList();
-            foreach (var itemId in itemIds)
-            {
-                _userCancelledItems.Add(itemId);
-            }
-
+            var now = _time.GetUtcNow();
             foreach (var id in childIds)
             {
-                _userCancelled.Add(id);
                 if (_running.TryGetValue(id, out var running))
                 {
+                    _userCancelled.Add(id);
                     running.Cancel();
+                }
+                else
+                {
+                    _userCancelled.Remove(id);
+                    _transfers[id] = _transfers[id] with { State = TransferState.Cancelled, UpdatedAt = now };
+                    idleChildren.Add(id);
                 }
             }
 
@@ -293,39 +299,33 @@ public sealed partial class TransferService
             {
                 if (_staging.TryGetValue(itemId, out var staging))
                 {
+                    _userCancelledItems.Add(itemId);
                     staging.Cancel();
+                }
+                else if (ChildrenLocked(itemId).Any(transfer => _running.ContainsKey(transfer.Id)))
+                {
+                    _userCancelledItems.Add(itemId);
+                }
+                else
+                {
+                    idleItems.Add(itemId);
                 }
             }
         }
 
-        foreach (var id in childIds)
+        if (idleChildren.Count > 0)
         {
-            bool running;
-            lock (_gate)
-            {
-                running = _running.ContainsKey(id);
-            }
-
-            if (!running)
-            {
-                Update(id, transfer => transfer.IsActive ? transfer with { State = TransferState.Cancelled } : transfer);
-                RefreshCopyChild(id);
-            }
+            Changed?.Invoke();
         }
 
-        foreach (var itemId in itemIds)
+        foreach (var id in idleChildren)
         {
-            bool busy;
-            lock (_gate)
-            {
-                busy = _staging.ContainsKey(itemId)
-                    || ChildrenLocked(itemId).Any(transfer => _running.ContainsKey(transfer.Id));
-            }
+            RefreshCopyChild(id);
+        }
 
-            if (!busy)
-            {
-                CancelItem(itemId);
-            }
+        foreach (var itemId in idleItems)
+        {
+            CancelItem(itemId);
         }
 
         await PersistAsync(cancellationToken);
@@ -613,6 +613,9 @@ public sealed partial class TransferService
                     _stageQueues.Remove(consoleId);
                 }
             }
+
+            // Disposed only after the lock, which orders it behind any StopStageWorker that cancels under the lock.
+            cancel.Dispose();
         }
     }
 
@@ -727,7 +730,18 @@ public sealed partial class TransferService
                 userCancelled = _userCancelled.Remove(transfer.Id);
             }
 
-            Update(transfer.Id, current => current with { State = userCancelled ? TransferState.Cancelled : TransferState.Queued });
+            if (userCancelled)
+            {
+                Update(transfer.Id, current => current with { State = TransferState.Cancelled });
+            }
+            else if (token.IsCancellationRequested)
+            {
+                Update(transfer.Id, current => current with { State = TransferState.Queued });
+            }
+            else
+            {
+                Update(transfer.Id, current => current with { State = TransferState.Failed, Error = "The operation timed out or was cancelled by the network layer." });
+            }
         }
         catch (Exception ex)
         {

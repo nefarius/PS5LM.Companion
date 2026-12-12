@@ -362,7 +362,7 @@ public sealed class CompanionStatusServiceTests
 
         Assert.Equal(PS5Variant.Unknown, status.Variant);
         Assert.False(status.Capabilities.ModelControl);
-        Assert.Contains("PS5:Variant", status.Message);
+        Assert.Contains("PS5:Consoles:{id}:Variant", status.Message);
     }
 
     [Fact]

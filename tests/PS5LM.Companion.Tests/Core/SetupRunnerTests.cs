@@ -644,4 +644,17 @@ public sealed class SetupRunnerTests
     {
         public Task SendAsync(string filePath, CancellationToken cancellationToken) => throw new IOException("connection reset");
     }
+
+    [Theory]
+    [InlineData("a/../b", true)]
+    [InlineData("../b", true)]
+    [InlineData("./b", true)]
+    [InlineData("a\\b", true)]
+    [InlineData("a/..\\b", true)]
+    [InlineData("/abs", true)]
+    [InlineData("a..b/c..png", false)]
+    [InlineData("eboot.bin", false)]
+    [InlineData("sce_sys/icon0.png", false)]
+    public void Archive_paths_are_checked_by_segment(string relative, bool unsafePath) =>
+        Assert.Equal(unsafePath, SetupRunner.IsUnsafeArchivePath(relative));
 }

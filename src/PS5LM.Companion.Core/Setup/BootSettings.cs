@@ -334,7 +334,7 @@ public static class BootSettings
         || item.FileName.Contains("onion", StringComparison.OrdinalIgnoreCase)
         || AutoloadListBuilder.PayloadId(item.Slot)?.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase) == true;
 
-    /// <summary>True when the stored ELF hashes to the pin, false when it differs or cannot be considered, null when the file could not be read.</summary>
+    /// <summary>True when the stored ELF hashes to the pin, false when it differs or there is no stored ELF, null when the file could not be read (FTP closed, no usable path, read failed).</summary>
     private static async Task<bool?> HashMatchesPinAsync(
         SetupManifest manifest,
         ManagedPayload? onion,
@@ -342,12 +342,16 @@ public static class BootSettings
         int ftpPort,
         CancellationToken cancellationToken)
     {
-        if (onion is null
-            || !await services.Probe.PortOpenAsync(ftpPort, cancellationToken)
-            || onion.Path is not { Length: > 0 } path
-            || !IsPayloadStoragePath(path))
+        if (onion is null)
         {
             return false;
+        }
+
+        if (onion.Path is not { Length: > 0 } path
+            || !IsPayloadStoragePath(path)
+            || !await services.Probe.PortOpenAsync(ftpPort, cancellationToken))
+        {
+            return null;
         }
 
         var remote = await services.Files.ReadBytesAsync(path, MaxOnionHenBytes, cancellationToken);
