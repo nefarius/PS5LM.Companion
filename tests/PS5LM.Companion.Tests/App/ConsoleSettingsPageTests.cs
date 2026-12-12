@@ -116,10 +116,9 @@ public sealed class ConsoleEditorDialogTests : BunitContext, IAsyncLifetime
         Assert.True(registry.Add("den", new PS5Options { Host = "10.0.0.8", DisplayName = "Den" }).Succeeded);
         Services.AddSingleton<IConsoleRegistry>(registry);
         Services.AddSingleton<IConsoleProbe, UnusedProbe>();
-        Services.AddSingleton(new ConsoleSettingsService(
-            registry,
-            new TransferService(new FakeHub(), registry, new MemoryTransferStore(), new TransferOptions(), TimeProvider.System),
-            new HybridInferencePools(new InferenceOptions(), registry)));
+        var transfers = new TransferService(new FakeHub(), registry, new MemoryTransferStore(), new TransferOptions(), TimeProvider.System);
+        Services.AddSingleton(transfers);
+        Services.AddSingleton(new ConsoleSettingsService(registry, transfers, new HybridInferencePools(new InferenceOptions(), registry)));
 
         var cut = Render<MudDialogProvider>();
         var dialogs = Services.GetRequiredService<IDialogService>();
@@ -150,10 +149,9 @@ public sealed class ConsoleEditorDialogTests : BunitContext, IAsyncLifetime
         }).Succeeded);
         Services.AddSingleton<IConsoleRegistry>(registry);
         Services.AddSingleton<IConsoleProbe, UnusedProbe>();
-        Services.AddSingleton(new ConsoleSettingsService(
-            registry,
-            new TransferService(new FakeHub(), registry, new MemoryTransferStore(), new TransferOptions(), TimeProvider.System),
-            new HybridInferencePools(new InferenceOptions(), registry)));
+        var transfers = new TransferService(new FakeHub(), registry, new MemoryTransferStore(), new TransferOptions(), TimeProvider.System);
+        Services.AddSingleton(transfers);
+        Services.AddSingleton(new ConsoleSettingsService(registry, transfers, new HybridInferencePools(new InferenceOptions(), registry)));
 
         var cut = Render<MudDialogProvider>();
         var dialogs = Services.GetRequiredService<IDialogService>();
@@ -176,6 +174,31 @@ public sealed class ConsoleEditorDialogTests : BunitContext, IAsyncLifetime
         Assert.Null(saved.Options.Location);
         Assert.Equal("Guest inference", saved.Description);
         Assert.Null(saved.Location);
+    }
+
+    [Fact]
+    public async Task An_edit_other_than_a_rename_is_refused_while_a_transfer_is_active()
+    {
+        await using var harness = new TransferHarness();
+        await harness.PrimeAsync();
+        var (_, transfer) = await harness.Service.EnqueueAsync(harness.Request("acme/tiny-GGUF", "tiny-Q4.gguf"), CancellationToken.None);
+        Assert.NotNull(transfer);
+        Services.AddSingleton(harness.Registry);
+        Services.AddSingleton<IConsoleProbe, UnusedProbe>();
+        Services.AddSingleton(harness.Service);
+        Services.AddSingleton(new ConsoleSettingsService(harness.Registry, harness.Service, new HybridInferencePools(new InferenceOptions(), harness.Registry)));
+
+        var cut = Render<MudDialogProvider>();
+        var dialogs = Services.GetRequiredService<IDialogService>();
+        var parameters = new DialogParameters<ConsoleEditor> { { editor => editor.ConsoleId, "ps5" } };
+        await cut.InvokeAsync(() => dialogs.ShowAsync<ConsoleEditor>("Edit console", parameters));
+        cut.WaitForAssertion(() => Assert.Contains("Shown under the name in the navigation menu.", cut.Markup, StringComparison.Ordinal));
+
+        Field(cut, "Shown under the name in the navigation menu.").Change("Changed while downloading");
+        cut.FindAll("button").Single(button => button.TextContent.Trim() == "Save").Click();
+
+        cut.WaitForAssertion(() => Assert.Contains("Cancel this console", cut.Markup, StringComparison.Ordinal));
+        Assert.Null(harness.Runtime.Options.Description);
     }
 
     private static AngleSharp.Dom.IElement Field(IRenderedComponent<MudDialogProvider> cut, string helper) =>

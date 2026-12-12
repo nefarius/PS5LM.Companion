@@ -171,7 +171,7 @@ pages, and the top bar names the console the page shows. Every console keeps bei
 - **Inference** (`/inference`): add, edit, rename and delete pools, see which consoles can serve each, run the self-test and benchmark, and download a pool's model to consoles that lack it.
 - **Manage consoles** (`/settings/consoles`): add, edit, rename and remove consoles, scan the local network for them, and test settings before saving. The same test, edit and delete actions are on each console in the drawer; delete asks for confirmation and is refused while a transfer or copy is still running. A scan confirms over FTP, and through VoidShell on port 7007 when FTP is closed or the login fails (including a console that has neither app installed yet). When reverse DNS yields a name that points back at the address, that name is offered and the address can still be chosen.
 
-With `Companion:AccessToken` set, the browser is sent to `/login` once and keeps an HttpOnly cookie.
+With `Companion:AccessToken` set, the browser is sent to `/login` once and keeps an HttpOnly cookie that holds a data-protected, 30-day session proof, not the token itself (`POST /logout` clears it). Behind a TLS-terminating proxy on the same host, `X-Forwarded-Proto` is honoured so the cookie gets `Secure`; proxies on other addresses are not trusted unless you configure them (for example `ASPNETCORE_FORWARDEDHEADERS_ENABLED`).
 
 ## REST API
 

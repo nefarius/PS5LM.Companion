@@ -24,10 +24,9 @@ public sealed class NetworkScanDialogTests : BunitContext, IAsyncLifetime
         Services.AddMudServices(options => options.PopoverOptions.CheckForPopoverProvider = false);
         Services.AddSingleton<IConsoleRegistry>(_registry);
         Services.AddSingleton<IConsoleProbe, UnusedProbe>();
-        Services.AddSingleton(new ConsoleSettingsService(
-            _registry,
-            new TransferService(new FakeHub(), _registry, new MemoryTransferStore(), new TransferOptions(), TimeProvider.System),
-            new HybridInferencePools(new InferenceOptions(), _registry)));
+        var transfers = new TransferService(new FakeHub(), _registry, new MemoryTransferStore(), new TransferOptions(), TimeProvider.System);
+        Services.AddSingleton(transfers);
+        Services.AddSingleton(new ConsoleSettingsService(_registry, transfers, new HybridInferencePools(new InferenceOptions(), _registry)));
     }
 
     public Task InitializeAsync() => Task.CompletedTask;

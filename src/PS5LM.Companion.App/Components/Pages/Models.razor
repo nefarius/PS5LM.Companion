@@ -440,17 +440,22 @@ else if (_settingsKnown)
             }
 
             var result = await Deletion.DeleteAsync(console, model.AppPath, CancellationToken.None);
+
+            // The page may have moved to another console while the delete ran: name the console in the message, and only
+            // reload a list that is still on screen.
+            var onScreen = ReferenceEquals(console, Target);
             Snackbar.Add(
-                result.Succeeded ? result.Message ?? $"Deleted {model.FileName}." : result.Message ?? result.Outcome.ToString(),
+                (onScreen ? string.Empty : $"{console.Name}: ")
+                + (result.Succeeded ? result.Message ?? $"Deleted {model.FileName}." : result.Message ?? result.Outcome.ToString()),
                 result.Succeeded ? Severity.Success : Severity.Error);
-            if (result.Succeeded)
+            if (result.Succeeded && onScreen)
             {
                 await ReloadAsync();
             }
         }
         catch (Core.Abstractions.ConsoleUnreachableException ex)
         {
-            Snackbar.Add(ex.Message, Severity.Error);
+            Snackbar.Add(ReferenceEquals(console, Target) ? ex.Message : $"{console.Name}: {ex.Message}", Severity.Error);
         }
         finally
         {
@@ -490,11 +495,12 @@ else if (_settingsKnown)
                 return;
             }
 
-            Report(await command(), started);
+            var result = await command();
+            Report(result, started, ReferenceEquals(console, Target) ? null : console);
         }
         catch (Core.Abstractions.ConsoleUnreachableException ex)
         {
-            Snackbar.Add(ex.Message, Severity.Error);
+            Snackbar.Add(ReferenceEquals(console, Target) ? ex.Message : $"{console.Name}: {ex.Message}", Severity.Error);
         }
         finally
         {
@@ -502,6 +508,8 @@ else if (_settingsKnown)
         }
     }
 
-    private void Report(OperationResult result, string started) =>
-        Snackbar.Add(result.Succeeded ? started : result.Message ?? result.Outcome.ToString(), result.Succeeded ? Severity.Success : Severity.Error);
+    private void Report(OperationResult result, string started, ConsoleRuntime? elsewhere = null) =>
+        Snackbar.Add(
+            (elsewhere is null ? string.Empty : $"{elsewhere.Name}: ") + (result.Succeeded ? started : result.Message ?? result.Outcome.ToString()),
+            result.Succeeded ? Severity.Success : Severity.Error);
 }

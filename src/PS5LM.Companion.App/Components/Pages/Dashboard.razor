@@ -388,6 +388,7 @@ else
 
     protected override Task OnConsoleChangedAsync()
     {
+        _focusedFragment = null;
         _launching = false;
         _launchingApp = false;
         _restarting = false;
@@ -422,7 +423,11 @@ else
         }
         finally
         {
-            _restarting = false;
+            // A page that has moved to another console owns the flag now; this operation is not the one it shows.
+            if (ReferenceEquals(console, Target))
+            {
+                _restarting = false;
+            }
         }
     }
 
@@ -447,9 +452,16 @@ else
             var result = await console.Closer.CloseAsync(app.Variant, CancellationToken.None);
             Snackbar.Add(result.Message ?? result.Outcome.ToString(), result.Succeeded ? Severity.Success : Severity.Error);
         }
+        catch (Core.Abstractions.ConsoleUnreachableException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
         finally
         {
-            _launchingApp = false;
+            if (ReferenceEquals(console, Target))
+            {
+                _launchingApp = false;
+            }
         }
     }
 
@@ -476,7 +488,10 @@ else
         }
         finally
         {
-            _launchingApp = false;
+            if (ReferenceEquals(console, Target))
+            {
+                _launchingApp = false;
+            }
         }
     }
 
@@ -530,7 +545,10 @@ else
         }
         finally
         {
-            _checking = false;
+            if (ReferenceEquals(console, Target))
+            {
+                _checking = false;
+            }
         }
     }
 
@@ -585,7 +603,10 @@ else
         }
         finally
         {
-            _fixing = false;
+            if (ReferenceEquals(console, Target))
+            {
+                _fixing = false;
+            }
         }
     }
 
@@ -614,7 +635,10 @@ else
         }
         finally
         {
-            _launching = false;
+            if (ReferenceEquals(console, Target))
+            {
+                _launching = false;
+            }
         }
     }
 

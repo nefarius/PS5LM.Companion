@@ -1,4 +1,5 @@
 @using PS5LM.Companion.Core.Inference
+@implements IDisposable
 @inject IInferencePoolSource Pools
 @inject IConsoleRegistry Registry
 
@@ -38,6 +39,7 @@
 @code {
     private readonly List<string> _errors = [];
     private readonly List<string> _suggestions = [];
+    private readonly CancellationTokenSource _disposed = new();
     private int _suggestGeneration;
     private bool _adding = true;
     private string _alias = string.Empty;
@@ -107,7 +109,7 @@
 
             try
             {
-                foreach (var model in await console.Models.ListAsync(installation, console.Store.Current.LoadedModel, CancellationToken.None))
+                foreach (var model in await console.Models.ListAsync(installation, console.Store.Current.LoadedModel, _disposed.Token))
                 {
                     names.Add(model.FileName);
                 }
@@ -115,6 +117,11 @@
             catch (Core.Abstractions.ConsoleUnreachableException)
             {
                 // Suggestions are optional.
+            }
+            catch (OperationCanceledException)
+            {
+                // The dialog was closed.
+                return;
             }
         }
 
@@ -153,4 +160,6 @@
     }
 
     private void Cancel() => MudDialog.Cancel();
+
+    public void Dispose() => _disposed.Cancel();
 }
