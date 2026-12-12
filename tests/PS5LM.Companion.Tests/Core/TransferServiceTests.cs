@@ -231,6 +231,36 @@ public sealed class TransferServiceTests
     }
 
     [Fact]
+    public async Task A_timeout_that_nobody_asked_for_fails_the_transfer_instead_of_requeueing_it()
+    {
+        var (harness, queued) = await EnqueuedAsync(h => h.Hub.TimeoutOnDownload = true);
+        await using var _ = harness;
+        harness.StartWorker();
+
+        var done = await harness.WaitUntilFinishedAsync(queued.Id);
+
+        Assert.Equal(TransferState.Failed, done.State);
+        Assert.NotNull(done.Error);
+    }
+
+    [Fact]
+    public async Task Cancelling_a_queued_transfer_twice_reports_no_change_the_second_time()
+    {
+        var (harness, queued) = await EnqueuedAsync();
+        await using var _ = harness;
+
+        var first = await harness.Service.CancelAsync(queued.Id, CancellationToken.None);
+        var second = await harness.Service.CancelAsync(queued.Id, CancellationToken.None);
+        harness.StartWorker();
+        await Task.Delay(100);
+
+        Assert.Equal(OperationOutcome.Accepted, first.Outcome);
+        Assert.Equal(OperationOutcome.NoChange, second.Outcome);
+        Assert.Equal(TransferState.Cancelled, harness.Service.Snapshot().Single().State);
+        Assert.Equal(TransferState.Cancelled, harness.TransferStore.Saved.Single().State);
+    }
+
+    [Fact]
     public async Task Cancelling_a_finished_or_unknown_transfer_reports_it()
     {
         var (harness, queued) = await EnqueuedAsync();

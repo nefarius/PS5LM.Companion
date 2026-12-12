@@ -53,6 +53,34 @@ public sealed class ConsoleRegistryTests
     }
 
     [Fact]
+    public void A_hand_edited_stored_id_is_trimmed_and_lower_cased_so_it_can_be_found()
+    {
+        var store = new MemoryConsoleStore
+        {
+            Consoles = [new StoredConsole("  Den ", new PS5Options { Host = "10.0.0.9", DisplayName = "Den" })],
+        };
+        using var registry = Registry(store);
+
+        var console = Assert.Single(registry.All);
+
+        Assert.Equal("den", console.Id);
+        Assert.Same(console, registry.Find("DEN"));
+        Assert.True(registry.Update("den", new PS5Options { Host = "10.0.0.10", DisplayName = "Den" }).Succeeded);
+    }
+
+    [Fact]
+    public void A_removal_completes_even_when_a_change_subscriber_throws()
+    {
+        using var registry = Registry(new MemoryConsoleStore());
+        registry.Add("den", new PS5Options { Host = "10.0.0.8" });
+        registry.Changed += _ => throw new InvalidOperationException("subscriber failed");
+
+        Assert.Throws<InvalidOperationException>(() => registry.Remove("den"));
+
+        Assert.Null(registry.Find("den"));
+    }
+
+    [Fact]
     public void Invalid_settings_are_rejected_and_a_failed_save_rolls_back()
     {
         var store = new MemoryConsoleStore { FailNextSave = true };

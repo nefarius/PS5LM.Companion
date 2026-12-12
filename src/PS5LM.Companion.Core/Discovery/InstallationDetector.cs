@@ -49,11 +49,16 @@ public static class InstallationDetector
                     return new Installation(
                         null,
                         null,
-                        "PS5LM and PS5LM Plus are both installed; set PS5:Variant to choose which one to manage.");
+                        "PS5LM and PS5LM Plus are both installed; set PS5:Consoles:{id}:Variant to choose which one to manage.");
                 default:
                     profile = installed[0];
                     break;
             }
+        }
+
+        if (configured != PS5Variant.Unknown && !await fs.DirectoryExistsAsync(profile.InstallPath, cancellationToken))
+        {
+            return new Installation(null, null, $"{profile.DisplayName} is configured (PS5:Consoles:{{id}}:Variant) but is not installed at {profile.InstallPath}.");
         }
 
         var version = await ReadAppVersionAsync(fs, profile, cancellationToken);

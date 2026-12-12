@@ -177,9 +177,9 @@ public sealed record SetupManifest(
         var appIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var app in Apps)
         {
-            if (!appIds.Add(app.Id))
+            if (string.IsNullOrWhiteSpace(app.Id) || !appIds.Add(app.Id))
             {
-                throw new InvalidDataException($"App id '{app.Id}' is duplicated.");
+                throw new InvalidDataException($"App id '{app.Id}' is empty or duplicated.");
             }
 
             CheckArtifact(app.Id, app.Url, app.Sha256);
@@ -209,7 +209,7 @@ public static class PayloadManagerVersion
 {
     public static bool TryParse(string? text, out Version version)
     {
-        version = new Version(0, 0);
+        version = new Version(0, 0, 0, 0);
         if (string.IsNullOrWhiteSpace(text))
         {
             return false;
@@ -222,6 +222,13 @@ public static class PayloadManagerVersion
             end++;
         }
 
-        return Version.TryParse(trimmed[..end], out var parsed) && parsed is not null && (version = parsed) is not null;
+        if (!Version.TryParse(trimmed[..end], out var parsed) || parsed is null)
+        {
+            return false;
+        }
+
+        // Version treats 0.6 and 0.6.0 as different (a missing component is -1), so fill every component.
+        version = new Version(parsed.Major, parsed.Minor, Math.Max(parsed.Build, 0), Math.Max(parsed.Revision, 0));
+        return true;
     }
 }

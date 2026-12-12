@@ -8,6 +8,8 @@ namespace PS5LM.Companion.Core.Status;
 /// </summary>
 public sealed class CompanionStatusStore
 {
+    private readonly Lock _gate = new();
+
     private volatile CompanionStatus _current = CompanionStatus.Initial;
 
     public CompanionStatus Current => _current;
@@ -16,7 +18,28 @@ public sealed class CompanionStatusStore
 
     public void Publish(CompanionStatus status)
     {
-        _current = status;
+        lock (_gate)
+        {
+            _current = status;
+        }
+
         Changed?.Invoke(status);
+    }
+
+    /// <summary>
+    /// Replaces the status with a function of the current one, atomically: a concurrent <see cref="Publish"/> or
+    /// <see cref="Update"/> cannot be lost between the read and the write. <paramref name="change"/> runs under the lock.
+    /// </summary>
+    public CompanionStatus Update(Func<CompanionStatus, CompanionStatus> change)
+    {
+        CompanionStatus next;
+        lock (_gate)
+        {
+            next = change(_current);
+            _current = next;
+        }
+
+        Changed?.Invoke(next);
+        return next;
     }
 }

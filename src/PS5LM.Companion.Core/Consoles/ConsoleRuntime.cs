@@ -22,6 +22,7 @@ public sealed class ConsoleRuntime : IDisposable
         Location = Text(options.Location);
         FileSystem = connectors.FileSystem;
         Store = new CompanionStatusStore();
+        CommandGate = new ConsoleCommandGate();
         LoadTracker = new LoadTracker(time);
         Updates = connectors.UpdateCheck is { } check && connectors.Manifest is { } manifest
             ? new ComponentUpdateService(manifest, options, check, Store, time)
@@ -39,13 +40,16 @@ public sealed class ConsoleRuntime : IDisposable
             connectors.Manifest,
             Updates);
         Models = new ModelCatalog(connectors.FileSystem);
-        Control = new ModelControlService(connectors.FileSystem, Models, Status, Store, LoadTracker, TimeSpan.FromSeconds(options.LoadGraceSeconds));
+        Control = new ModelControlService(connectors.FileSystem, Models, Status, Store, LoadTracker, TimeSpan.FromSeconds(options.LoadGraceSeconds), CommandGate);
         AutoLoad = new AutoLoadSettingsService(connectors.FileSystem, Models, Status, Store);
         Dependencies = new DependencyLaunchService(options, connectors.Payloads, connectors.Launcher, connectors.Elfldr, Status, Store);
         ManagerRestart = new PayloadManagerRestartService(options, connectors.Recovery, connectors.Elfldr, Status, Store, time);
-        Closer = new AppCloseService(connectors.FileSystem, Status, Store, LoadTracker, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(1));
+        Closer = new AppCloseService(connectors.FileSystem, Status, Store, LoadTracker, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(1), CommandGate, time);
         Apps = new AppLaunchService(connectors.AppControl ?? [], Status, Store);
     }
+
+    /// <summary>Shared by model control and the close service, which write the same command files.</summary>
+    public ConsoleCommandGate CommandGate { get; }
 
     /// <summary>The stable slug used in URLs, persisted transfers and logs.</summary>
     public string Id { get; }

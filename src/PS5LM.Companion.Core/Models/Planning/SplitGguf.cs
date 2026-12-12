@@ -19,7 +19,8 @@ internal static partial class SplitGguf
             || !int.TryParse(match.Groups["part"].ValueSpan, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out part)
             || !int.TryParse(match.Groups["count"].ValueSpan, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out count)
             || part <= 0
-            || count <= 1)
+            || count <= 1
+            || part > count)
         {
             prefix = string.Empty;
             part = 0;
@@ -57,11 +58,10 @@ internal static partial class SplitGguf
                 continue;
             }
 
-            sum += other.SizeBytes;
             found = true;
-            if (otherPart <= count)
+            if (parts.Add(otherPart))
             {
-                parts.Add(otherPart);
+                sum += other.SizeBytes;
             }
         }
 

@@ -59,7 +59,18 @@ public sealed class AutoLoadSettingsService(
             return Unavailable(installation);
         }
 
-        var document = await ReadAsync(root, cancellationToken);
+        SettingsDocument document;
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            // A read must not see the file between the temporary write and the move of a concurrent set.
+            document = await ReadAsync(root, cancellationToken);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
         if (document.Error is not null || !document.TypesOk || document.Object is null)
         {
             return new AutoLoadRead(OperationOutcome.Invalid, document.Error ?? Unreadable);
@@ -127,7 +138,15 @@ public sealed class AutoLoadSettingsService(
             var path = SettingsPath(root);
             var temporary = path + ".tmp";
             await fileSystem.WriteTextAsync(temporary, content, cancellationToken);
-            await fileSystem.MoveAsync(temporary, path, cancellationToken);
+            try
+            {
+                await fileSystem.MoveAsync(temporary, path, cancellationToken);
+            }
+            catch
+            {
+                await DiscardTemporaryAsync(temporary);
+                throw;
+            }
 
             var written = await fileSystem.ReadTextAsync(path, bytes, cancellationToken);
             if (!string.Equals(written, content, StringComparison.Ordinal))
@@ -140,6 +159,20 @@ public sealed class AutoLoadSettingsService(
         finally
         {
             _gate.Release();
+        }
+    }
+
+    private async Task DiscardTemporaryAsync(string temporary)
+    {
+        // Independent of the caller's token (it may be the reason the move failed), but bounded.
+        using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            await fileSystem.DeleteAsync(temporary, cleanup.Token);
+        }
+        catch (Exception ex) when (ex is ConsoleUnreachableException or OperationCanceledException)
+        {
+            // The leftover .tmp is ignored by the app.
         }
     }
 

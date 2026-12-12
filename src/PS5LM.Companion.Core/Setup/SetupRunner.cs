@@ -696,7 +696,7 @@ public sealed class SetupRunner(SetupManifest manifest, SetupOptions options, Se
             .Where(e => e.FullName.StartsWith(root, StringComparison.Ordinal) && !e.FullName.EndsWith('/'))
             .Select(e => (Entry: e, Relative: e.FullName[root.Length..]))
             .ToList();
-        if (files.Any(f => f.Relative.Contains("..", StringComparison.Ordinal) || f.Relative.StartsWith('/')))
+        if (files.Any(f => IsUnsafeArchivePath(f.Relative)))
         {
             Add(app.Name, SetupStatus.Fail, "The download contains an unsafe path.");
             return AppInstall.Failed;
@@ -1007,4 +1007,14 @@ public sealed class SetupRunner(SetupManifest manifest, SetupOptions options, Se
     internal string? LaunchNote(string payloadId) => _notes.GetValueOrDefault(payloadId);
 
     private void Notify(string message) => Ui.Info(message);
+
+    /// <summary>
+    /// An archive path that could leave the install folder: a backslash (a separator on the console's tools but not in
+    /// a zip), a leading slash, or a <c>.</c> or <c>..</c> segment. A name that merely contains two
+    /// dots (<c>a..b.png</c>) is fine.
+    /// </summary>
+    internal static bool IsUnsafeArchivePath(string relative) =>
+        relative.Contains('\\', StringComparison.Ordinal)
+        || relative.StartsWith('/')
+        || relative.Split('/').Any(segment => segment is ".." or ".");
 }

@@ -18,6 +18,8 @@ public sealed partial class TransferService
 {
     private const string PartSuffix = ".part";
 
+    private static readonly TimeSpan PartCleanupTimeout = TimeSpan.FromSeconds(30);
+
     /// <summary>
     /// Local read buffer when streaming a verified file to the console. The FTP client does not apply its
     /// own local-file buffer to a caller-supplied stream.
@@ -185,37 +187,40 @@ public sealed partial class TransferService
 
     public async Task<OperationResult> CancelAsync(Guid id, CancellationToken cancellationToken)
     {
-        Transfer? transfer;
-        lock (_gate)
-        {
-            _transfers.TryGetValue(id, out transfer);
-            if (transfer is { IsActive: true } && _running.TryGetValue(id, out var cts))
-            {
-                _userCancelled.Add(id);
-                cts.Cancel();
-            }
-        }
-
-        if (transfer is null)
-        {
-            return new OperationResult(OperationOutcome.NotFound);
-        }
-
-        if (!transfer.IsActive)
-        {
-            return new OperationResult(OperationOutcome.NoChange);
-        }
-
-        // A queued transfer has no running work to stop: mark it directly. A running one ends in its own handler.
+        // One lock acquisition decides running versus queued, so a transfer that starts or ends in between
+        // cannot be both cancelled in place and left running.
         bool queued;
         lock (_gate)
         {
-            queued = !_running.ContainsKey(id);
+            if (!_transfers.TryGetValue(id, out var transfer))
+            {
+                return new OperationResult(OperationOutcome.NotFound);
+            }
+
+            if (!transfer.IsActive)
+            {
+                return new OperationResult(OperationOutcome.NoChange);
+            }
+
+            if (_running.TryGetValue(id, out var cts))
+            {
+                // A running one ends in its own handler, which consumes the flag.
+                _userCancelled.Add(id);
+                cts.Cancel();
+                queued = false;
+            }
+            else
+            {
+                // A queued transfer has no running work to stop: mark it directly.
+                _userCancelled.Remove(id);
+                _transfers[id] = transfer with { State = TransferState.Cancelled, UpdatedAt = _time.GetUtcNow() };
+                queued = true;
+            }
         }
 
         if (queued)
         {
-            Update(id, t => t with { State = TransferState.Cancelled });
+            Changed?.Invoke();
             await PersistAsync(cancellationToken);
             RefreshCopyChild(id);
         }
@@ -450,9 +455,20 @@ public sealed partial class TransferService
                 }
 
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+                var claimed = false;
                 lock (_gate)
                 {
-                    _running[id] = cts;
+                    // A cancel may have landed between the read above and now: only a still-queued transfer starts.
+                    if (_transfers.TryGetValue(id, out var current) && current.State == TransferState.Queued)
+                    {
+                        _running[id] = cts;
+                        claimed = true;
+                    }
+                }
+
+                if (!claimed)
+                {
+                    continue;
                 }
 
                 try
@@ -464,6 +480,7 @@ public sealed partial class TransferService
                     lock (_gate)
                     {
                         _running.Remove(id);
+                        _userCancelled.Remove(id);
                     }
                 }
             }
@@ -486,6 +503,9 @@ public sealed partial class TransferService
                     _queues.Remove(consoleId);
                 }
             }
+
+            // Disposed only after the lock, which orders it behind any StopWorker that cancels under the lock.
+            cancel.Dispose();
         }
     }
 
@@ -545,9 +565,14 @@ public sealed partial class TransferService
                 Update(transfer.Id, t => t with { State = TransferState.Cancelled });
                 TryDelete(cachePath);
             }
-            else
+            else if (token.IsCancellationRequested)
             {
                 Update(transfer.Id, t => t with { State = TransferState.Queued });
+            }
+            else
+            {
+                // Neither the user nor a shutdown asked for this (for example a hub or FTP timeout): nothing would queue it again.
+                Update(transfer.Id, t => t with { State = TransferState.Failed, Error = "The operation timed out or was cancelled by the network layer." });
             }
         }
         catch (Exception ex)
@@ -676,13 +701,19 @@ public sealed partial class TransferService
             // during the pre-upload delete must not hold the control lane and block the next transfer.
             if (startedUpload)
             {
+                // Uncancellable by the transfer, but bounded so a hung control lane cannot hold the worker.
+                using var cleanup = new CancellationTokenSource(PartCleanupTimeout, _time);
                 try
                 {
-                    await console.FileSystem.DeleteAsync(part, CancellationToken.None);
+                    await console.FileSystem.DeleteAsync(part, cleanup.Token);
                 }
                 catch (ConsoleUnreachableException)
                 {
                     // The console is gone; the leftover .part is ignored by the apps.
+                }
+                catch (OperationCanceledException)
+                {
+                    // The cleanup timed out; the leftover .part is ignored by the apps.
                 }
             }
 
@@ -747,6 +778,10 @@ public sealed partial class TransferService
             File.Delete(path);
         }
         catch (IOException)
+        {
+            // Best effort cleanup.
+        }
+        catch (UnauthorizedAccessException)
         {
             // Best effort cleanup.
         }

@@ -52,11 +52,26 @@ public sealed class SemanticVersionTests
     [InlineData("1.0.0-01")]
     [InlineData("1.0.0-alpha.")]
     [InlineData("1.0.0-alpha..1")]
+    [InlineData("1.0.0+")]
     [InlineData("not-a-version")]
     public void Unparseable_versions_are_not_newer(string? raw)
     {
         Assert.False(SemanticVersion.IsNewer(raw, "1.0.0"));
         Assert.False(SemanticVersion.IsNewer("1.0.0", raw));
         Assert.False(SemanticVersion.TryParse(raw, out _));
+    }
+
+    [Fact]
+    public void Equal_parsed_versions_compare_equal_and_hash_alike()
+    {
+        Assert.True(SemanticVersion.TryParse("1.0.0-rc.1", out var left));
+        Assert.True(SemanticVersion.TryParse("v1.0.0-rc.1+build", out var right));
+        Assert.True(left == right);
+        Assert.False(left != right);
+        Assert.Equal(left.GetHashCode(), right.GetHashCode());
+        Assert.True(SemanticVersion.TryParse("1.0.0", out var release));
+        Assert.NotEqual(left, release);
+        Assert.Equal(default, default(SemanticVersion));
+        Assert.True(left.CompareTo(release) < 0);
     }
 }
