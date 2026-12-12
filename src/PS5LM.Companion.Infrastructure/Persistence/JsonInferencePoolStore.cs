@@ -19,71 +19,82 @@ public sealed partial class JsonInferencePoolStore(string path, ILogger<JsonInfe
     private readonly Lock _gate = new();
     private readonly List<Entry> _withheld = [];
 
+    /// <summary>Set when the file could neither be read nor moved aside: saving would overwrite pools nobody has seen.</summary>
+    private bool _unsafeToSave;
+
     public IReadOnlyList<StoredInferencePool> Load()
     {
-        if (!File.Exists(path))
-        {
-            lock (_gate)
-            {
-                _withheld.Clear();
-            }
-
-            return [];
-        }
-
-        List<Entry>? entries;
+        // The whole load runs under the lock, so a save cannot slip in between reading the file and recording
+        // which entries were withheld (it would write the previous withheld list over the new one).
         lock (_gate)
         {
+            _withheld.Clear();
+            _unsafeToSave = false;
+            if (!File.Exists(path))
+            {
+                return [];
+            }
+
+            List<Entry?>? entries;
             try
             {
-                entries = JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(path), Json);
+                entries = JsonSerializer.Deserialize<List<Entry?>>(File.ReadAllText(path), Json);
             }
             catch (JsonException ex)
             {
                 LogUnreadable(ex, path);
                 PreserveUnreadable();
-                _withheld.Clear();
                 return [];
             }
-        }
-
-        var pools = new List<StoredInferencePool>();
-        var withheld = new List<Entry>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var entry in entries ?? [])
-        {
-            var alias = entry.Alias?.Trim().ToLowerInvariant() ?? "";
-            var consoleIds = entry.Consoles ?? [];
-            var errors = InferencePoolRules.Errors(alias, entry.Model, consoleIds, id => consoles.Find(id) is not null, entry.AlternateNames);
-            if (errors.Count > 0)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                LogSkipped(alias.Length == 0 ? "(missing alias)" : alias, string.Join(" ", errors));
-                withheld.Add(entry);
-                continue;
+                // Locked or unreadable right now: nothing is loaded, and nothing may be saved over what is there.
+                LogUnreadable(ex, path);
+                _unsafeToSave = true;
+                return [];
             }
 
-            if (!seen.Add(alias))
+            var pools = new List<StoredInferencePool>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var entry in entries ?? [])
             {
-                LogSkipped(alias, "another stored pool already uses that alias.");
-                continue;
+                if (entry is null)
+                {
+                    continue;
+                }
+
+                var alias = entry.Alias?.Trim().ToLowerInvariant() ?? "";
+                var consoleIds = entry.Consoles ?? [];
+                var errors = InferencePoolRules.Errors(alias, entry.Model, consoleIds, id => consoles.Find(id) is not null, entry.AlternateNames);
+                if (errors.Count > 0)
+                {
+                    LogSkipped(alias.Length == 0 ? "(missing alias)" : alias, string.Join(" ", errors));
+                    _withheld.Add(entry);
+                    continue;
+                }
+
+                if (!seen.Add(alias))
+                {
+                    LogSkipped(alias, "another stored pool already uses that alias.");
+                    continue;
+                }
+
+                pools.Add(new StoredInferencePool(alias, entry.Model!.Trim(), consoleIds.Select(id => id.Trim().ToLowerInvariant()).Distinct(StringComparer.Ordinal).ToList(), InferencePoolRules.NormalizeNames(entry.AlternateNames)));
             }
 
-            pools.Add(new StoredInferencePool(alias, entry.Model!.Trim(), consoleIds.Select(id => id.Trim().ToLowerInvariant()).Distinct(StringComparer.Ordinal).ToList(), InferencePoolRules.NormalizeNames(entry.AlternateNames)));
+            return pools;
         }
-
-        lock (_gate)
-        {
-            _withheld.Clear();
-            _withheld.AddRange(withheld);
-        }
-
-        return pools;
     }
 
     public void Save(IReadOnlyList<StoredInferencePool> pools)
     {
         lock (_gate)
         {
+            if (_unsafeToSave)
+            {
+                throw new IOException($"The stored pool file {path} could not be read or moved aside, so it was left untouched. Fix or remove it, then restart.");
+            }
+
             var directory = Path.GetDirectoryName(Path.GetFullPath(path))!;
             Directory.CreateDirectory(directory);
             var aliases = new HashSet<string>(pools.Select(pool => pool.Alias), StringComparer.OrdinalIgnoreCase);
@@ -92,28 +103,40 @@ public sealed partial class JsonInferencePoolStore(string path, ILogger<JsonInfe
                 .Select(pool => new Entry(pool.Alias, pool.Model, pool.Consoles.ToList(), pool.AlternateNames?.ToList()))
                 .Concat(kept)
                 .ToList();
-            var temp = path + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(document, Json));
-            File.Move(temp, path, overwrite: true);
+            AtomicFile.WriteAllText(path, JsonSerializer.Serialize(document, Json));
             _withheld.Clear();
             _withheld.AddRange(kept);
         }
     }
 
-    /// <summary>Moves a corrupt file aside. A failure here escapes so an empty list is not saved over it.</summary>
+    /// <summary>
+    /// Moves a corrupt file aside under a name nothing else uses. When that fails the file stays and saving is refused,
+    /// so an empty list is not written over it.
+    /// </summary>
     private void PreserveUnreadable()
     {
-        if (!File.Exists(path))
+        try
         {
-            return;
-        }
+            if (!File.Exists(path))
+            {
+                return;
+            }
 
-        var stamp = DateTimeOffset.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
-        File.Move(path, $"{path}.{stamp}.unreadable");
+            var stamp = DateTimeOffset.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
+            File.Move(path, $"{path}.{stamp}.{Guid.NewGuid():N}.unreadable");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            LogPreserveFailed(ex, path);
+            _unsafeToSave = true;
+        }
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not read {Path}; no stored inference pools were loaded")]
     private partial void LogUnreadable(Exception exception, string path);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not move the unreadable inference pool file {Path} aside; it will not be overwritten")]
+    private partial void LogPreserveFailed(Exception exception, string path);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Stored inference pool {Alias} was skipped: {Reason}")]
     private partial void LogSkipped(string alias, string reason);

@@ -1,12 +1,16 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
+using System.Globalization;
+
+using Microsoft.Extensions.Logging;
+
 using PS5LM.Companion.Core.Transfers;
 
 namespace PS5LM.Companion.Infrastructure.Persistence;
 
 /// <summary>Keeps transfers and console copies in a JSON file, replaced atomically so a crash never truncates it.</summary>
-public sealed class JsonTransferStore(TransferOptions options) : ITransferStore
+public sealed class JsonTransferStore(TransferOptions options, ILogger<JsonTransferStore>? logger = null) : ITransferStore
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -15,7 +19,8 @@ public sealed class JsonTransferStore(TransferOptions options) : ITransferStore
     };
 
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private int? _refusedVersion;
+    /// <summary>The newer state version that was found and must not be overwritten; 0 when there is none.</summary>
+    private volatile int _refusedVersion;
 
     public async Task<TransferStoreState> LoadAsync(CancellationToken cancellationToken)
     {
@@ -56,9 +61,12 @@ public sealed class JsonTransferStore(TransferOptions options) : ITransferStore
                 state.CopyBatches ?? [],
                 state.CopyItems ?? []);
         }
-        catch (JsonException)
+        catch (JsonException ex)
         {
-            // A corrupt state file must not stop the companion; the transfers are re-requestable.
+            // A corrupt state file must not stop the companion; the transfers are re-requestable. The file is kept
+            // under another name for inspection, because the next save replaces it.
+            logger?.LogWarning(ex, "Could not read the transfer state {Path}; starting empty", options.StateFile);
+            PreserveUnreadable();
             return TransferStoreState.Empty;
         }
         finally
@@ -69,7 +77,7 @@ public sealed class JsonTransferStore(TransferOptions options) : ITransferStore
 
     public async Task SaveAsync(TransferStoreState state, CancellationToken cancellationToken)
     {
-        if (_refusedVersion is int version)
+        if (_refusedVersion is var version and > 0)
         {
             throw new InvalidDataException(
                 $"Transfer state version {version} was left untouched because this companion cannot read it.");
@@ -80,14 +88,8 @@ public sealed class JsonTransferStore(TransferOptions options) : ITransferStore
         {
             var directory = Path.GetDirectoryName(Path.GetFullPath(options.StateFile))!;
             Directory.CreateDirectory(directory);
-            var temp = options.StateFile + ".tmp";
             var envelope = state with { Version = TransferStoreState.CurrentVersion };
-            await using (var stream = File.Create(temp))
-            {
-                await JsonSerializer.SerializeAsync(stream, envelope, Json, cancellationToken);
-            }
-
-            File.Move(temp, options.StateFile, overwrite: true);
+            await AtomicFile.WriteAsync(options.StateFile, stream => JsonSerializer.SerializeAsync(stream, envelope, Json, cancellationToken));
         }
         finally
         {
@@ -95,8 +97,16 @@ public sealed class JsonTransferStore(TransferOptions options) : ITransferStore
         }
     }
 
+    /// <summary>The first byte that is not white space, after an optional UTF-8 byte order mark.</summary>
     private static int FirstByte(Stream stream)
     {
+        var bom = new byte[3];
+        var read = stream.Read(bom, 0, 3);
+        if (!(read == 3 && bom[0] == 0xEF && bom[1] == 0xBB && bom[2] == 0xBF))
+        {
+            stream.Position = 0;
+        }
+
         int value;
         do
         {
@@ -105,5 +115,18 @@ public sealed class JsonTransferStore(TransferOptions options) : ITransferStore
         while (value is ' ' or '\n' or '\r' or '\t');
 
         return value;
+    }
+
+    private void PreserveUnreadable()
+    {
+        try
+        {
+            var stamp = DateTimeOffset.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
+            File.Move(options.StateFile, $"{options.StateFile}.{stamp}.{Guid.NewGuid():N}.unreadable");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger?.LogWarning(ex, "Could not move the unreadable transfer state {Path} aside", options.StateFile);
+        }
     }
 }

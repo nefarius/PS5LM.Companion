@@ -28,8 +28,9 @@ public sealed class LanConsoleScanner(IConsoleConnectorFactory factory, IConsole
     {
         var configured = await ConfiguredHostsAsync(cancellationToken);
         var hosts = string.IsNullOrWhiteSpace(cidr) ? InterfaceHosts() : ScanRanges.Expand(cidr);
+        var own = OwnAddresses();
         var candidates = hosts
-            .Where(host => !configured.Contains(host))
+            .Where(host => !configured.Contains(host) && !IsExcluded(host, own))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
@@ -154,6 +155,53 @@ public sealed class LanConsoleScanner(IConsoleConnectorFactory factory, IConsole
         }
     }
 
+    /// <summary>
+    /// Addresses a scan has no business probing: link-local 169.254.0.0/16 (an interface without DHCP, never a console
+    /// on the LAN) and the scanning machine's own addresses.
+    /// </summary>
+    internal static bool IsExcluded(string host, IReadOnlySet<IPAddress> own)
+    {
+        if (!IPAddress.TryParse(host, out var address))
+        {
+            return false;
+        }
+
+        if (address.IsIPv4MappedToIPv6)
+        {
+            address = address.MapToIPv4();
+        }
+
+        var bytes = address.GetAddressBytes();
+        return (address.AddressFamily == AddressFamily.InterNetwork && bytes[0] == 169 && bytes[1] == 254) || own.Contains(address);
+    }
+
+    private static HashSet<IPAddress> OwnAddresses()
+    {
+        var own = new HashSet<IPAddress>();
+        try
+        {
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                foreach (var unicast in nic.GetIPProperties().UnicastAddresses)
+                {
+                    // Loopback stays scannable: a CIDR of 127.0.0.0/8 is how a console behind a local tunnel is found.
+                    if (IPAddress.IsLoopback(unicast.Address))
+                    {
+                        continue;
+                    }
+
+                    own.Add(unicast.Address.IsIPv4MappedToIPv6 ? unicast.Address.MapToIPv4() : unicast.Address);
+                }
+            }
+        }
+        catch (NetworkInformationException)
+        {
+            // Without the interface list nothing is excluded beyond link-local addresses.
+        }
+
+        return own;
+    }
+
     private static List<string> InterfaceHosts()
     {
         var hosts = new List<string>();
@@ -166,7 +214,7 @@ public sealed class LanConsoleScanner(IConsoleConnectorFactory factory, IConsole
 
             foreach (var address in nic.GetIPProperties().UnicastAddresses)
             {
-                if (address.Address.AddressFamily != AddressFamily.InterNetwork)
+                if (address.Address.AddressFamily != AddressFamily.InterNetwork || IsExcluded(address.Address.ToString(), new HashSet<IPAddress>()))
                 {
                     continue;
                 }

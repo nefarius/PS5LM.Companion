@@ -30,6 +30,14 @@ public sealed class DnsHostNameResolverTests
     }
 
     [Fact]
+    public async Task An_ipv4_mapped_ipv6_literal_is_the_ipv4_address()
+    {
+        var addresses = await new DnsHostNameResolver().AddressesAsync("::ffff:192.0.2.8", CancellationToken.None);
+
+        Assert.Equal(IPAddress.Parse("192.0.2.8"), Assert.Single(addresses));
+    }
+
+    [Fact]
     public async Task An_invalid_name_resolves_to_no_address()
     {
         var addresses = await new DnsHostNameResolver().AddressesAsync("invalid.", CancellationToken.None);

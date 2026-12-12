@@ -502,13 +502,21 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
     {
         public bool Exceeded { get; private set; }
 
-        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+        // MemoryStream's span overloads are built on the array overload, so only that one is called on the base.
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            if (Accept(count))
+            {
+                base.Write(buffer, offset, count);
+            }
+        }
 
         public override void Write(ReadOnlySpan<byte> buffer)
         {
             if (Accept(buffer.Length))
             {
-                base.Write(buffer);
+                var copy = buffer.ToArray();
+                base.Write(copy, 0, copy.Length);
             }
         }
 
@@ -522,16 +530,15 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
 
         public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            if (Accept(buffer.Length))
-            {
-                base.Write(buffer.Span);
-            }
-
+            Write(buffer.Span);
             return ValueTask.CompletedTask;
         }
 
-        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-            WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            Write(buffer, offset, count);
+            return Task.CompletedTask;
+        }
 
         private bool Accept(int count)
         {

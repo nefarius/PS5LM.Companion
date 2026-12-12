@@ -11,6 +11,15 @@ namespace PS5LM.Companion.Tests.Infrastructure;
 
 public sealed class LanConsoleScannerTests
 {
+    [Theory]
+    [InlineData("169.254.10.20", true)]
+    [InlineData("::ffff:169.254.1.1", true)]
+    [InlineData("192.168.1.10", true)]
+    [InlineData("192.168.1.11", false)]
+    [InlineData("not-an-address", false)]
+    public void Link_local_and_own_addresses_are_not_scanned(string host, bool excluded) =>
+        Assert.Equal(excluded, LanConsoleScanner.IsExcluded(host, new HashSet<System.Net.IPAddress> { System.Net.IPAddress.Parse("192.168.1.10") }));
+
     [Fact]
     public async Task Ftp_confirmation_keeps_the_folders_and_a_resolved_name()
     {

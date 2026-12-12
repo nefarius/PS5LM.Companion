@@ -35,6 +35,37 @@ public sealed class JsonTransferStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task A_version_1_array_behind_a_byte_order_mark_still_loads()
+    {
+        var transfer = Sample();
+        var path = Path.Combine(_dir, "nested", "transfers.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var json = System.Text.Json.JsonSerializer.Serialize(new[] { transfer }, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web) { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } });
+        await File.WriteAllBytesAsync(path, [.. new byte[] { 0xEF, 0xBB, 0xBF }, .. System.Text.Encoding.UTF8.GetBytes("\n  " + json)]);
+
+        var state = await _store.LoadAsync(CancellationToken.None);
+
+        Assert.Equal([transfer], state.Transfers);
+        Assert.Equal(1, state.Version);
+    }
+
+    [Fact]
+    public async Task A_corrupt_file_is_kept_under_another_name_and_saving_leaves_no_temp_files()
+    {
+        var path = Path.Combine(_dir, "nested", "transfers.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, "{ not json");
+
+        Assert.Empty((await _store.LoadAsync(CancellationToken.None)).Transfers);
+        await _store.SaveAsync(new TransferStoreState(TransferStoreState.CurrentVersion, [Sample()], [], []), CancellationToken.None);
+
+        var preserved = Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!, "transfers.json.*.unreadable"));
+        Assert.Equal("{ not json", await File.ReadAllTextAsync(preserved));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(path)!, "*.tmp"));
+        Assert.Single((await _store.LoadAsync(CancellationToken.None)).Transfers);
+    }
+
+    [Fact]
     public async Task A_missing_file_means_no_transfers() =>
         Assert.Empty((await _store.LoadAsync(CancellationToken.None)).Transfers);
 

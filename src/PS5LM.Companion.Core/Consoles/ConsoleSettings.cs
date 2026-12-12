@@ -21,6 +21,12 @@ public static class ConsoleSettings
             failures.AddRange(results.Select(result => result.ErrorMessage ?? "Invalid value."));
         }
 
+        // The host is put into URLs and sockets as is: a scheme, port or path would make UriBuilder throw later.
+        if (!string.IsNullOrWhiteSpace(options.Host) && Uri.CheckHostName(options.Host) == UriHostNameType.Unknown)
+        {
+            failures.Add("The host must be a plain host name or IP address, without a scheme, port or path.");
+        }
+
         if (!string.IsNullOrWhiteSpace(options.PayloadManagerUrl)
             && !(Uri.TryCreate(options.PayloadManagerUrl.Trim(), UriKind.Absolute, out var uri)
                  && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)))

@@ -71,9 +71,7 @@ public sealed partial class JsonConsoleStore(string path, ILogger<JsonConsoleSto
         {
             var directory = Path.GetDirectoryName(Path.GetFullPath(path))!;
             Directory.CreateDirectory(directory);
-            var temp = path + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(consoles, Json));
-            File.Move(temp, path, overwrite: true);
+            AtomicFile.WriteAllText(path, JsonSerializer.Serialize(consoles, Json));
         }
     }
 
@@ -88,7 +86,7 @@ public sealed partial class JsonConsoleStore(string path, ILogger<JsonConsoleSto
             }
 
             var stamp = DateTimeOffset.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
-            File.Move(path, $"{path}.{stamp}.unreadable");
+            File.Move(path, $"{path}.{stamp}.{Guid.NewGuid():N}.unreadable");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

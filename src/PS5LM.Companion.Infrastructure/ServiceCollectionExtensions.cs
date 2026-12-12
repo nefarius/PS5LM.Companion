@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -21,6 +22,8 @@ namespace PS5LM.Companion.Infrastructure;
 
 public static class ServiceCollectionExtensions
 {
+    private sealed class QuietTelemetryApplied;
+
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(3);
 
     /// <summary>Registers the configured consoles and the clients each one needs.</summary>
@@ -31,7 +34,7 @@ public static class ServiceCollectionExtensions
             .Bind(configuration.GetSection(ConsolesOptions.SectionName))
             .ValidateOnStart();
         services.AddSingleton<IValidateOptions<ConsolesOptions>, ConsolesOptionsValidator>();
-        services.AddSingleton(TimeProvider.System);
+        services.TryAddSingleton(TimeProvider.System);
         QuietTimeoutTelemetry(services);
 
         // One pipeline per probe kind; ConsoleConnectorFactory sets the base address for each console.
@@ -106,7 +109,14 @@ public static class ServiceCollectionExtensions
         IConfiguration configuration)
     {
         QuietTimeoutTelemetry(services);
-        services.Configure<HuggingFaceOptions>(configuration.GetSection(HuggingFaceOptions.SectionName));
+        services
+            .AddOptions<HuggingFaceOptions>()
+            .Bind(configuration.GetSection(HuggingFaceOptions.SectionName))
+            .Validate(
+                options => Uri.TryCreate(options.BaseUrl, UriKind.Absolute, out var baseUrl)
+                           && (baseUrl.Scheme == Uri.UriSchemeHttp || baseUrl.Scheme == Uri.UriSchemeHttps),
+                "HuggingFace:BaseUrl must be an absolute http or https URL.")
+            .ValidateOnStart();
         services.AddSingleton(sp =>
         {
             // Resolved lazily so host-level overrides (tests, containers) of Companion:DataDirectory apply.
@@ -152,6 +162,13 @@ public static class ServiceCollectionExtensions
     /// </summary>
     private static void QuietTimeoutTelemetry(IServiceCollection services)
     {
+        // AddPS5Connectivity and AddModelManagement both ask for this: wrapping the severity provider twice is pointless.
+        if (services.Any(descriptor => descriptor.ServiceType == typeof(QuietTelemetryApplied)))
+        {
+            return;
+        }
+
+        services.AddSingleton<QuietTelemetryApplied>();
         services.Configure<TelemetryOptions>(options =>
         {
             var previous = options.SeverityProvider;
