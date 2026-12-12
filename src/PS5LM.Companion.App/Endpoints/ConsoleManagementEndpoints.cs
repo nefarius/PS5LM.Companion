@@ -113,15 +113,13 @@ public sealed class CreateConsoleEndpoint(IConsoleRegistry registry) : Endpoint<
 
     public override async Task HandleAsync(CreateConsoleRequest request, CancellationToken ct)
     {
-        var result = registry.Add(request.Id ?? "", (request.Settings ?? new ConsoleSettingsBody()).ToOptions());
-        var status = result.Status == ConsoleEditStatus.Ok ? StatusCodes.Status201Created : 0;
-        if (status == StatusCodes.Status201Created)
+        await Send.ResultAsync(await ApiResults.GuardAsync(() =>
         {
-            await Send.ResultAsync(Results.Created($"/api/consoles/{result.Console!.Id}", ConsoleRoutes.Summary(registry, result.Console)));
-            return;
-        }
-
-        await Send.ResultAsync(ConsoleEdits.Result(result, registry));
+            var result = registry.Add(request.Id ?? "", (request.Settings ?? new ConsoleSettingsBody()).ToOptions());
+            return Task.FromResult(result.Status == ConsoleEditStatus.Ok
+                ? Results.Created($"/api/consoles/{result.Console!.Id}", ConsoleRoutes.Summary(registry, result.Console))
+                : ConsoleEdits.Result(result, registry));
+        }));
     }
 }
 
@@ -152,13 +150,16 @@ public sealed class UpdateConsoleEndpoint(IConsoleRegistry registry, TransferSer
             return;
         }
 
-        var result = settings.Update(id, request.ToOptions(), request.Id);
-        if (result.Succeeded && result.Console is { } console && !string.Equals(console.Id, id.Trim(), StringComparison.OrdinalIgnoreCase))
+        await Send.ResultAsync(await ApiResults.GuardAsync(() =>
         {
-            HttpContext.Response.Headers.Location = $"/api/consoles/{console.Id}";
-        }
+            var result = settings.Update(id, request.ToOptions(), request.Id);
+            if (result.Succeeded && result.Console is { } console && !string.Equals(console.Id, id.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                HttpContext.Response.Headers.Location = $"/api/consoles/{console.Id}";
+            }
 
-        await Send.ResultAsync(ConsoleEdits.Result(result, registry));
+            return Task.FromResult(ConsoleEdits.Result(result, registry));
+        }));
     }
 }
 
@@ -180,7 +181,7 @@ public sealed class DeleteConsoleEndpoint(IConsoleRegistry registry, TransferSer
             return;
         }
 
-        await Send.ResultAsync(ConsoleEdits.Result(registry.Remove(id), registry, removed: true));
+        await Send.ResultAsync(await ApiResults.GuardAsync(() => Task.FromResult(ConsoleEdits.Result(registry.Remove(id), registry, removed: true))));
     }
 }
 

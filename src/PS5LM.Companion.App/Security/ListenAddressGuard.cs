@@ -13,7 +13,7 @@ internal static class ListenAddressGuard
 
     public static void EnsureSafe(string? urls, CompanionOptions options)
     {
-        if (!string.IsNullOrEmpty(options.AccessToken) || options.AllowAnonymous || IsLoopbackOnly(urls))
+        if (!string.IsNullOrWhiteSpace(options.AccessToken) || options.AllowAnonymous || IsLoopbackOnly(urls))
         {
             return;
         }

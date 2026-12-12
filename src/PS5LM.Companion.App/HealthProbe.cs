@@ -3,13 +3,13 @@ namespace PS5LM.Companion.App;
 /// <summary>Probes the app's own <c>/health</c> endpoint for the container HEALTHCHECK.</summary>
 internal static class HealthProbe
 {
+    private const string DefaultUrl = "http://localhost:8080";
+
     public static async Task<int> RunAsync()
     {
-        var urls = Environment.GetEnvironmentVariable("ASPNETCORE_URLS") ?? "http://localhost:8080";
-        var first = urls.Split(';', StringSplitOptions.RemoveEmptyEntries)[0]
-            .Replace("0.0.0.0", "localhost", StringComparison.Ordinal)
-            .Replace("+", "localhost", StringComparison.Ordinal)
-            .Replace("*", "localhost", StringComparison.Ordinal);
+        var first = ResolveBaseUrl(
+            Environment.GetEnvironmentVariable("ASPNETCORE_URLS"),
+            Environment.GetEnvironmentVariable("ASPNETCORE_HTTP_PORTS") ?? Environment.GetEnvironmentVariable("HTTP_PORTS"));
 
         try
         {
@@ -21,5 +21,28 @@ internal static class HealthProbe
         {
             return 1;
         }
+    }
+
+    /// <summary>
+    /// The address the container's own listener answers on: the first of <c>ASPNETCORE_URLS</c>, else the first of the
+    /// <c>HTTP_PORTS</c> list, else port 8080. Wildcard hosts (<c>+</c>, <c>*</c>, <c>0.0.0.0</c>, <c>[::]</c>) become <c>localhost</c>.
+    /// </summary>
+    internal static string ResolveBaseUrl(string? urls, string? httpPorts)
+    {
+        var entry = (urls ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+        if (entry is null)
+        {
+            var port = (httpPorts ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+            return port is not null && int.TryParse(port, out var number) && number is > 0 and <= 65535
+                ? $"http://localhost:{number}"
+                : DefaultUrl;
+        }
+
+        var resolved = entry
+            .Replace("0.0.0.0", "localhost", StringComparison.Ordinal)
+            .Replace("[::]", "localhost", StringComparison.Ordinal)
+            .Replace("+", "localhost", StringComparison.Ordinal)
+            .Replace("*", "localhost", StringComparison.Ordinal);
+        return Uri.TryCreate(resolved, UriKind.Absolute, out _) ? resolved : DefaultUrl;
     }
 }

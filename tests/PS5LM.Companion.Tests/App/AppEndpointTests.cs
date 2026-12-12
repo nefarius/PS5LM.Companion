@@ -38,6 +38,9 @@ public sealed class AppEndpointTests
     [InlineData("nonsense")]
     [InlineData("unknown")]
     [InlineData("1")]
+    [InlineData("-1")]
+    [InlineData("99")]
+    [InlineData("ps5lm,ps5lmplus")]
     public async Task An_invalid_variant_is_rejected(string variant)
     {
         await using var factory = new CompanionFactory();

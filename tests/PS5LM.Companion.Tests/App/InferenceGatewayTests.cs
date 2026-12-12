@@ -496,6 +496,44 @@ public sealed class InferenceGatewayTests
     }
 
     [Fact]
+    public async Task Anthropic_routes_get_anthropic_errors_whatever_the_path_case()
+    {
+        await using var cluster = await Cluster.StartAsync(["a"], token: "s3cret");
+        using var client = cluster.Factory.CreateClient();
+
+        using var unauthorized = await client.PostAsync("/V1/Messages", Json("""{"model":"chat"}"""));
+        using var unknown = new HttpRequestMessage(HttpMethod.Post, "/V1/messages") { Content = Json("""{"model":"ghost"}""") };
+        unknown.Headers.Add("x-api-key", "s3cret");
+        using var unknownResponse = await client.SendAsync(unknown);
+
+        var denied = await unauthorized.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+        Assert.Equal("error", denied.GetProperty("type").GetString());
+        Assert.Equal("authentication_error", denied.GetProperty("error").GetProperty("type").GetString());
+        var missing = await unknownResponse.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(HttpStatusCode.NotFound, unknownResponse.StatusCode);
+        Assert.Equal("error", missing.GetProperty("type").GetString());
+        Assert.Equal("not_found_error", missing.GetProperty("error").GetProperty("type").GetString());
+    }
+
+    [Fact]
+    public async Task Proxy_credentials_and_the_session_header_never_reach_the_console()
+    {
+        await using var cluster = await Cluster.StartAsync(["a"]);
+        using var client = cluster.Factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/v1/chat/completions") { Content = Json("""{"model":"chat"}""") };
+        request.Headers.TryAddWithoutValidation("Proxy-Authorization", "Basic abc");
+        request.Headers.Add("X-PS5LM-Session", "conversation-1");
+
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var received = Assert.Single(cluster.Upstreams["a"].Requests);
+        Assert.DoesNotContain(received.Headers.Keys, key => key.Equals("Proxy-Authorization", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(received.Headers.Keys, key => key.Equals("X-PS5LM-Session", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task Models_lists_the_aliases_with_their_ready_replicas()
     {
         await using var cluster = await Cluster.StartAsync(["a", "b"], loaded: id => id == "b" ? "/data/PS5LM/models/llama.gguf" : LoadedPath);

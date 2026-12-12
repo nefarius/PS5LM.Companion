@@ -40,5 +40,10 @@ internal static class ApiResults
         {
             return Error(ex.Message, StatusCodes.Status502BadGateway);
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A settings or data file could not be written.
+            return Error($"Could not save the change: {ex.Message}", StatusCodes.Status500InternalServerError);
+        }
     }
 }

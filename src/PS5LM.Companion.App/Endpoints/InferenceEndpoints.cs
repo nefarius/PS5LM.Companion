@@ -121,7 +121,7 @@ public sealed class CreateInferencePoolEndpoint(IInferencePoolSource pools) : En
     }
 
     public override async Task HandleAsync(InferencePoolBody request, CancellationToken ct) =>
-        await Send.ResultAsync(PoolEdits.From(pools.Add(request.Alias, request.Model, request.Consoles, request.AlternateNames), created: true));
+        await Send.ResultAsync(await ApiResults.GuardAsync(() => Task.FromResult(PoolEdits.From(pools.Add(request.Alias, request.Model, request.Consoles, request.AlternateNames), created: true))));
 }
 
 public sealed class UpdateInferencePoolEndpoint(IInferencePoolSource pools) : Endpoint<InferencePoolSettings>
@@ -134,7 +134,7 @@ public sealed class UpdateInferencePoolEndpoint(IInferencePoolSource pools) : En
     }
 
     public override async Task HandleAsync(InferencePoolSettings request, CancellationToken ct) =>
-        await Send.ResultAsync(PoolEdits.From(pools.Update(Route<string>("alias") ?? "", request.Model, request.Consoles, request.NewAlias, request.AlternateNames)));
+        await Send.ResultAsync(await ApiResults.GuardAsync(() => Task.FromResult(PoolEdits.From(pools.Update(Route<string>("alias") ?? "", request.Model, request.Consoles, request.NewAlias, request.AlternateNames)))));
 }
 
 public sealed class DeleteInferencePoolEndpoint(IInferencePoolSource pools) : EndpointWithoutRequest
@@ -147,7 +147,7 @@ public sealed class DeleteInferencePoolEndpoint(IInferencePoolSource pools) : En
     }
 
     public override async Task HandleAsync(CancellationToken ct) =>
-        await Send.ResultAsync(PoolEdits.From(pools.Remove(Route<string>("alias") ?? ""), removed: true));
+        await Send.ResultAsync(await ApiResults.GuardAsync(() => Task.FromResult(PoolEdits.From(pools.Remove(Route<string>("alias") ?? ""), removed: true))));
 }
 
 /// <summary>
