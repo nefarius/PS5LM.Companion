@@ -24,7 +24,8 @@ public sealed class HttpArtifactStore(HttpClient http, string cacheDirectory) : 
 
         Directory.CreateDirectory(cacheDirectory);
         var name = Path.GetFileName(new Uri(url).AbsolutePath);
-        var path = Path.Combine(cacheDirectory, $"{sha256[..12]}-{name}");
+        var prefix = sha256[..12].ToLowerInvariant();
+        var path = Path.Combine(cacheDirectory, $"{prefix}-{name}");
         var flight = _flights.GetOrAdd(path, _ => new SemaphoreSlim(1, 1));
         await flight.WaitAsync(cancellationToken);
         try

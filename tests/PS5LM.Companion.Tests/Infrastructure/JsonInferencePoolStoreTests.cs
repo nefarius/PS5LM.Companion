@@ -119,7 +119,7 @@ public sealed class JsonInferencePoolStoreTests
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, "{ broken");
         var store = new JsonInferencePoolStore(path, NullLogger<JsonInferencePoolStore>.Instance, Empty());
-        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
         {
             Assert.Empty(store.Load());
             Assert.Throws<IOException>(() => store.Save([]));
