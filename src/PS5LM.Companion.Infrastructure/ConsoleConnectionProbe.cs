@@ -27,11 +27,14 @@ public sealed class ConsoleConnectionProbe(IConsoleConnectorFactory factory) : I
 
         try
         {
-            var ftp = await Check("FTP", token => FtpAsync(connectors, options, token), cancellationToken);
-            var payloadManager = await Check("Payload Manager", token => PayloadManagerAsync(connectors, token), cancellationToken);
-            var elfldr = await Check("elfldr", token => ElfldrAsync(connectors, options, token), cancellationToken);
-            var voidShell = await Check("VoidShell", token => VoidShellAsync(connectors, options, token), cancellationToken);
-            var exporter = await Check("ps5-exporter", token => ExporterAsync(connectors, token), cancellationToken);
+            var ftpTask = Check("FTP", token => FtpAsync(connectors, options, token), cancellationToken);
+            var payloadManagerTask = Check("Payload Manager", token => PayloadManagerAsync(connectors, token), cancellationToken);
+            var elfldrTask = Check("elfldr", token => ElfldrAsync(connectors, options, token), cancellationToken);
+            var voidShellTask = Check("VoidShell", token => VoidShellAsync(connectors, options, token), cancellationToken);
+            var exporterTask = Check("ps5-exporter", token => ExporterAsync(connectors, token), cancellationToken);
+            var llamaTask = Check("llama-server", token => LlamaAsync(connectors, token), cancellationToken);
+            await Task.WhenAll(ftpTask, payloadManagerTask, elfldrTask, voidShellTask, exporterTask, llamaTask);
+            var exporter = await exporterTask;
             // The exporter is launched with the PS5LM app, so a miss, timeout, or connection error is expected until then.
             if (exporter.Outcome == ProbeOutcome.Fail)
             {
@@ -44,12 +47,12 @@ public sealed class ConsoleConnectionProbe(IConsoleConnectorFactory factory) : I
 
             return new ConsoleProbeReport(
             [
-                ftp,
-                payloadManager,
-                elfldr,
-                voidShell,
+                await ftpTask,
+                await payloadManagerTask,
+                await elfldrTask,
+                await voidShellTask,
                 exporter,
-                await Check("llama-server", token => LlamaAsync(connectors, token), cancellationToken),
+                await llamaTask,
             ]);
         }
         finally

@@ -78,6 +78,8 @@ public sealed partial class TransferService
     private readonly Dictionary<Guid, Transfer> _transfers = [];
     private readonly Dictionary<Guid, CancellationTokenSource> _running = [];
     private readonly HashSet<Guid> _userCancelled = [];
+    private DateTimeOffset _lastProgressChangedAt = DateTimeOffset.MinValue;
+    private static readonly TimeSpan ProgressNotifyInterval = TimeSpan.FromMilliseconds(250);
     public event Action? Changed;
 
     /// <summary>Raised when the transfer list could not be saved; the worker carries on.</summary>
@@ -727,6 +729,7 @@ public sealed partial class TransferService
 
     private void Update(Guid id, Func<Transfer, Transfer> change)
     {
+        var notify = false;
         lock (_gate)
         {
             if (!_transfers.TryGetValue(id, out var current))
@@ -742,9 +745,25 @@ public sealed partial class TransferService
             }
 
             _transfers[id] = next with { UpdatedAt = _time.GetUtcNow() };
+            if (next.State != current.State)
+            {
+                notify = true;
+            }
+            else if (next.IsActive)
+            {
+                var now = _time.GetUtcNow();
+                if (now - _lastProgressChangedAt >= ProgressNotifyInterval)
+                {
+                    _lastProgressChangedAt = now;
+                    notify = true;
+                }
+            }
         }
 
-        Changed?.Invoke();
+        if (notify)
+        {
+            Changed?.Invoke();
+        }
     }
 
     private async Task PersistAsync(CancellationToken token)
@@ -753,14 +772,20 @@ public sealed partial class TransferService
         try
         {
             TransferStoreState snapshot;
+            List<CopyItem> stagesToDelete;
             lock (_gate)
             {
-                PruneHistoryLocked();
+                stagesToDelete = PruneHistoryLocked();
                 snapshot = new TransferStoreState(
                     TransferStoreState.CurrentVersion,
                     _transfers.Values.ToList(),
                     _batches.Values.ToList(),
                     _items.Values.ToList());
+            }
+
+            foreach (var item in stagesToDelete)
+            {
+                TryDeleteStage(item);
             }
 
             await _store.SaveAsync(snapshot, token);

@@ -971,8 +971,9 @@ public sealed partial class TransferService
         }
     }
 
-    private void PruneHistoryLocked()
+    private List<CopyItem> PruneHistoryLocked()
     {
+        var stagesToDelete = new List<CopyItem>();
         var finished = _transfers.Values
             .Where(transfer => !transfer.IsActive && transfer.CopyBatchId is null)
             .OrderByDescending(transfer => transfer.UpdatedAt)
@@ -996,7 +997,7 @@ public sealed partial class TransferService
             {
                 if (_items.Remove(itemId, out var item))
                 {
-                    TryDeleteStage(item);
+                    stagesToDelete.Add(item);
                 }
             }
 
@@ -1005,6 +1006,8 @@ public sealed partial class TransferService
                 _transfers.Remove(id);
             }
         }
+
+        return stagesToDelete;
     }
 
     private bool RenameCopiesLocked(string from, string to)

@@ -66,7 +66,7 @@ public sealed class SetupBuildersTests
     public void Manifest_rejects_unpinned_or_unsafe_entries(string from, string to)
     {
         using var stream = typeof(SetupManifest).Assembly.GetManifestResourceStream("PS5LM.Companion.Core.Setup.setup-manifest.json")!;
-        var json = new StreamReader(stream).ReadToEnd();
+        var json = new StreamReader(stream).ReadToEnd().Replace("\r\n", "\n", StringComparison.Ordinal);
 
         Assert.Throws<InvalidDataException>(() => SetupManifest.Parse(json.Replace(from, to, StringComparison.Ordinal)));
     }
@@ -78,7 +78,7 @@ public sealed class SetupBuildersTests
     public void Manifest_rejects_an_app_without_an_id(string from, string to)
     {
         using var stream = typeof(SetupManifest).Assembly.GetManifestResourceStream("PS5LM.Companion.Core.Setup.setup-manifest.json")!;
-        var json = new StreamReader(stream).ReadToEnd();
+        var json = new StreamReader(stream).ReadToEnd().Replace("\r\n", "\n", StringComparison.Ordinal);
 
         var ex = Assert.Throws<InvalidDataException>(() => SetupManifest.Parse(json.Replace(from, to, StringComparison.Ordinal)));
         Assert.Contains("App id", ex.Message, StringComparison.Ordinal);

@@ -23,7 +23,9 @@ public sealed class InferenceUpstream : IDisposable
             UseCookies = false,
             ConnectTimeout = TimeSpan.FromSeconds(10),
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            PooledConnectionIdleTimeout = TimeSpan.FromSeconds(5),
             EnableMultipleHttp2Connections = false,
+            ActivityHeadersPropagator = null,
         });
     }
 

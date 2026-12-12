@@ -15,9 +15,11 @@ namespace PS5LM.Companion.App.Components;
 
 internal static class Display
 {
+    private static readonly string[] ByteUnits = ["B", "KiB", "MiB", "GiB", "TiB"];
+
     public static string Bytes(long bytes)
     {
-        string[] units = ["B", "KiB", "MiB", "GiB", "TiB"];
+        string[] units = ByteUnits;
         double value = bytes;
         var unit = 0;
         while (value >= 1024 && unit < units.Length - 1)

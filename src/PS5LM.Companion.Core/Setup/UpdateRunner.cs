@@ -151,8 +151,14 @@ public sealed class UpdateRunner
                 continue;
             }
 
-            var local = await _services.Artifacts.FetchAsync(payload.Url, payload.Sha256, cancellationToken);
             var remote = await _services.Files.ReadBytesAsync(stored.Path, MaxPayloadBytes, cancellationToken);
+            if (remote is not null && Sha256Matches(remote, payload.Sha256))
+            {
+                Add(payload.Name, SetupStatus.Ok, $"{payload.Version} is current.");
+                continue;
+            }
+
+            var local = await _services.Artifacts.FetchAsync(payload.Url, payload.Sha256, cancellationToken);
             if (remote is not null && HashEquals(remote, local))
             {
                 Add(payload.Name, SetupStatus.Ok, $"{payload.Version} is current.");
@@ -170,7 +176,7 @@ public sealed class UpdateRunner
                     && await RecoverFtpsrvAsync(ftpAnswers: true, cancellationToken))
                 {
                     remote = await _services.Files.ReadBytesAsync(stored.Path, MaxPayloadBytes, cancellationToken);
-                    if (remote is not null && HashEquals(remote, local))
+                    if (remote is not null && (Sha256Matches(remote, payload.Sha256) || HashEquals(remote, local)))
                     {
                         Add(payload.Name, SetupStatus.Ok, $"{payload.Version} is current.");
                         continue;
@@ -455,8 +461,14 @@ public sealed class UpdateRunner
         foreach (var (payload, file) in files)
         {
             var label = $"{payload.Name} file";
-            var local = await _services.Artifacts.FetchAsync(file.Url, file.Sha256, cancellationToken);
             var remote = await _services.Files.ReadBytesAsync(file.Target, MaxPayloadBytes, cancellationToken);
+            if (remote is not null && Sha256Matches(remote, file.Sha256))
+            {
+                Add(label, SetupStatus.Ok, $"{file.Target} is current.");
+                continue;
+            }
+
+            var local = await _services.Artifacts.FetchAsync(file.Url, file.Sha256, cancellationToken);
             if (remote is not null && HashEquals(remote, local))
             {
                 Add(label, SetupStatus.Ok, $"{file.Target} is current.");
@@ -516,6 +528,12 @@ public sealed class UpdateRunner
                 continue;
             }
 
+            if (installed is null)
+            {
+                Add(app.Name, SetupStatus.Warn, UnreadableMessage($"/data/homebrew/{app.TitleId}/{ParamSuffix}"));
+                continue;
+            }
+
             var wanted = await ReadArchiveParamAsync(app, cancellationToken);
             if (wanted is null)
             {
@@ -526,14 +544,6 @@ public sealed class UpdateRunner
             if (SetupRunner.ReadTitleId(wanted) is not { } archiveTitle || !archiveTitle.Equals(app.TitleId, StringComparison.Ordinal))
             {
                 Add(app.Name, SetupStatus.Fail, $"The download's param.json names title '{SetupRunner.ReadTitleId(wanted) ?? "(none)"}', expected {app.TitleId}. Nothing was changed.");
-                continue;
-            }
-
-            if (installed is null)
-            {
-                // It exists (checked above) but came back empty-handed: the read failed or it is over the limit.
-                // That says nothing about its version, so it is neither current nor stale.
-                Add(app.Name, SetupStatus.Warn, UnreadableMessage($"/data/homebrew/{app.TitleId}/{ParamSuffix}"));
                 continue;
             }
 
@@ -735,6 +745,9 @@ public sealed class UpdateRunner
 
     private static string UnreadableMessage(string path) =>
         $"Could not read {path} over FTP, so it was not compared or replaced. Run update again.";
+
+    private static bool Sha256Matches(byte[] remote, string expectedHex) =>
+        string.Equals(Convert.ToHexStringLower(SHA256.HashData(remote)), expectedHex, StringComparison.OrdinalIgnoreCase);
 
     private static bool HashEquals(byte[] remote, string localPath)
     {
