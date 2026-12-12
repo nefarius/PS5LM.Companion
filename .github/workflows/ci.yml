@@ -129,6 +129,12 @@ jobs:
             exit 1
           fi
 
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@29187e6825dc8c4d4d07625fe8646371caa13cdc # v3.6.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@e4688f8503ecf5cd2d8a140040d62f72c2c2a427 # v3.11.1
+
       - name: Login to Docker Hub
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
@@ -139,13 +145,14 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           IMAGE="containinger/ps5lm-companion"
-          tags=(-t "${IMAGE}:${VERSION}")
+          tag_args=(-t "${IMAGE}:${VERSION}")
           # Prereleases (e.g. 1.2.0-rc.1) do not move latest.
-          if [[ "$VERSION" != *-* ]]; then tags+=(-t "${IMAGE}:latest"); fi
-          docker build -f docker/Dockerfile \
+          if [[ "$VERSION" != *-* ]]; then tag_args+=(-t "${IMAGE}:latest"); fi
+          docker buildx build -f docker/Dockerfile \
+            --platform linux/amd64,linux/arm64 \
             --build-arg "MINVERVERSIONOVERRIDE=${VERSION}" \
-            "${tags[@]}" .
-          docker push --all-tags "${IMAGE}"
+            "${tag_args[@]}" \
+            --push .
 
       - name: Publish GitHub Release
         env:

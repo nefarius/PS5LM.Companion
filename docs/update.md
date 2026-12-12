@@ -18,7 +18,7 @@ The `docker` line uses the published [`containinger/ps5lm-companion`](https://hu
 | `--apps` | Also update the installed PS5LM / PS5LM Plus app |
 | `--settings` | Rewrite the autoload list, the Payload Manager countdown and OnionHEN's bundled-kstuff switch (v0.9.x). With `--check`, only report them |
 | `--variant` | With `--apps`: only that variant (an explicit variant that is not installed is a warning) |
-| `--restart` | Stop and relaunch an updated payload that is still running (VoidShell by its pid file, ShadowMountPlus by launching the new copy; see below) |
+| `--restart` | Stop and relaunch an updated payload that is still running (VoidShell by its pid file, `ftpsrv` on port 2121, ShadowMountPlus by launching the new copy; see below) |
 | `--check` | Report what is out of date and change nothing |
 | `--force` | With `--apps`: also replace an installed app that is newer than the pin |
 | `--upgrade-payload-manager` | Upgrade an older Payload Manager without a prompt |

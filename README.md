@@ -108,10 +108,12 @@ stored in `data/consoles.json` and apply without a restart. A stored console who
 | `PS5:Consoles:{id}:Variant` | auto | `PS5LM` or `PS5LMPlus`; required when both apps are installed |
 | `PS5:Consoles:{id}:PollIntervalSeconds` | 3 | Status refresh interval |
 | `PS5:Consoles:{id}:DiscoveryCacheSeconds` / `LoadGraceSeconds` | 30 / 600 | How long an app installation lookup is reused; how long the status stays "loading" after a load request while port 8081 is closed |
+| `PS5:Consoles:{id}:UpdateCheckIntervalMinutes` | 360 | Background hash check for pinned payloads; `0` disables scheduled checks (the status page can still run one) |
 | `Companion:AccessToken` | none | Shared secret for the dashboard and `/api` (bearer token or login cookie) |
 | `Companion:AllowAnonymous` | false | Allow a network listener without a token (trusted networks only) |
 | `Companion:DataDirectory` | `data` | Download cache, transfer list and `consoles.json` (`/data` in the Docker image; mount a volume) |
 | `HuggingFace:Token` | none | Access token, only for gated or private repositories |
+| `HuggingFace:BaseUrl` | `https://huggingface.co` | Hub API and download base URL |
 | `HuggingFace:DefaultBudgetGib` | 11.38 | GiB assumed free when `app.log` has no GPU memory line. The fit check uses that line when the app wrote one; see [docs/downloads.md](docs/downloads.md) |
 | `Inference:Pools:{alias}:Model` / `Consoles:{n}` | none | Opt-in [inference gateway](#inference-gateway): the model and the consoles that serve it |
 | `Inference:Pools:{alias}:AlternateNames:{n}` | none | Extra `model` names (exact, or a prefix ending in `*`) that reach the pool |
@@ -156,7 +158,7 @@ docker run -it --rm --pull always -v ps5lm-companion:/data containinger/ps5lm-co
   update --host 192.168.1.50 --restart
 ```
 
-`--check` reports what is out of date and changes nothing. `--restart` stops a running VoidShell and launches the uploaded build, and relaunches ShadowMountPlus so the new copy replaces the running one. Add `--apps` to update an installed PS5LM or PS5LM Plus app, and `--variant ps5lm` or `--variant ps5lmplus` to limit that to one title. `--settings` rewrites the autoload order, pauses, countdown and OnionHEN bundled-kstuff switch (v0.9.x only; v1.x does not bundle kstuff); repeat `--host` or pass `--all-consoles` to do that for a fleet. The new boot configuration takes effect at the next boot. OnionHEN v1.0.0-beta2 needs kstuff-lite in that list before it.
+`--check` reports what is out of date and changes nothing. `--restart` stops a running VoidShell and launches the uploaded build, replaces a running `ftpsrv` on port 2121, and relaunches ShadowMountPlus so the new copy replaces the running one. Add `--apps` to update an installed PS5LM or PS5LM Plus app, and `--variant ps5lm` or `--variant ps5lmplus` to limit that to one title. `--settings` rewrites the autoload order, pauses, countdown and OnionHEN bundled-kstuff switch (v0.9.x only; v1.x does not bundle kstuff); repeat `--host` or pass `--all-consoles` to do that for a fleet. The new boot configuration takes effect at the next boot. OnionHEN v1.0.0-beta2 needs kstuff-lite in that list before it.
 
 ## Dashboard
 
@@ -191,6 +193,12 @@ Console-scoped routes live under `/api/consoles/{consoleId}`; an unknown id retu
 | `GET /api/consoles/{consoleId}/status` | Normalised console status, including payload dependencies |
 | `GET /api/consoles/{consoleId}/dependencies` | Payload installation and health from the latest status check |
 | `POST /api/consoles/{consoleId}/dependencies/{id}/launch` | Launch an installed payload by its stable id (`kstuff-lite`, `etahen`, `shadowmountplus`, `ftpsrv`) |
+| `POST /api/consoles/{consoleId}/payload-manager/restart` | Restart Payload Manager through the pinned recovery flow |
+| `GET /api/consoles/{consoleId}/updates` | Pinned-vs-installed component drift for the status page |
+| `POST /api/consoles/{consoleId}/updates/check` | Re-run the drift check now |
+| `POST /api/consoles/{consoleId}/boot-settings/apply` | Rewrite autoload order, pauses, countdown and OnionHEN bundled-kstuff switch to the pin |
+| `GET /api/consoles/{consoleId}/app-settings/auto-load` | Read `auto_load` and `default_model` from the app's `settings.json` |
+| `PUT /api/consoles/{consoleId}/app-settings/auto-load` | Replace only `auto_load` and `default_model` in `settings.json` |
 | `GET /api/consoles/{consoleId}/apps` | Whether PS5LM and PS5LM Plus are installed. The required VoidShell fork reports which one is running |
 | `POST /api/consoles/{consoleId}/apps/{ps5lm\|ps5lmplus}/launch` | Launch the app; `.../close` asks it to quit through its `quit` command file |
 | `GET /api/consoles/{consoleId}/models` | Models on the console and the storage locations that accept uploads |
