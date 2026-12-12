@@ -192,12 +192,66 @@ public sealed class HuggingFaceHubTests : IDisposable
     {
         var path = Path.Combine(_dir, "m.gguf");
         await File.WriteAllBytesAsync(path, FakeHub.Content[..2000]);
-        var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = new ByteArrayContent(FakeHub.Content[2000..]) });
+        var handler = new StubHandler(_ => Partial(2000));
 
         await Hub(handler).DownloadAsync("a/b", "m.gguf", path, null, CancellationToken.None);
 
         Assert.Equal(new RangeHeaderValue(2000, null).ToString(), handler.Requests.Single().Headers.Range!.ToString());
         Assert.Equal(FakeHub.Content, await File.ReadAllBytesAsync(path));
+    }
+
+    private static HttpResponseMessage Partial(long from)
+    {
+        var content = new ByteArrayContent(FakeHub.Content[(int)from..]);
+        content.Headers.ContentRange = new ContentRangeHeaderValue(from, FakeHub.Content.Length - 1, FakeHub.Content.Length);
+        return new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = content };
+    }
+
+    [Fact]
+    public async Task A_partial_response_that_starts_elsewhere_is_discarded_and_the_file_restarted()
+    {
+        var path = Path.Combine(_dir, "m.gguf");
+        await File.WriteAllBytesAsync(path, FakeHub.Content[..2000]);
+        var handler = new StubHandler(request => request.Headers.Range is null
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(FakeHub.Content) }
+            : Partial(1000));
+
+        await Hub(handler).DownloadAsync("a/b", "m.gguf", path, null, CancellationToken.None);
+
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.Equal(FakeHub.Content, await File.ReadAllBytesAsync(path));
+    }
+
+    [Fact]
+    public async Task A_local_file_longer_than_the_remote_one_is_restarted_after_a_416()
+    {
+        var path = Path.Combine(_dir, "m.gguf");
+        await File.WriteAllBytesAsync(path, [.. FakeHub.Content, 1, 2, 3]);
+        var handler = new StubHandler(request =>
+        {
+            if (request.Headers.Range is not null)
+            {
+                var refused = new HttpResponseMessage(HttpStatusCode.RequestedRangeNotSatisfiable) { Content = new ByteArrayContent([]) };
+                refused.Content.Headers.ContentRange = new ContentRangeHeaderValue(FakeHub.Content.Length);
+                return refused;
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(FakeHub.Content) };
+        });
+
+        await Hub(handler).DownloadAsync("a/b", "m.gguf", path, null, CancellationToken.None);
+
+        Assert.Equal(FakeHub.Content, await File.ReadAllBytesAsync(path));
+    }
+
+    [Fact]
+    public async Task Caller_cancellation_of_a_listing_is_not_a_hub_outage()
+    {
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("[]") });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Hub(handler).ListFilesAsync("a/b", cts.Token));
     }
 
     [Fact]

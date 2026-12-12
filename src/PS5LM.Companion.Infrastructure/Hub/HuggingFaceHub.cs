@@ -28,7 +28,7 @@ public sealed class HuggingFaceHub(IHuggingFaceApi api, IHttpClientFactory httpC
 
     public async Task<IReadOnlyList<HubRepo>> SearchAsync(string query, CancellationToken cancellationToken)
     {
-        var models = await Hub(() => api.SearchAsync(query, "gguf", "downloads", "-1", SearchLimit, cancellationToken));
+        var models = await Hub(() => api.SearchAsync(query, "gguf", "downloads", "-1", SearchLimit, cancellationToken), cancellationToken);
         return models
             .Where(m => !string.IsNullOrEmpty(m.Id))
             .Select(m => new HubRepo(m.Id!, m.Downloads, m.Gguf?.Total is > 0 and var total ? total : null, m.Gguf?.Architecture))
@@ -79,7 +79,7 @@ public sealed class HuggingFaceHub(IHuggingFaceApi api, IHttpClientFactory httpC
 
     public async Task<IReadOnlyList<HubFile>> ListFilesAsync(string repo, CancellationToken cancellationToken)
     {
-        var tree = await Hub(() => api.TreeAsync(repo, cancellationToken));
+        var tree = await Hub(() => api.TreeAsync(repo, cancellationToken), cancellationToken);
         return tree
             .Where(e => e is { Type: "file", Path: not null } && e.Path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) && !e.Path.Contains('/', StringComparison.Ordinal))
             .Select(e => new HubFile(e.Path!, e.Lfs?.Size > 0 ? e.Lfs.Size : e.Size, e.Lfs?.Oid))
@@ -87,13 +87,14 @@ public sealed class HuggingFaceHub(IHuggingFaceApi api, IHttpClientFactory httpC
             .ToList();
     }
 
-    private static async Task<T> Hub<T>(Func<Task<T>> call)
+    private static async Task<T> Hub<T>(Func<Task<T>> call, CancellationToken cancellationToken)
     {
         try
         {
             return await call();
         }
-        catch (Exception ex) when (ex is ApiException or ApiRequestException or HttpRequestException or TaskCanceledException or Polly.ExecutionRejectedException)
+        // The caller's own cancellation is not the hub being unavailable: it propagates as cancellation.
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is ApiException or ApiRequestException or HttpRequestException or TaskCanceledException or Polly.ExecutionRejectedException)
         {
             throw new HubUnavailableException($"The model hub did not answer: {ex.Message}", ex);
         }
@@ -109,20 +110,53 @@ public sealed class HuggingFaceHub(IHuggingFaceApi api, IHttpClientFactory httpC
         var existing = File.Exists(destinationPath) ? new FileInfo(destinationPath).Length : 0;
 
         using var http = httpClients.CreateClient(DownloadClientName);
+        var response = await RequestAsync(http, repo, fileName, existing, cancellationToken);
+        try
+        {
+            if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
+            {
+                // "bytes */total": the partial file holds everything when it is exactly that long, and verification decides
+                // whether it is right. A file of any other length (or a remote that shrank) is not a prefix of the model.
+                var remoteSize = response.Content.Headers.ContentRange?.Length;
+                if (remoteSize is null || remoteSize == existing)
+                {
+                    progress?.Report(existing);
+                    return;
+                }
+
+                response.Dispose();
+                existing = 0;
+                response = await RequestAsync(http, repo, fileName, 0, cancellationToken);
+            }
+            else if (response.StatusCode == HttpStatusCode.PartialContent && response.Content.Headers.ContentRange?.From != existing)
+            {
+                // The body starts somewhere else than the end of the partial file: appending it would corrupt the model.
+                response.Dispose();
+                existing = 0;
+                response = await RequestAsync(http, repo, fileName, 0, cancellationToken);
+            }
+
+            await CopyAsync(response, destinationPath, existing, progress, cancellationToken);
+        }
+        finally
+        {
+            response.Dispose();
+        }
+    }
+
+    private async Task<HttpResponseMessage> RequestAsync(HttpClient http, string repo, string fileName, long from, CancellationToken cancellationToken)
+    {
         using var request = new HttpRequestMessage(HttpMethod.Get, $"/{repo}/resolve/main/{Uri.EscapeDataString(fileName)}");
-        if (existing > 0)
+        if (from > 0)
         {
-            request.Headers.Range = new RangeHeaderValue(existing, null);
+            request.Headers.Range = new RangeHeaderValue(from, null);
         }
 
-        using var response = await SendWithHeaderTimeoutAsync(http, request, cancellationToken);
-        if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
-        {
-            // The partial file already holds everything; verification decides whether it is right.
-            progress?.Report(existing);
-            return;
-        }
+        return await SendWithHeaderTimeoutAsync(http, request, cancellationToken);
+    }
 
+    private async Task CopyAsync(HttpResponseMessage response, string destinationPath, long existing, IProgress<long>? progress, CancellationToken cancellationToken)
+    {
         response.EnsureSuccessStatusCode();
 
         // A server that ignores Range answers 200 with the whole body: start over rather than corrupt the file.
@@ -250,6 +284,14 @@ public sealed class HuggingFaceHub(IHuggingFaceApi api, IHttpClientFactory httpC
             }
 
             base.Dispose(disposing);
+        }
+
+        public override async ValueTask DisposeAsync()
+        {
+            await inner.DisposeAsync();
+            response.Dispose();
+            client.Dispose();
+            await base.DisposeAsync();
         }
     }
 }
