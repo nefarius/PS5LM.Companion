@@ -35,7 +35,8 @@ public sealed record PoolSyncEntry(string ConsoleId, PoolSyncOutcome Outcome, st
 
 public sealed record PoolModel(string FileName, long SizeBytes, IReadOnlyList<string> Holders, bool IsPoolModel, bool HasSource);
 
-public sealed record PoolModelsResult(PoolSyncStatus Status, IReadOnlyList<PoolModel> Models);
+/// <param name="Unreachable">Consoles of the pool that could not be listed, so a model missing from the list may only be on one of them.</param>
+public sealed record PoolModelsResult(PoolSyncStatus Status, IReadOnlyList<PoolModel> Models, IReadOnlyList<PoolSyncEntry>? Unreachable = null);
 
 public sealed record PoolSyncResult(PoolSyncStatus Status, string? Message, ModelSource? Source, IReadOnlyList<PoolSyncEntry> Consoles);
 
@@ -109,7 +110,7 @@ public sealed class PoolSyncService(IInferencePoolSource pools, IConsoleRegistry
             return new PoolModelsResult(PoolSyncStatus.NotFound, []);
         }
 
-        var (_, listings) = await ScanAsync(pool, cancellationToken);
+        var (failures, listings) = await ScanAsync(pool, cancellationToken);
         var models = new List<PoolModel>();
         var groups = listings
             .SelectMany(l => l.Files.Where(f => !f.IsProjector).Select(f => (l.Console, File: f)))
@@ -130,7 +131,7 @@ public sealed class PoolSyncService(IInferencePoolSource pools, IConsoleRegistry
                 hasSource));
         }
 
-        return new PoolModelsResult(PoolSyncStatus.Ok, models);
+        return new PoolModelsResult(PoolSyncStatus.Ok, models, Ordered(pool, failures));
     }
 
     private async Task<(Dictionary<string, PoolSyncEntry> Failures, List<(ConsoleRuntime Console, IReadOnlyList<ModelFile> Files)> Listings)> ScanAsync(
@@ -161,7 +162,7 @@ public sealed class PoolSyncService(IInferencePoolSource pools, IConsoleRegistry
                 var models = await runtime.Models.ListAsync(installation, runtime.Store.Current.LoadedModel, cancellationToken);
                 listings.Add((runtime, models));
             }
-            catch (ConsoleUnreachableException ex)
+            catch (Exception ex) when (ex is ConsoleUnreachableException or IOException or TimeoutException)
             {
                 entries[id] = new PoolSyncEntry(id, PoolSyncOutcome.Failed, ex.Message);
             }
@@ -183,12 +184,12 @@ public sealed class PoolSyncService(IInferencePoolSource pools, IConsoleRegistry
             try
             {
                 var recorded = await ModelSources.ReadAsync(console.FileSystem, stateRoot, cancellationToken);
-                if (recorded.FirstOrDefault(s => s.FileName.Equals(file.FileName, StringComparison.Ordinal)) is { } source)
+                if (recorded.FirstOrDefault(s => s.FileName.Equals(file.FileName, StringComparison.OrdinalIgnoreCase)) is { } source)
                 {
                     return source;
                 }
             }
-            catch (ConsoleUnreachableException)
+            catch (Exception ex) when (ex is ConsoleUnreachableException or IOException or TimeoutException)
             {
                 // Try the next console that has the model.
             }
@@ -197,7 +198,14 @@ public sealed class PoolSyncService(IInferencePoolSource pools, IConsoleRegistry
         // Then the downloads this companion made itself.
         foreach (var (_, file) in holders)
         {
-            var done = transfers.Snapshot().FirstOrDefault(t => t.State == TransferState.Completed && t.FileName.Equals(file.FileName, StringComparison.Ordinal));
+            // The newest finished download of this file, and only one of the same size: an older revision under the same name would not be identical.
+            var done = transfers.Snapshot()
+                .Where(t => t.State == TransferState.Completed
+                    && t.SourceKind == TransferSourceKind.Hub
+                    && t.FileName.Equals(file.FileName, StringComparison.OrdinalIgnoreCase)
+                    && (file.SizeBytes <= 0 || t.SizeBytes <= 0 || t.SizeBytes == file.SizeBytes))
+                .OrderByDescending(t => t.UpdatedAt)
+                .FirstOrDefault();
             if (done is not null)
             {
                 return new ModelSource(done.Repo, done.FileName, done.Sha256, done.SizeBytes);
@@ -233,7 +241,7 @@ public sealed class PoolSyncService(IInferencePoolSource pools, IConsoleRegistry
                 _ => new PoolSyncEntry(runtime.Id, PoolSyncOutcome.Failed, result.Message),
             };
         }
-        catch (Exception ex) when (ex is ConsoleUnreachableException or HubUnavailableException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is ConsoleUnreachableException or HubUnavailableException or IOException or TimeoutException or UnauthorizedAccessException)
         {
             return new PoolSyncEntry(runtime.Id, PoolSyncOutcome.Failed, ex.Message);
         }

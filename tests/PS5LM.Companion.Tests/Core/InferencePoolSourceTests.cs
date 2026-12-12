@@ -215,6 +215,47 @@ public sealed class InferencePoolSourceTests
         Assert.Single(warnings);
     }
 
+    [Fact]
+    public void Removing_a_console_leaves_the_stored_pools_and_drops_a_pool_without_consoles()
+    {
+        var registry = Registry();
+        Assert.True(registry.Add("den", new PS5Options { Host = "10.0.0.8" }).Succeeded);
+        Assert.True(registry.Add("solo", new PS5Options { Host = "10.0.0.9" }).Succeeded);
+        var store = new MemoryPoolStore();
+        var pools = new HybridInferencePools(new InferenceOptions(), registry, store, _ => { });
+        Assert.True(pools.Add("shared", "b.gguf", ["den", "a"]).Succeeded);
+        Assert.True(pools.Add("alone", "b.gguf", ["solo"]).Succeeded);
+
+        Assert.True(registry.Remove("den").Succeeded);
+        Assert.True(registry.Remove("solo").Succeeded);
+
+        Assert.Equal(["a"], pools.Find("shared")!.Consoles);
+        Assert.Null(pools.Find("alone"));
+        Assert.Equal(["a"], Assert.Single(store.Pools).Consoles);
+    }
+
+    [Fact]
+    public void An_edit_returns_the_pool_it_stored()
+    {
+        var pools = Source(new MemoryPoolStore(), [], configured: false);
+
+        var result = pools.Add("extra", "b.gguf", ["a"]);
+
+        Assert.Equal("b.gguf", result.Pool!.Model);
+    }
+
+    [Fact]
+    public void A_null_alternate_name_is_ignored_and_the_longest_name_is_accepted()
+    {
+        Assert.Equal(["x"], InferencePoolRules.NormalizeNames(["x", null!]));
+        var longest = new string('a', 100);
+        var tooLong = new string('a', 101);
+
+        Assert.Empty(InferencePoolRules.Errors("chat", "m.gguf", ["a"], _ => true, [longest, longest + "*"]));
+        Assert.NotEmpty(InferencePoolRules.Errors("chat", "m.gguf", ["a"], _ => true, [tooLong]));
+        Assert.Null(new InferencePoolNames([("chat", (IReadOnlyList<string>)[null!, "x"])]).Resolve("nothing"));
+    }
+
     private static ConsoleRegistry Registry()
     {
         var consoles = new ConsolesOptions();

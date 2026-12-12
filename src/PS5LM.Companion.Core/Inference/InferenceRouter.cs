@@ -87,6 +87,7 @@ public sealed class InferenceRouter
     private readonly Dictionary<string, long> _lastAssigned = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTimeOffset> _lastReleased = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Affinity> _affinity = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _renamed = new(StringComparer.Ordinal);
     private readonly TimeProvider _time;
     private readonly LinkedList<Waiter> _waiters = new();
     private long _sequence;
@@ -102,6 +103,7 @@ public sealed class InferenceRouter
         _registry.Changed += OnRegistryChanged;
         if (pools is not null)
         {
+            pools.AliasChanged += OnPoolAliasChanged;
             pools.Changed += OnPoolsChanged;
         }
     }
@@ -130,24 +132,32 @@ public sealed class InferenceRouter
     public async Task<InferenceAdmission> AcquireAsync(string alias, CancellationToken cancellationToken, string? onlyConsole = null, string? affinityKey = null)
     {
         var requested = alias;
-        if (!TryGetPool(alias, out var pool, out var resolved))
-        {
-            return InferenceAdmission.Fail(AdmissionFailure.UnknownModel, $"The model '{requested}' is not served by this gateway.");
-        }
-
-        alias = resolved;
-
         Waiter waiter;
         LinkedListNode<Waiter> node;
         lock (_gate)
         {
+            if (!TryGetPool(alias, out var pool, out var resolved))
+            {
+                return InferenceAdmission.Fail(AdmissionFailure.UnknownModel, $"The model '{requested}' is not served by this gateway.");
+            }
+
+            alias = resolved;
             var eligible = Eligible(pool, onlyConsole);
             if (eligible.Count == 0)
             {
                 return InferenceAdmission.Fail(AdmissionFailure.NoReplica, $"No console is serving '{alias}' right now.");
             }
 
-            if (Pick(alias, eligible, affinityKey) is ({ } picked, var outcome))
+            // Requests already waiting for this pool go first: a free slot is theirs, not a new arrival's.
+            if (_waiters.Count > 0)
+            {
+                Dispatch();
+            }
+
+            var mustQueue = _waiters.Any(w =>
+                string.Equals(w.Alias, alias, StringComparison.OrdinalIgnoreCase)
+                && (w.OnlyConsole is null || onlyConsole is null || string.Equals(w.OnlyConsole, onlyConsole, StringComparison.OrdinalIgnoreCase)));
+            if (!mustQueue && Pick(alias, eligible, affinityKey) is ({ } picked, var outcome))
             {
                 return new InferenceAdmission(Take(picked), AdmissionFailure.None, null, alias, outcome);
             }
@@ -161,7 +171,7 @@ public sealed class InferenceRouter
             node = _waiters.AddLast(waiter);
         }
 
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(_options.QueueTimeoutSeconds));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(_options.QueueTimeoutSeconds), _time);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         try
         {
@@ -169,7 +179,7 @@ public sealed class InferenceRouter
             {
                 try
                 {
-                    return await waiter.Completion.Task.WaitAsync(TimeSpan.FromSeconds(1), linked.Token);
+                    return await waiter.Completion.Task.WaitAsync(TimeSpan.FromSeconds(1), _time, linked.Token);
                 }
                 catch (TimeoutException)
                 {
@@ -230,8 +240,22 @@ public sealed class InferenceRouter
     {
         lock (_gate)
         {
-            _active[consoleId] = Math.Max(0, _active.GetValueOrDefault(consoleId) - 1);
-            _lastReleased[consoleId] = _time.GetUtcNow();
+            // A lease taken before a rename still carries the old id.
+            while (_renamed.TryGetValue(consoleId, out var current))
+            {
+                consoleId = current;
+            }
+
+            if (_active.TryGetValue(consoleId, out var count))
+            {
+                _active[consoleId] = Math.Max(0, count - 1);
+                _lastReleased[consoleId] = _time.GetUtcNow();
+                if (_active.Values.All(active => active == 0))
+                {
+                    _renamed.Clear();
+                }
+            }
+
             Dispatch();
         }
     }
@@ -384,6 +408,25 @@ public sealed class InferenceRouter
 
     private void OnRegistryChanged(ConsoleChange change)
     {
+        if (change.Kind == ConsoleChangeKind.Removed && change.Previous is { } removed)
+        {
+            lock (_gate)
+            {
+                _active.Remove(removed.Id);
+                _lastAssigned.Remove(removed.Id);
+                _lastReleased.Remove(removed.Id);
+                foreach (var key in _affinity.Where(pair => string.Equals(pair.Value.ConsoleId, removed.Id, StringComparison.OrdinalIgnoreCase)).Select(pair => pair.Key).ToList())
+                {
+                    _affinity.Remove(key);
+                }
+
+                // Waiters that depended on this console are re-dispatched or failed.
+                Dispatch();
+            }
+
+            return;
+        }
+
         if (!change.IsRename || change.Previous is null || change.Current is null)
         {
             return;
@@ -401,6 +444,26 @@ public sealed class InferenceRouter
                     _affinity[key] = entry with { ConsoleId = to };
                 }
             }
+
+            Move(_active, from, to);
+            Move(_lastAssigned, from, to);
+            Move(_lastReleased, from, to);
+            _renamed.Remove(to);
+            foreach (var key in _renamed.Where(pair => string.Equals(pair.Value, from, StringComparison.Ordinal)).Select(pair => pair.Key).ToList())
+            {
+                _renamed[key] = to;
+            }
+
+            _renamed[from] = to;
+            Dispatch();
+        }
+    }
+
+    private static void Move<T>(Dictionary<string, T> map, string from, string to)
+    {
+        if (map.Remove(from, out var value))
+        {
+            map[to] = value;
         }
     }
 
@@ -408,7 +471,39 @@ public sealed class InferenceRouter
     {
         lock (_gate)
         {
+            // A deleted pool takes its conversations' affinity with it. A renamed one was moved by OnPoolAliasChanged.
+            if (_affinity.Count > 0 && _pools is not null)
+            {
+                foreach (var key in _affinity.Keys.ToList())
+                {
+                    var alias = key[..key.IndexOf('\n')];
+                    if (_pools.Find(alias) is null)
+                    {
+                        _affinity.Remove(key);
+                    }
+                }
+            }
+
             Dispatch();
+        }
+    }
+
+    private void OnPoolAliasChanged(string from, string to)
+    {
+        lock (_gate)
+        {
+            var prefix = from + "\n";
+            foreach (var key in _affinity.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList())
+            {
+                var entry = _affinity[key];
+                _affinity.Remove(key);
+                _affinity[to + "\n" + key[prefix.Length..]] = entry;
+            }
+
+            foreach (var waiter in _waiters.Where(w => string.Equals(w.Alias, from, StringComparison.OrdinalIgnoreCase)))
+            {
+                waiter.Alias = to;
+            }
         }
     }
 
@@ -461,7 +556,7 @@ public sealed class InferenceRouter
 
         public string? OnlyConsole { get; } = onlyConsole;
 
-        public string Alias { get; } = alias;
+        public string Alias { get; set; } = alias;
 
         public TaskCompletionSource<InferenceAdmission> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }

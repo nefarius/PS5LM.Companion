@@ -47,6 +47,12 @@ public sealed partial class InferenceOptionsValidator(IOptions<ConsolesOptions> 
 
         foreach (var (alias, pool) in options.Pools)
         {
+            if (pool is null)
+            {
+                failures.Add($"Inference:Pools:{alias}: the pool is empty.");
+                continue;
+            }
+
             if (!AliasPattern().IsMatch(alias))
             {
                 failures.Add($"Inference:Pools:{alias}: the alias must be 1-100 letters, digits, '.', '_' or '-', starting with a letter or digit.");
@@ -81,7 +87,7 @@ public sealed partial class InferenceOptionsValidator(IOptions<ConsolesOptions> 
             }
         }
 
-        failures.AddRange(InferencePoolNames.Conflicts(options.Pools.Select(p => (p.Key, (IReadOnlyList<string>)p.Value.AlternateNames))).Select(e => $"Inference:Pools: {e}"));
+        failures.AddRange(InferencePoolNames.Conflicts(options.Pools.Select(p => (p.Key, (IReadOnlyList<string>)(p.Value?.AlternateNames ?? [])))).Select(e => $"Inference:Pools: {e}"));
 
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }

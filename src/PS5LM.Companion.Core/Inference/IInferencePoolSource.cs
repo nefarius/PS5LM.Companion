@@ -44,6 +44,13 @@ public interface IInferencePoolSource
 
     event Action? Changed;
 
+    /// <summary>Raised before <see cref="Changed"/> when a pool moves to another alias (old, new), so state keyed by alias can follow it.</summary>
+    event Action<string, string>? AliasChanged
+    {
+        add { }
+        remove { }
+    }
+
     InferencePool? Find(string? alias);
 
     /// <summary>The pool that serves a client's <c>model</c>: by alias, alternate name or alternate prefix.</summary>
@@ -121,11 +128,11 @@ public static partial class InferencePoolRules
     }
 
     public static List<string> NormalizeNames(IReadOnlyList<string>? names) =>
-        (names ?? []).Select(n => n.Trim()).Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        (names ?? []).Select(n => n?.Trim() ?? "").Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._\-]{0,99}$")]
     private static partial Regex Alias();
 
-    [GeneratedRegex(@"^(\*|[A-Za-z0-9][A-Za-z0-9._:/\-]{0,98}\*?)$")]
+    [GeneratedRegex(@"^(\*|[A-Za-z0-9][A-Za-z0-9._:/\-]{0,99}\*?)$")]
     private static partial Regex AlternateName();
 }

@@ -64,6 +64,8 @@ public sealed class HybridInferencePools : IInferencePoolSource
 
     public event Action? Changed;
 
+    public event Action<string, string>? AliasChanged;
+
     public InferencePool? Find(string? alias)
     {
         if (string.IsNullOrWhiteSpace(alias))
@@ -140,6 +142,7 @@ public sealed class HybridInferencePools : IInferencePoolSource
             return new PoolEditResult(PoolEditStatus.Invalid, string.Join(" ", errors));
         }
 
+        InferencePool edited;
         lock (_gate)
         {
             _state.ByAlias.TryGetValue(key, out var previous);
@@ -184,6 +187,7 @@ public sealed class HybridInferencePools : IInferencePoolSource
             {
                 _state = State.From(kept.Append(pool));
                 Persist();
+                edited = pool;
             }
             catch
             {
@@ -192,8 +196,13 @@ public sealed class HybridInferencePools : IInferencePoolSource
             }
         }
 
+        if (replacing && !string.Equals(target, key, StringComparison.Ordinal))
+        {
+            AliasChanged?.Invoke(key, target);
+        }
+
         Changed?.Invoke();
-        return new PoolEditResult(PoolEditStatus.Ok, null, Find(target));
+        return new PoolEditResult(PoolEditStatus.Ok, null, edited);
     }
 
     private static List<string> Normalize(IReadOnlyList<string> consoles) =>
@@ -201,6 +210,12 @@ public sealed class HybridInferencePools : IInferencePoolSource
 
     private void OnConsolesChanged(ConsoleChange change)
     {
+        if (change.Kind == ConsoleChangeKind.Removed && change.Previous is { } removed)
+        {
+            OnConsoleRemoved(removed.Id);
+            return;
+        }
+
         if (!change.IsRename || change.Previous is null || change.Current is null)
         {
             return;
@@ -254,6 +269,75 @@ public sealed class HybridInferencePools : IInferencePoolSource
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 _warn?.Invoke($"Could not save inference pools after renaming console '{from}' to '{to}': {ex.Message}");
+            }
+        }
+
+        Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// A removed console leaves every stored pool, or the stored pool would fail validation on the next start and be withheld
+    /// whole. A user pool that has no console left is dropped. Configuration pools are not ours to change.
+    /// </summary>
+    private void OnConsoleRemoved(string id)
+    {
+        lock (_gate)
+        {
+            var poolsChanged = false;
+            var next = new List<InferencePool>(_state.All.Count);
+            foreach (var pool in _state.All)
+            {
+                if (pool.Origin != InferencePoolOrigin.User || !pool.Consoles.Any(c => string.Equals(c, id, StringComparison.OrdinalIgnoreCase)))
+                {
+                    next.Add(pool);
+                    continue;
+                }
+
+                poolsChanged = true;
+                var remaining = pool.Consoles.Where(c => !string.Equals(c, id, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (remaining.Count > 0)
+                {
+                    next.Add(pool with { Consoles = remaining });
+                }
+            }
+
+            var hiddenChanged = false;
+            for (var index = _hidden.Count - 1; index >= 0; index--)
+            {
+                if (!_hidden[index].Consoles.Any(c => string.Equals(c, id, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                hiddenChanged = true;
+                var remaining = _hidden[index].Consoles.Where(c => !string.Equals(c, id, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (remaining.Count > 0)
+                {
+                    _hidden[index] = _hidden[index] with { Consoles = remaining };
+                }
+                else
+                {
+                    _hidden.RemoveAt(index);
+                }
+            }
+
+            if (!poolsChanged && !hiddenChanged)
+            {
+                return;
+            }
+
+            if (poolsChanged)
+            {
+                _state = State.From(next);
+            }
+
+            try
+            {
+                Persist();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _warn?.Invoke($"Could not save inference pools after removing console '{id}': {ex.Message}");
             }
         }
 
