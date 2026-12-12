@@ -13,11 +13,11 @@ internal static class UpdateCheckServiceCollectionExtensions
         services.AddHttpClient(LatestReleaseChecker.HttpClientName, LatestReleaseChecker.ConfigureClient);
         services.AddSingleton(static provider =>
         {
-            var factory = provider.GetRequiredService<IHttpClientFactory>();
             return new LatestReleaseChecker(
-                factory.CreateClient(LatestReleaseChecker.HttpClientName),
+                provider.GetRequiredService<IHttpClientFactory>(),
                 provider.GetRequiredService<IAssemblyVersionSource>(),
-                provider.GetRequiredService<TimeProvider>());
+                provider.GetRequiredService<TimeProvider>(),
+                logger: provider.GetService<ILogger<LatestReleaseChecker>>());
         });
         return services;
     }
