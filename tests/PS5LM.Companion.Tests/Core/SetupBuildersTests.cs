@@ -225,13 +225,14 @@ public sealed class SetupBuildersTests
     }
 
     [Fact]
-    public void Onion_editor_treats_a_glued_semicolon_as_a_separator_and_a_spaced_one_as_a_comment()
+    public void Onion_editor_rejects_a_glued_semicolon_list_and_treats_a_spaced_one_as_a_comment()
     {
         var glued = OnionHenConfigEditor.AllowTitle("[app_jailbreak]\nexact_title_ids=PPSA1;PPSA2\n", "PPSA3");
         var commented = OnionHenConfigEditor.AllowTitle("[app_jailbreak]\nexact_title_ids=PPSA1 ;PPSA2\n", "PPSA3");
 
-        Assert.Equal("[app_jailbreak]\nexact_title_ids=PPSA1;PPSA2;PPSA3\n", glued.Text);
-        Assert.Equal(AllowListStatus.AlreadyPresent, OnionHenConfigEditor.AllowTitle("[app_jailbreak]\nexact_title_ids=PPSA1;PPSA3\n", "PPSA3").Status);
+        Assert.Equal(AllowListStatus.UnsupportedFormat, glued.Status);
+        Assert.Equal("[app_jailbreak]\nexact_title_ids=PPSA1;PPSA2\n", glued.Text);
+        Assert.Equal(AllowListStatus.UnsupportedFormat, OnionHenConfigEditor.AllowTitle("[app_jailbreak]\nexact_title_ids=PPSA1;PPSA3\n", "PPSA3").Status);
         Assert.Equal("[app_jailbreak]\nexact_title_ids=PPSA1,PPSA3 ;PPSA2\n", commented.Text);
     }
 

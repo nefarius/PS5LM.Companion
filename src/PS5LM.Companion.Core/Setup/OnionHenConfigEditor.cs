@@ -84,7 +84,13 @@ public static class OnionHenConfigEditor
                 return new AllowListEdit(AllowListStatus.UnsupportedFormat, config);
             }
 
-            var separator = body.Contains(';', StringComparison.Ordinal) ? ";" : ",";
+            // OnionHEN v1.0.0-beta2 only reads comma-separated lists, so a ';' list is neither confirmed nor rewritten.
+            if (body.Contains(';', StringComparison.Ordinal))
+            {
+                return new AllowListEdit(AllowListStatus.UnsupportedFormat, config);
+            }
+
+            var separator = ",";
             var parts = body.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (parts.Any(part => part.Equals(titleId, StringComparison.OrdinalIgnoreCase)))
             {

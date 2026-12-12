@@ -26,9 +26,9 @@ public sealed class TelemetryCalculator
             return null;
         }
 
-        var generationSeconds = Finite(metrics.Get("tokens_predicted_seconds_total"));
-        var promptTokens = Finite(metrics.Get("prompt_tokens_total"));
-        var promptSeconds = Finite(metrics.Get("prompt_seconds_total"));
+        var generationSeconds = Valid(metrics.Get("tokens_predicted_seconds_total"));
+        var promptTokens = Valid(metrics.Get("prompt_tokens_total"));
+        var promptSeconds = Valid(metrics.Get("prompt_seconds_total"));
 
         var generationSpeed = Speed(tokens.Value, _lastTokens, generationSeconds, _lastGenerationSeconds);
         var promptSpeed = Speed(promptTokens, _lastPromptTokens, promptSeconds, _lastPromptSeconds);
@@ -40,7 +40,7 @@ public sealed class TelemetryCalculator
 
         return new TelemetrySnapshot(
             tokens.Value,
-            promptTokens,
+            promptTokens ?? 0,
             Finite(metrics.Get("requests_processing")),
             generationSpeed,
             promptSpeed,
@@ -54,15 +54,17 @@ public sealed class TelemetryCalculator
 
     private static double Finite(double? value) => value is { } number && double.IsFinite(number) ? number : 0;
 
-    private static double Speed(double tokens, double? lastTokens, double seconds, double? lastSeconds)
+    private static double? Valid(double? value) => value is { } number && double.IsFinite(number) ? number : null;
+
+    private static double Speed(double? tokens, double? lastTokens, double? seconds, double? lastSeconds)
     {
-        if (lastTokens is null || lastSeconds is null)
+        if (tokens is null || seconds is null || lastTokens is null || lastSeconds is null)
         {
             return 0;
         }
 
-        var computeSeconds = seconds - lastSeconds.Value;
-        var speed = computeSeconds > MinComputeSeconds ? (tokens - lastTokens.Value) / computeSeconds : 0;
+        var computeSeconds = seconds.Value - lastSeconds.Value;
+        var speed = computeSeconds > MinComputeSeconds ? (tokens.Value - lastTokens.Value) / computeSeconds : 0;
         return double.IsFinite(speed) ? Math.Max(0, speed) : 0;
     }
 }

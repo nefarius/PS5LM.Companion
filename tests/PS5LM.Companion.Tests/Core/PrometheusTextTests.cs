@@ -94,6 +94,6 @@ public sealed class PrometheusTextTests
         var second = calculator.Update("tokens_predicted_total 30\ntokens_predicted_seconds_total 5\n", now.AddSeconds(3));
 
         Assert.Equal(0, first!.GenerationTokensPerSecond);
-        Assert.True(double.IsFinite(second!.GenerationTokensPerSecond));
+        Assert.Equal(0, second!.GenerationTokensPerSecond);
     }
 }

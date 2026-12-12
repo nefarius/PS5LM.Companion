@@ -143,7 +143,7 @@ public sealed class PayloadManagerRestartService(
             killed |= await recovery.Processes!.KillAsync(process.Pid, cancellationToken);
         }
 
-        if (!killed)
+        if (!killed && await recovery.Probe.PortOpenAsync(port, cancellationToken))
         {
             return new OperationResult(OperationOutcome.Unavailable, $"VoidShell did not stop {managers[0].Name} (pid {managers[0].Pid}). Reboot the console.");
         }

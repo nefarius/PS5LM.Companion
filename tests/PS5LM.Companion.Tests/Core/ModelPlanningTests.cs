@@ -382,6 +382,23 @@ public sealed class ModelPlanningTests
     }
 
     [Fact]
+    public void Duplicate_part_numbers_count_the_largest_listed_size()
+    {
+        const long Gib = 1L << 30;
+        var files = new[]
+        {
+            new HubFile("m-00001-of-00002.gguf", Gib, "a"),
+            new HubFile("M-00001-of-00002.gguf", 12 * Gib, "b"),
+            new HubFile("m-00002-of-00002.gguf", 2 * Gib, "c"),
+        };
+
+        var weight = SplitGguf.WeightBytes(files[0], files);
+
+        Assert.Equal(14 * Gib, weight.Bytes);
+        Assert.True(weight.Complete);
+    }
+
+    [Fact]
     public void An_infinite_budget_has_no_repository_hint() =>
         Assert.Null(RepoFit.Estimate(7_000_000_000, "llama", double.PositiveInfinity));
 
