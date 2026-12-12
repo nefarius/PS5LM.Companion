@@ -31,11 +31,19 @@ public sealed class PayloadManagerAdminClient(HttpClient http) : IPayloadManager
             var text = (await response.Content.ReadAsStringAsync(cancellationToken)).Trim();
             return PayloadManagerVersion.TryParse(text, out _) ? text : null;
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or TimeoutRejectedException && !cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (IsTransportFailure(ex, cancellationToken))
         {
             return null;
         }
     }
+
+    /// <summary>
+    /// A manager that did not answer: refused, dropped, or past the client's timeout (Polly's <see cref="TimeoutRejectedException"/>
+    /// is not an <see cref="OperationCanceledException"/>). The caller's own cancellation is never one of these.
+    /// </summary>
+    private static bool IsTransportFailure(Exception ex, CancellationToken cancellationToken, bool includeJson = false) =>
+        !cancellationToken.IsCancellationRequested
+        && (ex is HttpRequestException or TaskCanceledException or TimeoutRejectedException || (includeJson && ex is JsonException));
 
     public async Task<IReadOnlyList<ManagedPayload>> ListPayloadsAsync(CancellationToken cancellationToken)
     {
@@ -71,7 +79,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http) : IPayloadManager
 
     public async Task UploadAsync(string fileName, Stream content, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/manage:upload?filename=" + Uri.EscapeDataString(fileName));
+        using var request = new HttpRequestMessage(HttpMethod.Post, "./manage:upload?filename=" + Uri.EscapeDataString(fileName));
         request.Headers.Add(Marker, "1");
         request.Content = new StreamContent(content);
         request.Content.Headers.ContentType = new("application/octet-stream");
@@ -103,7 +111,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http) : IPayloadManager
                 ? new PayloadLaunchResult(true, (int)response.StatusCode, string.IsNullOrEmpty(body) ? "OK" : body)
                 : new PayloadLaunchResult(false, (int)response.StatusCode, string.IsNullOrEmpty(body) ? $"Payload Manager returned {(int)response.StatusCode}." : body);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (IsTransportFailure(ex, cancellationToken))
         {
             return new PayloadLaunchResult(false, null, $"Payload Manager did not answer: {ex.Message}");
         }
@@ -111,7 +119,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http) : IPayloadManager
 
     private async Task<HttpResponseMessage> SendLoadAsync(HttpMethod method, string encoded, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(method, "/loadpayload:" + encoded);
+        using var request = new HttpRequestMessage(method, "./loadpayload:" + encoded);
         request.Headers.Add(Marker, "1");
         return await http.SendAsync(request, cancellationToken);
     }
@@ -138,7 +146,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http) : IPayloadManager
                 .Select(name => name!)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (IsTransportFailure(ex, cancellationToken, includeJson: true))
         {
             return null;
         }
@@ -173,7 +181,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http) : IPayloadManager
 
             return result;
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (IsTransportFailure(ex, cancellationToken, includeJson: true))
         {
             return null;
         }
@@ -181,14 +189,14 @@ public sealed class PayloadManagerAdminClient(HttpClient http) : IPayloadManager
 
     public async Task<bool> KillProcessAsync(int pid, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/process_kill?pid=" + pid.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        using var request = new HttpRequestMessage(HttpMethod.Post, "process_kill?pid=" + pid.ToString(System.Globalization.CultureInfo.InvariantCulture));
         request.Headers.Add(Marker, "1");
         try
         {
             using var response = await http.SendAsync(request, cancellationToken);
             return response.IsSuccessStatusCode;
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (IsTransportFailure(ex, cancellationToken))
         {
             return false;
         }
@@ -211,7 +219,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http) : IPayloadManager
             var delayReported = TryDelay(root, out var delay);
             return new AutoloadConfig(enabled, Text(root, "AUTOLOAD_LIST") ?? string.Empty, delay, delayReported);
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (IsTransportFailure(ex, cancellationToken, includeJson: true))
         {
             return null;
         }
@@ -247,7 +255,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http) : IPayloadManager
                 Understood = knownState || (string.IsNullOrWhiteSpace(state) && countdownKnown),
             };
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException or TimeoutRejectedException && !cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (IsTransportFailure(ex, cancellationToken, includeJson: true))
         {
             return null;
         }
@@ -284,7 +292,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http) : IPayloadManager
                 throw new IOException($"Payload Manager refused to shut down ({(int)response.StatusCode}).");
             }
         }
-        catch (Exception ex) when (ex is HttpRequestException or TimeoutRejectedException && !cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (IsTransportFailure(ex, cancellationToken))
         {
             // The manager can drop the connection while it exits, and a stuck one trips the client's timeout
             // (Polly's TimeoutRejectedException). The caller waits for the port to close either way.

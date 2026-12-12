@@ -35,6 +35,35 @@ public sealed class PayloadManagerAdminClientTests
     }
 
     [Fact]
+    public async Task A_pipeline_timeout_is_a_failed_result_for_every_call_that_catches_transport_errors()
+    {
+        var timeout = new StubHandler(_ => throw new TimeoutRejectedException("stuck"));
+        var cancelled = new StubHandler(_ => throw new TaskCanceledException("late"));
+        var client = Client(timeout);
+
+        Assert.Null(await client.GetProcessesAsync(CancellationToken.None));
+        Assert.Null(await client.GetProcessIdsAsync(CancellationToken.None));
+        Assert.Null(await client.GetAutoloadAsync(CancellationToken.None));
+        Assert.False(await client.KillProcessAsync(7, CancellationToken.None));
+        Assert.False((await client.LoadAsync("slot", CancellationToken.None)).Accepted);
+        await Client(cancelled).ShutdownAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Paths_are_relative_so_a_base_path_prefix_survives()
+    {
+        var handler = new StubHandler(_ => Text("OK"));
+        var client = new PayloadManagerAdminClient(new HttpClient(handler) { BaseAddress = new Uri("http://ps5.test:8084/pldmgr/") });
+
+        await client.UploadAsync("a.elf", new MemoryStream([1]), CancellationToken.None);
+        await client.LoadAsync("local/a", CancellationToken.None);
+        await client.KillProcessAsync(7, CancellationToken.None);
+
+        Assert.All(handler.Requests, request => Assert.StartsWith("/pldmgr/", request.RequestUri!.AbsolutePath, StringComparison.Ordinal));
+        Assert.Equal(3, handler.Requests.Count);
+    }
+
+    [Fact]
     public async Task A_pipeline_timeout_after_the_caller_cancelled_is_not_swallowed()
     {
         using var versionCancel = new CancellationTokenSource();
