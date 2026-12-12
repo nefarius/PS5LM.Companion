@@ -10,17 +10,16 @@ public static class ScanRanges
 
     public static IReadOnlyList<string> Expand(string cidr)
     {
-        var parts = cidr.Trim().Split('/');
-        if (parts.Length != 2
-            || !IPAddress.TryParse(parts[0], out var address)
-            || address.AddressFamily != AddressFamily.InterNetwork
-            || !int.TryParse(parts[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var prefix)
-            || prefix is < 0 or > 32)
+        var text = cidr.Trim();
+        if (!System.Net.IPNetwork.TryParse(text, out var network)
+            || network.BaseAddress.AddressFamily != AddressFamily.InterNetwork)
         {
             throw new FormatException("Enter an IPv4 CIDR, for example 192.168.1.0/24.");
         }
 
-        return Hosts(address, Math.Max(prefix, WidestPrefix));
+        var slash = text.IndexOf('/');
+        var anchor = IPAddress.Parse(text[..slash]);
+        return Hosts(anchor, Math.Max(network.PrefixLength, WidestPrefix));
     }
 
     public static IReadOnlyList<string> Around(IPAddress address, int prefixLength) =>

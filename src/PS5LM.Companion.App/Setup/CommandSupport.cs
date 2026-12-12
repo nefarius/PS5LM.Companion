@@ -1,6 +1,8 @@
 using PS5LM.Companion.Core.Abstractions;
 using PS5LM.Companion.Core.Setup;
 
+using Spectre.Console;
+
 namespace PS5LM.Companion.App.Setup;
 
 internal sealed class ConsoleUi : ISetupUi
@@ -13,7 +15,7 @@ internal sealed class ConsoleUi : ISetupUi
     public bool Confirm(string question)
     {
         Console.Write(question + " [y/N] ");
-        return Console.ReadLine()?.Trim().StartsWith('y') == true;
+        return Console.ReadLine()?.Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase) == true;
     }
 }
 
@@ -74,18 +76,61 @@ internal sealed class ParsedArgs
 /// <summary>Argument parsing and report printing shared by <c>setup</c> and <c>update</c>.</summary>
 internal static class CommandSupport
 {
+    private static bool TrySplitOption(string arg, out string name, out string? value)
+    {
+        value = null;
+        if (!arg.StartsWith("--", StringComparison.Ordinal))
+        {
+            name = string.Empty;
+            return false;
+        }
+
+        var body = arg[2..];
+        var equals = body.IndexOf('=');
+        if (equals < 0)
+        {
+            name = body;
+            return true;
+        }
+
+        name = body[..equals];
+        value = body[(equals + 1)..];
+        return true;
+    }
+
     public static Dictionary<string, string?> Parse(string[] args, string[] flags, string[] valued)
     {
         var result = new Dictionary<string, string?>(StringComparer.Ordinal);
         for (var i = 0; i < args.Length; i++)
         {
             var arg = args[i];
-            if (!arg.StartsWith("--", StringComparison.Ordinal))
+            if (arg is "-h" or "-?" or "--help")
+            {
+                result["help"] = null;
+                continue;
+            }
+
+            if (!TrySplitOption(arg, out var name, out var inlineValue))
             {
                 throw new ArgumentException($"Unexpected argument '{arg}'.");
             }
 
-            var name = arg[2..];
+            if (inlineValue is not null)
+            {
+                if (flags.Contains(name))
+                {
+                    throw new ArgumentException($"--{name} does not take a value.");
+                }
+
+                if (!valued.Contains(name))
+                {
+                    throw new ArgumentException($"Unknown option '--{name}'.");
+                }
+
+                result[name] = inlineValue;
+                continue;
+            }
+
             if (flags.Contains(name))
             {
                 result[name] = null;
@@ -115,12 +160,44 @@ internal static class CommandSupport
         for (var i = 0; i < args.Length; i++)
         {
             var arg = args[i];
-            if (!arg.StartsWith("--", StringComparison.Ordinal))
+            if (arg is "-h" or "-?" or "--help")
+            {
+                result.Values["help"] = null;
+                continue;
+            }
+
+            if (!TrySplitOption(arg, out var name, out var inlineValue))
             {
                 throw new ArgumentException($"Unexpected argument '{arg}'.");
             }
 
-            var name = arg[2..];
+            if (inlineValue is not null)
+            {
+                if (flags.Contains(name))
+                {
+                    throw new ArgumentException($"--{name} does not take a value.");
+                }
+
+                if (!valued.Contains(name) && !repeated.Contains(name))
+                {
+                    throw new ArgumentException($"Unknown option '--{name}'.");
+                }
+
+                var value = inlineValue;
+                result.Values[name] = value;
+                if (repeated.Contains(name))
+                {
+                    if (!result.Repeated.TryGetValue(name, out var values))
+                    {
+                        result.Repeated[name] = values = [];
+                    }
+
+                    values.Add(value);
+                }
+
+                continue;
+            }
+
             if (flags.Contains(name))
             {
                 result.Values[name] = null;
@@ -167,17 +244,22 @@ internal static class CommandSupport
 
     public static void PrintReport(IReadOnlyList<ReportLine> lines)
     {
-        Console.WriteLine();
-        Console.WriteLine("Report");
+        AnsiConsole.WriteLine();
+        var table = new Table().Border(TableBorder.Rounded).Title("Report");
+        table.AddColumn("Status");
+        table.AddColumn("Component");
+        table.AddColumn("Message");
         foreach (var line in lines)
         {
-            var (tag, color) = line.Status switch
+            var (tag, style) = line.Status switch
             {
-                SetupStatus.Ok => ("OK   ", Ansi.Green),
-                SetupStatus.Warn => ("WARN ", Ansi.Yellow),
-                _ => ("FAIL ", Ansi.Red),
+                SetupStatus.Ok => ("OK", "green"),
+                SetupStatus.Warn => ("WARN", "yellow"),
+                _ => ("FAIL", "red"),
             };
-            Console.WriteLine($"  {Ansi.Paint(tag, color)} {line.Component}: {line.Message}");
+            table.AddRow($"[{style}]{tag}[/]", line.Component, line.Message);
         }
+
+        AnsiConsole.Write(table);
     }
 }

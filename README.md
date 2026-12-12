@@ -365,4 +365,5 @@ Shipped NuGet packages. The dashboard About page lists the same set.
 - [Serilog.AspNetCore](https://github.com/serilog/serilog-aspnetcore) (Apache-2.0)
 - [Serilog.Sinks.Console](https://github.com/serilog/serilog-sinks-console) (Apache-2.0)
 - [Serilog.Sinks.File](https://github.com/serilog/serilog-sinks-file) (Apache-2.0)
+- [Spectre.Console](https://github.com/spectreconsole/spectre.console) (MIT, CLI reports via Spectre.Console.Cli)
 - [YARP](https://github.com/dotnet/yarp) (MIT, inference gateway forwarding)

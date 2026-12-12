@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
+using System.Net.ServerSentEvents;
 using System.Text;
 using System.Text.Json;
 
@@ -227,21 +228,21 @@ public sealed class InferenceSelfTest(InferenceRouter router, InferenceUpstream 
 
     private static async Task<ConsoleCheck> ReadStreamAsync(string consoleId, HttpResponseMessage response, Stopwatch clock, double firstByte, CancellationToken cancellationToken)
     {
-        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(cancellationToken));
+        await using var body = await response.Content.ReadAsStreamAsync(cancellationToken);
         var reply = new StringBuilder();
         double? firstToken = null;
         int? promptTokens = null, completionTokens = null;
         double? promptRate = null, generationRate = null;
         var done = false;
 
-        while (await reader.ReadLineAsync(cancellationToken) is { } line)
+        await foreach (var item in SseParser.Create(body).EnumerateAsync(cancellationToken))
         {
-            if (!line.StartsWith("data:", StringComparison.Ordinal))
+            var data = item.Data;
+            if (string.IsNullOrEmpty(data))
             {
                 continue;
             }
 
-            var data = line["data:".Length..].Trim();
             if (data == "[DONE]")
             {
                 done = true;

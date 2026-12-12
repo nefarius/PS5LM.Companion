@@ -30,6 +30,7 @@ public static class ThirdPartyDependencies
         new("Serilog.AspNetCore", ["Serilog.AspNetCore"], "Apache-2.0", new("https://github.com/serilog/serilog-aspnetcore")),
         new("Serilog.Sinks.Console", ["Serilog.Sinks.Console"], "Apache-2.0", new("https://github.com/serilog/serilog-sinks-console")),
         new("Serilog.Sinks.File", ["Serilog.Sinks.File"], "Apache-2.0", new("https://github.com/serilog/serilog-sinks-file")),
+        new("Spectre.Console", ["Spectre.Console.Cli"], "MIT", new("https://github.com/spectreconsole/spectre.console")),
         new("YARP", ["Yarp.ReverseProxy"], "MIT", new("https://github.com/dotnet/yarp")),
     ];
 }
