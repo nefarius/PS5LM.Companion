@@ -84,6 +84,7 @@ public sealed class InferenceSelfTest(InferenceRouter router, InferenceUpstream 
             return (SelfTestStart.UnknownAlias, null);
         }
 
+        Forget(router.Snapshot());
         var gate = _gates.GetOrAdd(pool.Alias, _ => new SemaphoreSlim(1, 1));
         if (!await gate.WaitAsync(0, cancellationToken))
         {
@@ -104,6 +105,25 @@ public sealed class InferenceSelfTest(InferenceRouter router, InferenceUpstream 
         finally
         {
             gate.Release();
+        }
+    }
+
+    /// <summary>Drops the gates and results of pools that were deleted or renamed, so they do not pile up.</summary>
+    private void Forget(IReadOnlyList<PoolSnapshot> pools)
+    {
+        var aliases = new HashSet<string>(pools.Select(p => p.Alias), StringComparer.OrdinalIgnoreCase);
+        foreach (var (alias, gate) in _gates)
+        {
+            // A semaphore that was never waited on holds no handle, so there is nothing to dispose.
+            if (!aliases.Contains(alias) && gate.CurrentCount > 0)
+            {
+                _gates.TryRemove(new KeyValuePair<string, SemaphoreSlim>(alias, gate));
+            }
+        }
+
+        foreach (var key in _last.Keys.Where(key => !aliases.Contains(key.Alias)).ToList())
+        {
+            _last.TryRemove(key, out _);
         }
     }
 
@@ -131,6 +151,11 @@ public sealed class InferenceSelfTest(InferenceRouter router, InferenceUpstream 
             {
                 return Failure(consoleId, CheckOutcome.Failed, ex.Message);
             }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // One console misbehaving must not throw away the results of the others.
+                return Failure(consoleId, CheckOutcome.Failed, $"Unexpected error: {ex.Message}");
+            }
         }
         finally
         {
@@ -142,15 +167,20 @@ public sealed class InferenceSelfTest(InferenceRouter router, InferenceUpstream 
     {
         var stream = kind == SelfTestKind.Benchmark;
         // Whole-number temperature as an integer: older PS5LM builds stop on "0.0".
-        var body = JsonSerializer.Serialize(new Dictionary<string, object>
+        var payload = new Dictionary<string, object>
         {
             ["model"] = "ps5",
             ["messages"] = new[] { new { role = "user", content = stream ? BenchmarkPrompt : CheckPrompt } },
             ["max_tokens"] = stream ? 64 : 8,
             ["temperature"] = 0,
             ["stream"] = stream,
-            ["stream_options"] = new { include_usage = true },
-        });
+        };
+        if (stream)
+        {
+            payload["stream_options"] = new { include_usage = true };
+        }
+
+        var body = JsonSerializer.Serialize(payload);
         var address = new UriBuilder(Uri.UriSchemeHttp, console.Host, console.Options.LlamaPort, "/v1/chat/completions").Uri;
         using var request = new HttpRequestMessage(HttpMethod.Post, address) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
 

@@ -188,6 +188,12 @@ public sealed class ListInferencePoolModelsEndpoint(PoolSyncService sync) : Endp
     public override async Task HandleAsync(CancellationToken ct)
     {
         var result = await sync.ListAsync(Route<string>("alias") ?? "", ct);
+        if (result.Unreachable is { Count: > 0 } unreachable)
+        {
+            // The body stays a plain list; consoles that could not be listed are named in a header.
+            HttpContext.Response.Headers["X-PS5LM-Unreachable"] = string.Join(",", unreachable.Select(c => c.ConsoleId));
+        }
+
         await Send.ResultAsync(result.Status == PoolSyncStatus.NotFound
             ? ApiResults.Error("That pool is not configured.", StatusCodes.Status404NotFound)
             : Results.Ok(result.Models));

@@ -175,6 +175,21 @@ public sealed class PoolSyncEndpointTests
     }
 
     [Fact]
+    public async Task Listing_names_the_consoles_that_could_not_be_read()
+    {
+        await using var factory = Create("office", "lab");
+        factory.Connectors["office"].FileSystem.AddFile($"{Models}/tiny-Q4.gguf", new byte[3]);
+        using var client = factory.CreateClient();
+        await WaitForStatusAsync(factory);
+        factory.Connectors["lab"].FileSystem.Unreachable = true;
+
+        using var response = await client.GetAsync("/api/inference/pools/chat/models");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("lab", Assert.Single(response.Headers.GetValues("X-PS5LM-Unreachable")));
+    }
+
+    [Fact]
     public async Task Listing_models_of_an_unknown_pool_is_not_found()
     {
         await using var factory = Create("office", "lab");

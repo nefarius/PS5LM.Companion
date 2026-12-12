@@ -534,6 +534,25 @@ public sealed class InferenceGatewayTests
     }
 
     [Fact]
+    public async Task The_self_test_asks_for_stream_usage_only_when_it_streams()
+    {
+        await using var cluster = await Cluster.StartAsync(["a"]);
+        cluster.Upstreams["a"].Handler = (context, _) =>
+        {
+            context.Response.ContentType = "application/json";
+            return context.Response.WriteAsync("""{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":3,"completion_tokens":1}}""");
+        };
+        using var client = cluster.Factory.CreateClient();
+
+        using var check = await client.PostAsync("/api/inference/pools/chat/test", null);
+
+        Assert.Equal(HttpStatusCode.OK, check.StatusCode);
+        var body = JsonDocument.Parse(Assert.Single(cluster.Upstreams["a"].Requests).Body).RootElement;
+        Assert.False(body.GetProperty("stream").GetBoolean());
+        Assert.False(body.TryGetProperty("stream_options", out _));
+    }
+
+    [Fact]
     public async Task Models_lists_the_aliases_with_their_ready_replicas()
     {
         await using var cluster = await Cluster.StartAsync(["a", "b"], loaded: id => id == "b" ? "/data/PS5LM/models/llama.gguf" : LoadedPath);
