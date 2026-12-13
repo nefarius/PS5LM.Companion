@@ -93,7 +93,7 @@ Configuration (environment variables use `__` for nesting). Each console is a se
 is a stable slug (lowercase letters, digits and hyphens, at most 40 characters); it appears in API routes and keys the
 download cache, so do not rename it casually. Consoles can also be added in the dashboard under Manage consoles.
 Entries from configuration stay read-only and are marked "from configuration". Consoles added in the dashboard are
-stored in `data/consoles.json` and apply without a restart. A stored console whose id is also in configuration is ignored.
+stored in `data/consoles.json` and apply without a restart. A stored console whose id is also in configuration is ignored. A stored entry that fails validation (a host the current rules reject, say) is skipped with a warning naming it, and stays untouched in the file when other consoles are saved; fix or remove it by hand.
 
 | Key | Default | Purpose |
 |---|---|---|
@@ -110,7 +110,7 @@ stored in `data/consoles.json` and apply without a restart. A stored console who
 | `PS5:Consoles:{id}:DiscoveryCacheSeconds` / `LoadGraceSeconds` | 30 / 600 | How long an app installation lookup is reused; how long the status stays "loading" after a load request while port 8081 is closed |
 | `PS5:Consoles:{id}:UpdateCheckIntervalMinutes` | 360 | Background hash check for pinned payloads; `0` disables scheduled checks (the status page can still run one) |
 | `Companion:AccessToken` | none | Shared secret for the dashboard and `/api` (bearer token or login cookie) |
-| `Companion:AllowAnonymous` | false | Allow a network listener without a token (trusted networks only) |
+| `Companion:AllowAnonymous` | false | Allow a network listener without a token (trusted networks only). A blank `Companion:AccessToken` is rejected at startup, never read as anonymous |
 | `Companion:DataDirectory` | `data` | Download cache, transfer list and `consoles.json` (`/data` in the Docker image; mount a volume) |
 | `HuggingFace:Token` | none | Access token, only for gated or private repositories |
 | `HuggingFace:BaseUrl` | `https://huggingface.co` | Hub API and download base URL |
@@ -324,6 +324,11 @@ Known limitations (edge cases around editing consoles and pools while requests a
   until that console exists. Removing a member console updates the pools the gateway holds, but a withheld entry is only
   rewritten by the next pool edit, and if saving the pool file fails after a console removal the stored pool still names
   the removed console until the next successful pool save. Re-save the pool in the dashboard to repair it.
+- Removing a console that was just renamed or replaced runs after the replacement already exists. A removal that arrives
+  late (a delayed or retried request) can still take the replacement's pool membership with it, and delete a pool whose
+  only member it was. Re-add the console and re-create the pool if that happens.
+- A pool sync that is running when its target console is replaced finishes against the console it started with, not the
+  replacement. The next sync of that pool uses the replacement.
 
 ## Planned MCP agent runtime
 

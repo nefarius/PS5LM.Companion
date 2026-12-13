@@ -30,6 +30,20 @@ public sealed class ListenAddressGuardTests
         ListenAddressGuard.EnsureSafe("http://0.0.0.0:8080", new CompanionOptions { AllowAnonymous = true });
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("	")]
+    public void A_blank_token_is_rejected_even_on_loopback(string token)
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            ListenAddressGuard.EnsureSafe("http://localhost:5000", new CompanionOptions { AccessToken = token }));
+        Assert.Throws<InvalidOperationException>(() =>
+            ListenAddressGuard.EnsureSafe("http://0.0.0.0:8080", new CompanionOptions { AccessToken = token }));
+        Assert.Throws<InvalidOperationException>(() =>
+            ListenAddressGuard.EnsureSafe("http://0.0.0.0:8080", new CompanionOptions { AccessToken = token, AllowAnonymous = true }));
+    }
+
     private static IConfiguration Config(params (string Key, string Value)[] values) =>
         new ConfigurationBuilder().AddInMemoryCollection(values.ToDictionary(v => v.Key, v => (string?)v.Value)).Build();
 
