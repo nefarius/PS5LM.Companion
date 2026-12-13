@@ -91,7 +91,18 @@ public static class KstuffGuard
                 return "OnionHEN was not launched: the stored OnionHEN build could not be verified and no kstuff is running. Load kstuff-lite first.";
             }
 
-            // A config key is no evidence: builds older than 0.9.0 ignore `autoload = false` and bundle their own kstuff.
+            var storedOnionWhenKstuffRuns = FindStoredOnion(manifest, inventory);
+            if (storedOnionWhenKstuffRuns is not null
+                && BootSettings.ClassifyManifest(manifest) == OnionHenKstuffMode.BundledConfigurable
+                && BootSettings.SlotSuggestsBundledConfigurable(storedOnionWhenKstuffRuns.Slot)
+                && await services.Probe.PortOpenAsync(ftpPort, cancellationToken)
+                && await BundledConfirmedOffAsync(services, ftpPort, cancellationToken))
+            {
+                // A pinned v0.9.x with [kstuff] autoload=false in config.ini: external kstuff is already running.
+                return null;
+            }
+
+            // A config key is not evidence for builds older than 0.9.0, and not for unversioned slots on v1 pins.
             return "OnionHEN was not launched: the stored OnionHEN build could not be verified over FTP while kstuff is running. Restore read access so update can verify or replace the ELF before loading OnionHEN.";
         }
 
@@ -117,10 +128,15 @@ public static class KstuffGuard
             return true;
         }
 
+        return !await BundledConfirmedOffAsync(services, ftpPort, cancellationToken);
+    }
+
+    private static async Task<bool> BundledConfirmedOffAsync(SetupServices services, int ftpPort, CancellationToken cancellationToken)
+    {
         var text = await services.Files.ReadTextAsync(BootSettings.OnionConfigPath, 4 * 1024 * 1024, cancellationToken);
-        return text is null
-            || !OnionHenConfigEditor.TryGetValue(text, OnionHenConfigEditor.KstuffSection, OnionHenConfigEditor.KstuffAutoloadKey, out var value)
-            || !value.Equals("false", StringComparison.OrdinalIgnoreCase);
+        return text is not null
+            && OnionHenConfigEditor.TryGetValue(text, OnionHenConfigEditor.KstuffSection, OnionHenConfigEditor.KstuffAutoloadKey, out var value)
+            && value.Equals("false", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool Running(IReadOnlySet<string> processes, IReadOnlyList<string> names) =>
