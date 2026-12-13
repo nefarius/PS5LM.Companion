@@ -96,6 +96,19 @@ public sealed class ConsoleRuntime : IDisposable
 
     public AppCloseService Closer { get; }
 
+    private ConsoleRuntime? _predecessor;
+
+    /// <summary>
+    /// The runtime this one replaced, until the registry has announced the replacement to its subscribers. A subscriber
+    /// that accounts per runtime can carry state over before the notice arrives, because the replacement is already
+    /// visible through the registry by then.
+    /// </summary>
+    internal ConsoleRuntime? Predecessor
+    {
+        get => Volatile.Read(ref _predecessor);
+        set => Volatile.Write(ref _predecessor, value);
+    }
+
     public void Dispose() => (FileSystem as IDisposable)?.Dispose();
 
     private static string? Text(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
