@@ -24,6 +24,19 @@ public sealed class HubFitServiceTests
     }
 
     [Fact]
+    public async Task Files_that_differ_only_in_case_keep_their_own_weight()
+    {
+        var hub = new HeaderHub();
+        var service = new HubFitService(hub);
+        var files = new[] { new HubFile("Big.gguf", 20L << 30, "one"), new HubFile("big.gguf", 1L << 30, "two") };
+
+        var fits = await Collect(service.CheckAsync("acme/m", files, ModelBudget.Assumed(11.38)));
+
+        Assert.Equal(HubFitKind.TooBig, fits.Single(f => f.Name == "Big.gguf").Kind);
+        Assert.NotEqual(HubFitKind.TooBig, fits.Single(f => f.Name == "big.gguf").Kind);
+    }
+
+    [Fact]
     public async Task A_split_model_is_judged_from_the_sum_of_its_parts()
     {
         var hub = new HeaderHub();
