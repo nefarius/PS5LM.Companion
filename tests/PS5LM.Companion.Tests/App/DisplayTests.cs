@@ -78,6 +78,25 @@ public sealed class DisplayTests
     }
 
     [Fact]
+    public void Update_for_an_alias_matches_the_dependency_row()
+    {
+        var status = CompanionStatus.Initial with
+        {
+            Updates = new ComponentUpdateStatus(
+                [new ComponentUpdate("onionhen", "OnionHEN", "v1.0.0-beta7", "stored file differs from v1.0.0-beta7")],
+                DateTimeOffset.UtcNow,
+                false,
+                null),
+        };
+
+        var update = Display.UpdateFor(status, PayloadDependencies.EtaHen);
+
+        Assert.NotNull(update);
+        Assert.Equal("onionhen", update.Id);
+        Assert.Null(Display.UpdateFor(status, PayloadDependencies.FtpSrv));
+    }
+
+    [Fact]
     public void A_stopped_app_replaces_the_no_model_state()
     {
         var status = NoModel(Apps(

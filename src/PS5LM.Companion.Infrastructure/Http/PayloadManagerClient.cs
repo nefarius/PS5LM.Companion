@@ -42,9 +42,7 @@ public sealed class PayloadManagerClient(IPayloadManagerApi api) : IPayloadCatal
                     .Select(process => process.Name!)
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var versionText = await TryAsync(api.VersionAsync, cancellationToken);
-            var managerVersion = versionText is not null && PayloadManagerVersion.TryParse(versionText.Trim(), out _)
-                ? versionText.Trim()
-                : null;
+            var managerVersion = PayloadManagerVersion.NormalizedPrefix(versionText);
             return new PayloadCatalogSnapshot(true, true, null, installed, recorded, running, managerVersion);
         }
         catch (Exception ex)
