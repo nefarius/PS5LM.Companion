@@ -94,6 +94,14 @@ In a container, mount `/data` so downloads are cached, and pass `--upgrade-paylo
     ShadowMountPlus is not running, setup says so and does not wait, and it does not ask VoidShell to rescan.
 11. Report: Payload Manager, autoload, each payload (port or process), the VoidShell dashboard page.
 
+## From the web interface
+
+The dashboard runs the same setup as the CLI. Open **Setup and updates** (`/maintenance`) or use **Set up fresh console** on the overview.
+Enter the host, pick the app (or skip it) and optionally keep **Add console to companion when setup finishes** checked with a name, id, description and location. The console is added only when setup finished without a failure. The job runs in the background, one per console and host, and its log and per-line report stay on the page. Jobs are kept in memory only (the last 25) and are cancelled when the companion stops.
+The web run never prompts: steps that need a confirmation on the CLI are reported and skipped.
+
+REST: `GET /api/provisioning/manifest`, `GET /api/provisioning/jobs`, `GET /api/provisioning/jobs/{jobId}`, `POST /api/provisioning/setup` (202 with `Location`; 400 invalid, 409 conflict) and `POST /api/provisioning/jobs/{jobId}/cancel`.
+
 ## Boot timing
 
 Payload Manager does not wait for a payload to become ready. It sends the ELF to `127.0.0.1:9021` and then waits 500 ms plus the

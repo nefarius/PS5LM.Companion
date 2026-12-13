@@ -1,0 +1,264 @@
+@page "/maintenance"
+@page "/maintenance/{JobId}"
+@using PS5LM.Companion.Core.Setup
+@implements IDisposable
+@inject ConsoleProvisioningService Provisioning
+@inject IDialogService Dialogs
+@inject NavigationManager Navigation
+@inject ISnackbar Snackbar
+
+<AppPageTitle Page="Setup and updates" />
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-4">
+    <MudText Typo="Typo.h4" HtmlTag="h1">Setup and updates</MudText>
+    <MudSpacer />
+    <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.SystemUpdateAlt" OnClick="UpdateAsync" Disabled="@(Registry.All.Count == 0)">Update consoles</MudButton>
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Build" OnClick="SetupAsync">Set up fresh console</MudButton>
+</MudStack>
+
+@if (Provisioning.Manifest is { } manifest)
+{
+    <MudPaper Class="pa-4 mb-4" Elevation="1">
+        <MudText Typo="Typo.h6" Class="mb-1">Pinned versions</MudText>
+        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">Setup and update only use the versions this companion build pins.</MudText>
+        <MudStack Row="true" Wrap="Wrap.Wrap" Spacing="1">
+            <MudChip T="string" Size="Size.Small">Payload Manager @manifest.PayloadManager.Version</MudChip>
+            @foreach (var payload in manifest.Payloads)
+            {
+                <MudChip T="string" Size="Size.Small">@payload.Name @payload.Version</MudChip>
+            }
+            @foreach (var app in manifest.Apps)
+            {
+                <MudChip T="string" Size="Size.Small" Color="Color.Primary">@app.Name @app.Version</MudChip>
+            }
+        </MudStack>
+    </MudPaper>
+}
+else
+{
+    <MudAlert Severity="Severity.Error" Class="mb-4">The pinned setup manifest is not available, so setup and update cannot run.</MudAlert>
+}
+
+@if (_jobs.Count == 0)
+{
+    <MudAlert Severity="Severity.Info">No setup or update has run since the companion started.</MudAlert>
+}
+else
+{
+    <MudTable Items="_jobs" Hover="true" Dense="true" Elevation="1" T="ProvisioningJob" Class="mb-4">
+        <HeaderContent>
+            <MudTh>Job</MudTh>
+            <MudTh>State</MudTh>
+            <MudTh>Started</MudTh>
+            <MudTh></MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd DataLabel="Job">@context.Title</MudTd>
+            <MudTd DataLabel="State"><MudChip T="string" Size="Size.Small" Color="@StateColor(context.State)">@context.State</MudChip></MudTd>
+            <MudTd DataLabel="Started">@context.StartedAt.ToLocalTime().ToString("g")</MudTd>
+            <MudTd><MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@(() => Open(context.Id))">Details</MudButton></MudTd>
+        </RowTemplate>
+    </MudTable>
+}
+
+@if (JobId is not null)
+{
+    @if (_selected is null)
+    {
+        <MudAlert Severity="Severity.Warning">That job is no longer available.</MudAlert>
+    }
+    else
+    {
+        <MudPaper Class="pa-4" Elevation="1">
+            <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+                <MudText Typo="Typo.h6">@_selected.Title</MudText>
+                <MudChip T="string" Size="Size.Small" Color="@StateColor(_selected.State)">@_selected.State</MudChip>
+                <MudSpacer />
+                @if (_selected.IsActive)
+                {
+                    <MudProgressCircular Indeterminate="true" Size="Size.Small" />
+                    <MudButton Variant="Variant.Outlined" Color="Color.Warning" Size="Size.Small" OnClick="CancelAsync">Cancel</MudButton>
+                }
+            </MudStack>
+            @foreach (var target in _selected.Targets)
+            {
+                <MudText Typo="Typo.subtitle1" Class="mt-3">@target.Label (@target.Host) - @target.State</MudText>
+                @if (target.Message is { Length: > 0 } message)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2">@message</MudAlert>
+                }
+                @if (target.RegisteredConsoleId is { } registered)
+                {
+                    <MudAlert Severity="Severity.Success" Dense="true" Class="mb-2">
+                        Added to the companion. <MudLink Href="@($"consoles/{registered}")">Open the console</MudLink>
+                    </MudAlert>
+                }
+                else if (target.RegistrationError is { } registrationError)
+                {
+                    <MudAlert Severity="Severity.Error" Dense="true" Class="mb-2">
+                        Setup finished but the console was not added: @registrationError
+                        <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="AddManuallyAsync">Add manually</MudButton>
+                    </MudAlert>
+                }
+                else if (_selected.Kind == ProvisioningKind.Setup && target.ExitCode == 0 && target.ConsoleId is null)
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">
+                        Setup finished. <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="AddManuallyAsync">Add the console</MudButton>
+                    </MudAlert>
+                }
+                @if (target.Lines.Count > 0)
+                {
+                    <MudSimpleTable Dense="true" Hover="true" Elevation="0">
+                        <thead><tr><th>Status</th><th>Component</th><th>Message</th></tr></thead>
+                        <tbody>
+                            @foreach (var line in target.Lines)
+                            {
+                                <tr>
+                                    <td><MudChip T="string" Size="Size.Small" Color="@LineColor(line.Status)">@LineText(line.Status)</MudChip></td>
+                                    <td>@line.Component</td>
+                                    <td>@line.Message</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </MudSimpleTable>
+                }
+            }
+            <MudText Typo="Typo.subtitle1" Class="mt-4">Log</MudText>
+            <pre class="maintenance-log" style="max-height:20rem;overflow:auto;white-space:pre-wrap">@LogText(_selected)</pre>
+        </MudPaper>
+    }
+}
+
+@code {
+    private static readonly TimeSpan Coalesce = TimeSpan.FromMilliseconds(250);
+
+    private IReadOnlyList<ProvisioningJob> _jobs = [];
+    private ProvisioningJob? _selected;
+    private int _scheduled;
+    private volatile bool _disposed;
+
+    [Inject]
+    private IConsoleRegistry Registry { get; set; } = default!;
+
+    [Parameter]
+    public string? JobId { get; set; }
+
+    protected override void OnInitialized()
+    {
+        Provisioning.Changed += OnChanged;
+        Reload();
+    }
+
+    protected override void OnParametersSet() => Reload();
+
+    private void Reload()
+    {
+        _jobs = Provisioning.All();
+        _selected = JobId is null ? null : Provisioning.Find(JobId);
+    }
+
+    private void OnChanged()
+    {
+        if (_disposed || Interlocked.Exchange(ref _scheduled, 1) == 1)
+        {
+            return;
+        }
+
+        _ = RefreshLaterAsync();
+    }
+
+    private async Task RefreshLaterAsync()
+    {
+        await Task.Delay(Coalesce);
+        Interlocked.Exchange(ref _scheduled, 0);
+        if (_disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            await InvokeAsync(() =>
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                Reload();
+                StateHasChanged();
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // The circuit ended.
+        }
+    }
+
+    private void Open(string id) => Navigation.NavigateTo($"maintenance/{id}");
+
+    private async Task SetupAsync() => await Go(await ConsoleSetupDialog.ShowAsync(Dialogs));
+
+    private async Task UpdateAsync() => await Go(await ConsoleUpdateDialog.ShowAsync(Dialogs));
+
+    private async Task AddManuallyAsync() => await ConsoleEditor.ShowAsync(Dialogs, null, _selected?.Targets.FirstOrDefault()?.Host);
+
+    private Task Go(string? jobId)
+    {
+        if (jobId is not null)
+        {
+            Navigation.NavigateTo($"maintenance/{jobId}");
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private async Task CancelAsync()
+    {
+        if (_selected is null)
+        {
+            return;
+        }
+
+        if (!await Confirm.AskAsync(Dialogs, "Cancel this job", "Stop the run? What it already changed on the console stays as it is. Run the update again and check the console afterwards: a payload that was uploaded before the stop may not have been started or restarted.", "Cancel job"))
+        {
+            return;
+        }
+
+        if (!Provisioning.Cancel(_selected.Id))
+        {
+            Snackbar.Add("That job already finished.", Severity.Info);
+        }
+    }
+
+    private static string LogText(ProvisioningJob job) =>
+        string.Join('\n', job.Log.Select(entry => $"{entry.At.ToLocalTime():HH:mm:ss} {entry.Message}"));
+
+    private static Color StateColor(ProvisioningState state) => state switch
+    {
+        ProvisioningState.Running => Color.Info,
+        ProvisioningState.Succeeded => Color.Success,
+        ProvisioningState.Failed => Color.Error,
+        _ => Color.Default,
+    };
+
+    private static Color LineColor(SetupStatus status) => status switch
+    {
+        SetupStatus.Ok => Color.Success,
+        SetupStatus.Warn => Color.Warning,
+        _ => Color.Error,
+    };
+
+    private static string LineText(SetupStatus status) => status switch
+    {
+        SetupStatus.Ok => "OK",
+        SetupStatus.Warn => "WARN",
+        _ => "FAIL",
+    };
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Provisioning.Changed -= OnChanged;
+    }
+}

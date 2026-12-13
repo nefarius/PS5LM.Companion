@@ -4,6 +4,7 @@
 @implements IDisposable
 @inject IConsoleProbe Probe
 @inject TransferService Transfers
+@inject PS5LM.Companion.Core.Setup.ConsoleProvisioningService Provisioning
 
 <MudDialog>
     <DialogContent>
@@ -194,6 +195,12 @@
 
         // Same rule as the REST endpoint: a rename is followed by the transfers, any other edit would pull the
         // connection out from under a running one.
+        if (!_adding && ConsoleId is not null && Provisioning.HasActiveFor(ConsoleId))
+        {
+            _errors.Add("A setup or update is running on this console. Wait for it to finish before changing it.");
+            return;
+        }
+
         var renaming = !_adding && !string.Equals(id, ConsoleId?.Trim(), StringComparison.OrdinalIgnoreCase);
         if (!_adding && !renaming && ConsoleId is not null && Transfers.HasActive(ConsoleId))
         {
@@ -201,10 +208,18 @@
             return;
         }
 
-        ConsoleEditResult result;
+        ConsoleEditResult? result = null;
         try
         {
-            result = _adding ? Registry.Add(id, options) : Settings.Update(ConsoleId ?? id, options, id);
+            if (_adding)
+            {
+                result = Registry.Add(id, options);
+            }
+            else if (!Provisioning.TryMutate(ConsoleId ?? id, () => result = Settings.Update(ConsoleId ?? id, options, id)))
+            {
+                _errors.Add("A setup or update is running on this console. Wait for it to finish before changing it.");
+                return;
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -212,9 +227,9 @@
             return;
         }
 
-        if (!result.Succeeded)
+        if (result is null || !result.Succeeded)
         {
-            _errors.Add(result.Message ?? "Could not save the console.");
+            _errors.Add(result?.Message ?? "Could not save the console.");
             return;
         }
 

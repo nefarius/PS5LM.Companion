@@ -77,6 +77,7 @@ public sealed class DashboardTests
         ctx.Services.AddSingleton(checker);
         var registry = new EmptyRegistry();
         ctx.Services.AddSingleton<IConsoleRegistry>(registry);
+        ctx.Services.AddSingleton(ProvisioningFixtures.Idle(registry, IdleTransfers(registry)));
         ctx.Services.AddSingleton(new TransferService(
             new FakeHub(), registry, new MemoryTransferStore(), new TransferOptions(), TimeProvider.System));
         ctx.Services.AddMudServices();
@@ -121,6 +122,7 @@ public sealed class DashboardTests
         ctx.Services.AddSingleton(checker);
         var registry = new EmptyRegistry();
         ctx.Services.AddSingleton<IConsoleRegistry>(registry);
+        ctx.Services.AddSingleton(ProvisioningFixtures.Idle(registry, IdleTransfers(registry)));
         ctx.Services.AddSingleton(new TransferService(
             new FakeHub(), registry, new MemoryTransferStore(), new TransferOptions(), TimeProvider.System));
         ctx.Services.AddMudServices();
@@ -164,6 +166,7 @@ public sealed class DashboardTests
         ctx.Services.AddSingleton(checker);
         var registry = new EmptyRegistry();
         ctx.Services.AddSingleton<IConsoleRegistry>(registry);
+        ctx.Services.AddSingleton(ProvisioningFixtures.Idle(registry, IdleTransfers(registry)));
         ctx.Services.AddSingleton(new TransferService(
             new FakeHub(), registry, new MemoryTransferStore(), new TransferOptions(), TimeProvider.System));
         ctx.Services.AddMudServices();
@@ -188,6 +191,7 @@ public sealed class DashboardTests
         ctx.Services.AddSingleton(checker);
         var registry = new FixedRegistry(NavConsole("den", "Den"), NavConsole("living-room", "Living room"));
         ctx.Services.AddSingleton<IConsoleRegistry>(registry);
+        ctx.Services.AddSingleton(ProvisioningFixtures.Idle(registry, IdleTransfers(registry)));
         ctx.Services.AddSingleton(IdleTransfers(registry));
         ctx.Services.AddMudServices();
 
@@ -217,6 +221,7 @@ public sealed class DashboardTests
         ctx.Services.AddSingleton(checker);
         var registry = new FixedRegistry(NavConsole("den", "Den"), NavConsole("living-room", "Living room"));
         ctx.Services.AddSingleton<IConsoleRegistry>(registry);
+        ctx.Services.AddSingleton(ProvisioningFixtures.Idle(registry, IdleTransfers(registry)));
         ctx.Services.AddSingleton(IdleTransfers(registry));
         ctx.Services.AddMudServices();
 
@@ -255,6 +260,7 @@ public sealed class DashboardTests
         ctx.Services.AddSingleton(checker);
         var registry = new FixedRegistry(NavConsole("den", "Den"), NavConsole("living-room", "Living room"));
         ctx.Services.AddSingleton<IConsoleRegistry>(registry);
+        ctx.Services.AddSingleton(ProvisioningFixtures.Idle(registry, IdleTransfers(registry)));
         ctx.Services.AddSingleton(IdleTransfers(registry));
         ctx.Services.AddMudServices();
 
@@ -291,6 +297,7 @@ public sealed class DashboardTests
         ctx.Services.AddSingleton(checker);
         var registry = new FixedRegistry(NavConsole("den", "Den"), NavConsole("living-room", "Living room"));
         ctx.Services.AddSingleton<IConsoleRegistry>(registry);
+        ctx.Services.AddSingleton(ProvisioningFixtures.Idle(registry, IdleTransfers(registry)));
         ctx.Services.AddSingleton(IdleTransfers(registry));
         ctx.Services.AddMudServices();
         ctx.Services.GetRequiredService<NavigationManager>().NavigateTo("/consoles/living-room");
@@ -318,6 +325,7 @@ public sealed class DashboardTests
             NavConsole("living-room", "Living room"),
             NavConsole("lab", "Lab", "   "));
         ctx.Services.AddSingleton<IConsoleRegistry>(registry);
+        ctx.Services.AddSingleton(ProvisioningFixtures.Idle(registry, IdleTransfers(registry)));
         ctx.Services.AddSingleton(IdleTransfers(registry));
         ctx.Services.AddMudServices();
 

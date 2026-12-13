@@ -88,6 +88,12 @@ FTP not answering is reported as not confirmed and is not drift; a kstuff-lite e
 The background file check records these findings on `updates.settings` next to the outdated payloads. `POST /api/consoles/{id}/updates/check`
 refreshes both.
 
+## From the web interface
+
+**Update...** on a console (menu, console list or status page) runs `update` for that console. **Update consoles** on the overview, or **Update all** on the console list, walks several consoles one after the other, with those that differ from the pin pre-selected. Options: include installed apps, boot settings, restart, force, check only. A console that is transferring, loading a model or booting is skipped in a fleet run and refused for a single update. Editing or removing a console is refused while a job runs on it, and the background component check pauses for it. After a real update the console is checked again so the dashboard reflects the new state.
+
+REST: `POST /api/consoles/{consoleId}/update` and `POST /api/provisioning/update-fleet` (both 202 with `Location`; 400, 404, 409 as for setup), plus the job endpoints listed in `docs/setup.md`.
+
 ## Dashboard indication
 
 The console status page (and the overview card) flag a component when it is out of sync with this companion's pinned

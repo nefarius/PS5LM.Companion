@@ -5,6 +5,7 @@
 @inject ISnackbar Snackbar
 @inject IDialogService Dialogs
 @inject NavigationManager Navigation
+@inject ConsoleProvisioningService Provisioning
 
 <AppPageTitle Page='@(Target is null ? "Console not found" : $"Status - {Target.Name}")' />
 
@@ -25,6 +26,12 @@ else
         {
             <MudAlert Severity="@(Status.Lifecycle == CompanionLifecycle.Disconnected ? Severity.Error : Severity.Info)" Class="mb-2">
                 @Status.Message
+            </MudAlert>
+        }
+        @if (Provisioning.ActiveJobFor(Target.Id) is { } activeJob)
+        {
+            <MudAlert Severity="Severity.Info" Class="mb-2">
+                A setup or update is running on this console. <MudLink Href="@($"maintenance/{activeJob}")">Follow it</MudLink>
             </MudAlert>
         }
         @if (Status.CommandPending)
@@ -81,6 +88,9 @@ else
                 @Display.UpdateCommandGuidance(Target.Host, Target.Options, HasAppUpdate)
                 Add <code>--restart</code> to replace a differing stored VoidShell build by stopping and relaunching it, or ShadowMountPlus, which replaces its own running copy when launched again.
                 Stored files that already match the pin are skipped; a console reboot can recover a still-running older copy.
+                <div class="mt-2">
+                    <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="UpdateConsoleAsync">Update console...</MudButton>
+                </div>
             </MudAlert>
             </div>
         }
@@ -130,6 +140,7 @@ else
                            OnClick="CheckUpdatesAsync">
                     @(_checking || Status.Updates?.Checking == true ? "Checking..." : "Check now")
                 </MudButton>
+                <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="UpdateConsoleAsync">Update console...</MudButton>
             </MudStack>
         }
         else if (Status.Updates is { Checking: true } || _checking)
@@ -341,6 +352,39 @@ else
     private ElementReference _updatesAnchor;
     private ElementReference _settingsAnchor;
     private string? _focusedFragment;
+    private volatile bool _gone;
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        Provisioning.Changed += OnProvisioningChanged;
+    }
+
+    protected override void OnDisposed()
+    {
+        _gone = true;
+        Provisioning.Changed -= OnProvisioningChanged;
+    }
+
+    private void OnProvisioningChanged()
+    {
+        if (_gone)
+        {
+            return;
+        }
+
+        try
+        {
+            _ = InvokeAsync(StateHasChanged);
+        }
+        catch (ObjectDisposedException)
+        {
+            // The circuit ended.
+        }
+    }
+
+    private Task UpdateConsoleAsync() =>
+        Target is { } console ? ConsoleActions.UpdateAsync(Dialogs, Navigation, console.Id) : Task.CompletedTask;
 
     /// <summary>
     /// A warning link on the overview card ends in #boot-settings or #updates. The browser scrolls there, but the
@@ -567,6 +611,12 @@ else
             return;
         }
 
+        if (Provisioning.HasActiveFor(console.Id))
+        {
+            Snackbar.Add("A setup or update is running on this console.", Severity.Warning);
+            return;
+        }
+
         if (BootSettings.IsBusy(console.Store.Current, Transfers.HasActive(console.Id)))
         {
             Snackbar.Add(BootSettings.BusyMessage, Severity.Warning);
@@ -581,6 +631,13 @@ else
                     "Fix settings")
                 || !ReferenceEquals(console, Target))
             {
+                return;
+            }
+
+            using var reservation = Provisioning.TryReserve(console);
+            if (reservation is null)
+            {
+                Snackbar.Add("A setup or update is running on this console.", Severity.Warning);
                 return;
             }
 

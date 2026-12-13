@@ -9,6 +9,11 @@ using PS5LM.Companion.Core.Consoles;
 using PS5LM.Companion.Core.Inference;
 using PS5LM.Companion.Core.Models;
 using PS5LM.Companion.Core.Models.Planning;
+using PS5LM.Companion.Infrastructure.Setup;
+
+using ConsoleProvisioningService = PS5LM.Companion.Core.Setup.ConsoleProvisioningService;
+using IArtifactStore = PS5LM.Companion.Core.Setup.IArtifactStore;
+using ISetupSessionFactory = PS5LM.Companion.Core.Setup.ISetupSessionFactory;
 using PS5LM.Companion.Core.Transfers;
 using PS5LM.Companion.Infrastructure.Hub;
 using PS5LM.Companion.Infrastructure.Persistence;
@@ -54,6 +59,22 @@ public static class ServiceCollectionExtensions
         // Pinned payload and app downloads: first hash check fills setup-cache, then Recovery reuses it.
         services.AddHttpClient(ConsoleConnectorFactory.ArtifactClient, client => client.Timeout = TimeSpan.FromMinutes(30));
 
+        // Web-started setup and update runs: no resilience pipeline, so Payload Manager uploads can take as long as the CLI allows.
+        services.AddHttpClient(SetupSessionFactory.PayloadManagerClient, client =>
+        {
+            client.Timeout = TimeSpan.FromMinutes(10);
+            client.MaxResponseContentBufferSize = 16 * 1024 * 1024;
+        });
+        services.AddHttpClient(SetupSessionFactory.ProbeClient, client => client.Timeout = TimeSpan.FromSeconds(5));
+        services.AddSingleton<IArtifactStore>(sp =>
+        {
+            var dataDirectory = sp.GetRequiredService<IConfiguration>()["Companion:DataDirectory"] ?? "data";
+            return new HttpArtifactStore(
+                sp.GetRequiredService<IHttpClientFactory>().CreateClient(ConsoleConnectorFactory.ArtifactClient),
+                Path.Combine(dataDirectory, "setup-cache"));
+        });
+        services.AddSingleton<ISetupSessionFactory, SetupSessionFactory>();
+        services.AddSingleton<ConsoleProvisioningService>();
         services.AddSingleton<IConsoleConnectorFactory, ConsoleConnectorFactory>();
         services.AddSingleton<IConsoleProbe, ConsoleConnectionProbe>();
         services.AddSingleton<IHostNameResolver, DnsHostNameResolver>();

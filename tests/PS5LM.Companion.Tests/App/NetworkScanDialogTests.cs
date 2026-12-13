@@ -26,6 +26,7 @@ public sealed class NetworkScanDialogTests : BunitContext, IAsyncLifetime
         Services.AddSingleton<IConsoleProbe, UnusedProbe>();
         var transfers = new TransferService(new FakeHub(), _registry, new MemoryTransferStore(), new TransferOptions(), TimeProvider.System);
         Services.AddSingleton(transfers);
+        Services.AddSingleton(ProvisioningFixtures.Idle(_registry, transfers));
         Services.AddSingleton(new ConsoleSettingsService(_registry, transfers, new HybridInferencePools(new InferenceOptions(), _registry)));
     }
 

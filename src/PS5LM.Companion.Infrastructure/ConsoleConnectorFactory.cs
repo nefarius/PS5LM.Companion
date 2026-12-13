@@ -17,7 +17,7 @@ namespace PS5LM.Companion.Infrastructure;
 /// Builds the FTP, HTTP and TCP clients for one console. The pooled <see cref="HttpClient"/> pipelines (with their
 /// timeouts) are shared, and only the base address differs per console.
 /// </summary>
-public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILoggerFactory loggers, IConfiguration configuration, TimeProvider time) : IConsoleConnectorFactory
+public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILoggerFactory loggers, IConfiguration configuration, TimeProvider time, IArtifactStore? sharedArtifacts = null) : IConsoleConnectorFactory
 {
     public const string ArtifactClient = "artifacts";
 
@@ -73,6 +73,11 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
 
     private IArtifactStore Artifacts()
     {
+        if (sharedArtifacts is not null)
+        {
+            return sharedArtifacts;
+        }
+
         var dataDirectory = configuration["Companion:DataDirectory"] ?? "data";
         return new HttpArtifactStore(httpClients.CreateClient(ArtifactClient), Path.Combine(dataDirectory, "setup-cache"));
     }

@@ -5,6 +5,7 @@
 @inject IDialogService Dialogs
 @inject ISnackbar Snackbar
 @inject NavigationManager Navigation
+@inject PS5LM.Companion.Core.Setup.ConsoleProvisioningService Provisioning
 
 <AppPageTitle Page="Consoles" />
 
@@ -12,6 +13,8 @@
     <MudText Typo="Typo.h4" HtmlTag="h1">Consoles</MudText>
     <MudSpacer />
     <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Wifi" OnClick="ScanAsync">Scan network</MudButton>
+    <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Build" OnClick="SetupAsync">Set up fresh console</MudButton>
+    <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.SystemUpdateAlt" OnClick="UpdateAllAsync" Disabled="@(Registry.All.Count == 0)">Update all</MudButton>
     <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddAsync">Add console</MudButton>
 </MudStack>
 
@@ -44,6 +47,7 @@ else
             <MudTd DataLabel="Defined by">@DefinedBy(context)</MudTd>
             <MudTd>
                 <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@(() => TestAsync(context))">Test</MudButton>
+                <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@(() => UpdateAsync(context))">Update</MudButton>
                 @if (context.Source == ConsoleSource.User)
                 {
                     <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@(() => EditAsync(context))">Edit</MudButton>
@@ -90,8 +94,14 @@ else
 
     private Task TestAsync(ConsoleRuntime console) => ConsoleActions.TestAsync(Dialogs, console);
 
+    private Task SetupAsync() => ConsoleActions.SetupAsync(Dialogs, Navigation);
+
+    private Task UpdateAllAsync() => ConsoleActions.UpdateAsync(Dialogs, Navigation);
+
+    private Task UpdateAsync(ConsoleRuntime console) => ConsoleActions.UpdateAsync(Dialogs, Navigation, console.Id);
+
     private Task RemoveAsync(ConsoleRuntime console) =>
-        ConsoleActions.RemoveAsync(Dialogs, Snackbar, Registry, Transfers, console);
+        ConsoleActions.RemoveAsync(Dialogs, Snackbar, Registry, Transfers, console, provisioning: Provisioning);
 
     public void Dispose() => Registry.Changed -= OnChanged;
 }
