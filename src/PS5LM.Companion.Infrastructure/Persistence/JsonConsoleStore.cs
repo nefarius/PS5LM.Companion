@@ -33,7 +33,8 @@ public sealed partial class JsonConsoleStore(string path, ILogger<JsonConsoleSto
         {
             try
             {
-                nodes = JsonNode.Parse(File.ReadAllText(path)) as JsonArray;
+                nodes = JsonNode.Parse(File.ReadAllText(path)) as JsonArray
+                        ?? throw new JsonException("The root of the console file is not an array.");
             }
             catch (JsonException ex)
             {
@@ -44,7 +45,7 @@ public sealed partial class JsonConsoleStore(string path, ILogger<JsonConsoleSto
         }
 
         var consoles = new List<StoredConsole>();
-        foreach (var node in nodes ?? [])
+        foreach (var node in nodes)
         {
             // Entries are read one by one so a single malformed one (a numeric host, say) never hides its siblings.
             Entry? entry;
@@ -153,7 +154,8 @@ public sealed partial class JsonConsoleStore(string path, ILogger<JsonConsoleSto
                 entry = null;
             }
 
-            var id = entry?.Id?.Trim().ToLowerInvariant() ?? "";
+            // The id is read from the raw node too: an entry whose settings fail to convert still names its console.
+            var id = (entry?.Id ?? RawId(node))?.Trim().ToLowerInvariant() ?? "";
             var valid = entry?.Options is not null && ConsoleSettings.Errors(id, entry.Options).Count == 0;
             if (valid || (id.Length > 0 && savedIds.Contains(id)))
             {
@@ -166,6 +168,9 @@ public sealed partial class JsonConsoleStore(string path, ILogger<JsonConsoleSto
 
         return kept;
     }
+
+    private static string? RawId(JsonNode node) =>
+        node is JsonObject obj && obj["id"] is JsonValue value && value.TryGetValue<string>(out var id) ? id : null;
 
     /// <summary>Moves a corrupt file aside. A failure here still leaves <see cref="Load"/> with an empty list.</summary>
     private void TryPreserveUnreadable()
