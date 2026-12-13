@@ -24,7 +24,7 @@ public sealed class GetAutoLoadEndpoint(IConsoleRegistry registry) : EndpointWit
             return;
         }
 
-        await Send.ResultAsync(await ApiResults.GuardAsync(async () =>
+        await Send.ResultAsync(await ApiResults.GuardAsync(Logger, HttpContext, async () =>
         {
             var read = await console.AutoLoad.GetAsync(ct);
             return read.Settings is { } settings
@@ -51,7 +51,7 @@ public sealed class SetAutoLoadEndpoint(IConsoleRegistry registry) : Endpoint<Se
             return;
         }
 
-        await Send.ResultAsync(await ApiResults.GuardAsync(async () =>
+        await Send.ResultAsync(await ApiResults.GuardAsync(Logger, HttpContext, async () =>
             ApiResults.From(await console.AutoLoad.SetAsync(req.AutoLoad, req.DefaultModel, ct))));
     }
 }

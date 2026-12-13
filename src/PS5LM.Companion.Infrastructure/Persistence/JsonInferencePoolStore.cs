@@ -103,7 +103,16 @@ public sealed partial class JsonInferencePoolStore(string path, ILogger<JsonInfe
                 .Select(pool => new Entry(pool.Alias, pool.Model, pool.Consoles.ToList(), pool.AlternateNames?.ToList()))
                 .Concat(kept)
                 .ToList();
-            AtomicFile.WriteAllText(path, JsonSerializer.Serialize(document, Json));
+            try
+            {
+                AtomicFile.WriteAllText(path, JsonSerializer.Serialize(document, Json));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                LogSaveFailed(ex, path, pools.Count);
+                throw;
+            }
+
             _withheld.Clear();
             _withheld.AddRange(kept);
         }
@@ -131,6 +140,9 @@ public sealed partial class JsonInferencePoolStore(string path, ILogger<JsonInfe
             _unsafeToSave = true;
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Could not save {Count} inference pool(s) to {Path}")]
+    private partial void LogSaveFailed(Exception exception, string path, int count);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not read {Path}; no stored inference pools were loaded")]
     private partial void LogUnreadable(Exception exception, string path);

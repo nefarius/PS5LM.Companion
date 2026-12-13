@@ -113,7 +113,7 @@ public sealed class CreateConsoleEndpoint(IConsoleRegistry registry) : Endpoint<
 
     public override async Task HandleAsync(CreateConsoleRequest request, CancellationToken ct)
     {
-        await Send.ResultAsync(await ApiResults.GuardAsync(() =>
+        await Send.ResultAsync(await ApiResults.GuardAsync(Logger, HttpContext, () =>
         {
             var result = registry.Add(request.Id ?? "", (request.Settings ?? new ConsoleSettingsBody()).ToOptions());
             return Task.FromResult(result.Status == ConsoleEditStatus.Ok
@@ -150,7 +150,7 @@ public sealed class UpdateConsoleEndpoint(IConsoleRegistry registry, TransferSer
             return;
         }
 
-        await Send.ResultAsync(await ApiResults.GuardAsync(() =>
+        await Send.ResultAsync(await ApiResults.GuardAsync(Logger, HttpContext, () =>
         {
             var result = settings.Update(id, request.ToOptions(), request.Id);
             if (result.Succeeded && result.Console is { } console && !string.Equals(console.Id, id.Trim(), StringComparison.OrdinalIgnoreCase))
@@ -181,7 +181,7 @@ public sealed class DeleteConsoleEndpoint(IConsoleRegistry registry, TransferSer
             return;
         }
 
-        await Send.ResultAsync(await ApiResults.GuardAsync(() => Task.FromResult(ConsoleEdits.Result(registry.Remove(id), registry, removed: true))));
+        await Send.ResultAsync(await ApiResults.GuardAsync(Logger, HttpContext, () => Task.FromResult(ConsoleEdits.Result(registry.Remove(id), registry, removed: true))));
     }
 }
 

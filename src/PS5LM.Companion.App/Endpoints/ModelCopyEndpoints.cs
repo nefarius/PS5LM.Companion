@@ -52,7 +52,7 @@ public sealed class CreateModelCopyEndpoint(IConsoleRegistry registry, TransferS
             return;
         }
 
-        await Send.ResultAsync(await ApiResults.GuardAsync(async () =>
+        await Send.ResultAsync(await ApiResults.GuardAsync(Logger, HttpContext, async () =>
         {
             var targets = (req.Targets ?? []).Select(target => new CopyTargetRequest(target.ConsoleId ?? string.Empty, target.TargetRoot)).ToList();
             var paths = (req.Paths ?? []).Where(path => path is not null).ToList();

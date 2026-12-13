@@ -71,7 +71,15 @@ public sealed partial class JsonConsoleStore(string path, ILogger<JsonConsoleSto
         {
             var directory = Path.GetDirectoryName(Path.GetFullPath(path))!;
             Directory.CreateDirectory(directory);
-            AtomicFile.WriteAllText(path, JsonSerializer.Serialize(consoles, Json));
+            try
+            {
+                AtomicFile.WriteAllText(path, JsonSerializer.Serialize(consoles, Json));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                LogSaveFailed(ex, path, consoles.Count);
+                throw;
+            }
         }
     }
 
@@ -93,6 +101,9 @@ public sealed partial class JsonConsoleStore(string path, ILogger<JsonConsoleSto
             LogPreserveFailed(ex, path);
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Could not save {Count} stored console(s) to {Path}")]
+    private partial void LogSaveFailed(Exception exception, string path, int count);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not read {Path}; no stored consoles were loaded")]
     private partial void LogUnreadable(Exception exception, string path);
