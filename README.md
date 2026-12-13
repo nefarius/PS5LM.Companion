@@ -322,6 +322,12 @@ Known limitations (edge cases around editing consoles and pools while requests a
 - A pool sync that is running when its target console is replaced finishes against the console it started with, not the
   replacement. The next sync of that pool uses the replacement.
 - A stored console that fails to load (a setting of the wrong type, say) stays untouched in the console file, and other consoles keep loading and saving beside it. An older build that reads the whole file at once rejects such a mixed file and loads no stored consoles, so before rolling back, fix or remove the entry the logs report as kept.
+- A rejected entry in `consoles.json` that you repair by hand while Companion is running can be overwritten by the next save from the in-memory list. Stop Companion, repair the file, then start it again.
+- If the current `consoles.json` cannot be read during a save, malformed entries that would have been retained may be dropped when the file is replaced.
+- The health probe reads `PREFERHOSTINGURLS` only from `ASPNETCORE_PREFERHOSTINGURLS` (and the other sources it documents), not from every effective configuration source, so it may probe a different listener than the host selects. A listener whose DNS name resolves to another host inside a container can also be mistaken for local health.
+- A stored console entry with both `id` and `Id` keys is matched by its first exact-case `id`, not by the deserializer's last-wins rule, so saving a console with that id may replace or keep the wrong malformed entry.
+- A pool alias of exactly 100 characters before the wildcard is accepted now but rejected by older builds on rollback, which withhold that pool.
+- A pool sync that overlaps a console rename can report a download as queued after the rename removed its queue.
 
 ## Planned MCP agent runtime
 
