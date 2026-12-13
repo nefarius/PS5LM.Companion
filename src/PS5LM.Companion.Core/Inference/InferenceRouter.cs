@@ -69,11 +69,16 @@ public sealed class InferenceLease
 }
 
 /// <summary>
-/// The router's accounting for one console, held by every lease taken on it. It follows the console through renames
-/// and is dropped when the console is removed, so an id that is reused later starts with a fresh one.
+/// The router's accounting for one console runtime, held by every lease taken on it. Slots are keyed by runtime
+/// instance, not by id: a replacement that reuses an id has its own slot, and a late removal notice only drops the
+/// slot of the runtime that was removed. A slot follows its console through a rename or replacement; when the new
+/// runtime already took a slot, the two are merged and the old one forwards to the survivor.
 /// </summary>
 internal sealed class ConsoleSlot
 {
+    /// <summary>Set once this slot was merged into another; leases that still hold it release there.</summary>
+    public ConsoleSlot? MergedInto { get; set; }
+
     public int Active { get; set; }
 
     public long LastAssigned { get; set; }
@@ -98,7 +103,7 @@ public sealed class InferenceRouter
     private readonly InferenceOptions _options;
     private readonly IInferencePoolSource? _pools;
     private readonly object _gate = new();
-    private readonly Dictionary<string, ConsoleSlot> _slots = new(StringComparer.Ordinal);
+    private readonly Dictionary<ConsoleRuntime, ConsoleSlot> _slots = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<string, Affinity> _affinity = new(StringComparer.Ordinal);
     private readonly TimeProvider _time;
     private readonly LinkedList<Waiter> _waiters = new();
@@ -148,7 +153,7 @@ public sealed class InferenceRouter
         LinkedListNode<Waiter> node;
         lock (_gate)
         {
-            if (!TryGetPool(alias, out var pool, out var resolved))
+            if (!TryGetPool(alias, out var pool, out var resolved, out var poolKey))
             {
                 return InferenceAdmission.Fail(AdmissionFailure.UnknownModel, $"The model '{requested}' is not served by this gateway.");
             }
@@ -168,7 +173,7 @@ public sealed class InferenceRouter
 
             // Dispatch() already gave every free replica to the oldest waiter that can use it, so a replica that is
             // still free is of no use to anyone queued (a self-test waiting for its own console, say).
-            if (Pick(alias, eligible, affinityKey) is ({ } picked, var outcome))
+            if (Pick(alias, poolKey, eligible, affinityKey) is ({ } picked, var outcome))
             {
                 return new InferenceAdmission(Take(picked), AdmissionFailure.None, null, alias, outcome);
             }
@@ -178,7 +183,8 @@ public sealed class InferenceRouter
                 return InferenceAdmission.Fail(AdmissionFailure.QueueFull, $"Every console serving '{alias}' is busy and the queue is full.");
             }
 
-            waiter = new Waiter(alias, onlyConsole, affinityKey, _pools?.Find(alias)?.Key);
+            // The key comes from the same resolution as the configuration that was just checked.
+            waiter = new Waiter(alias, onlyConsole, affinityKey, poolKey);
             node = _waiters.AddLast(waiter);
         }
 
@@ -251,7 +257,12 @@ public sealed class InferenceRouter
     {
         lock (_gate)
         {
-            // The slot is the one the lease took, whatever the console is called now, or whether it still exists.
+            // The slot is the one the lease took (or the one it was merged into), whatever the console is called now.
+            while (slot.MergedInto is { } survivor)
+            {
+                slot = survivor;
+            }
+
             slot.Active = Math.Max(0, slot.Active - 1);
             slot.LastReleased = _time.GetUtcNow();
             Dispatch();
@@ -262,7 +273,7 @@ public sealed class InferenceRouter
     {
         var status = console.Store.Current;
         var reason = EligibilityReason(status, pool);
-        return new ReplicaSnapshot(console.Id, status.Lifecycle, status.LoadedModel, ActiveOf(console.Id), reason is null, reason ?? "Serving the model.");
+        return new ReplicaSnapshot(console.Id, status.Lifecycle, status.LoadedModel, ActiveOf(console), reason is null, reason ?? "Serving the model.");
     }
 
     private static string? EligibilityReason(CompanionStatus status, InferencePoolOptions pool)
@@ -289,9 +300,9 @@ public sealed class InferenceRouter
     /// The console for a request: the one that served the conversation last when it has a free slot (its prompt cache is
     /// still there), else the least busy eligible console with a free slot. Runs under the lock; remembers the choice.
     /// </summary>
-    private (ConsoleRuntime? Console, AffinityOutcome Outcome) Pick(string alias, List<ConsoleRuntime> eligible, string? key)
+    private (ConsoleRuntime? Console, AffinityOutcome Outcome) Pick(string alias, Guid? poolKey, List<ConsoleRuntime> eligible, string? key)
     {
-        var free = eligible.Where(c => ActiveOf(c.Id) < _options.MaxConcurrentPerConsole).ToList();
+        var free = eligible.Where(c => ActiveOf(c) < _options.MaxConcurrentPerConsole).ToList();
         if (free.Count == 0)
         {
             return (null, AffinityOutcome.None);
@@ -305,7 +316,8 @@ public sealed class InferenceRouter
             entryKey = $"{alias}\n{key}";
             if (_affinity.TryGetValue(entryKey, out var entry))
             {
-                if (_time.GetUtcNow() - entry.LastUsed <= TimeSpan.FromMinutes(_options.AffinityMinutes))
+                if (_time.GetUtcNow() - entry.LastUsed <= TimeSpan.FromMinutes(_options.AffinityMinutes)
+                    && (entry.PoolKey is null || poolKey is null || entry.PoolKey == poolKey))
                 {
                     previous = entry.ConsoleId;
                 }
@@ -318,9 +330,9 @@ public sealed class InferenceRouter
 
         var affine = previous is null ? null : free.FirstOrDefault(c => c.Id.Equals(previous, StringComparison.OrdinalIgnoreCase));
         var picked = affine ?? free
-            .OrderBy(c => ActiveOf(c.Id))
+            .OrderBy(c => ActiveOf(c))
             .ThenBy(c => IsGenerating(c) ? 1 : 0)
-            .ThenBy(c => _slots.TryGetValue(c.Id, out var slot) ? slot.LastAssigned : 0)
+            .ThenBy(c => _slots.TryGetValue(c, out var slot) ? slot.LastAssigned : 0)
             .First();
 
         if (!tracked)
@@ -328,7 +340,7 @@ public sealed class InferenceRouter
             return (picked, AffinityOutcome.None);
         }
 
-        Remember(entryKey!, picked.Id);
+        Remember(entryKey!, picked.Id, poolKey);
         return (picked, affine is not null ? AffinityOutcome.Hit : previous is not null ? AffinityOutcome.Moved : AffinityOutcome.New);
     }
 
@@ -341,10 +353,10 @@ public sealed class InferenceRouter
         var status = console.Store.Current;
         var observedAt = status.Telemetry?.SampledAt ?? status.UpdatedAt;
         return status.Lifecycle == CompanionLifecycle.Generating
-               && (!_slots.TryGetValue(console.Id, out var slot) || slot.LastReleased is not { } released || observedAt > released);
+               && (!_slots.TryGetValue(console, out var slot) || slot.LastReleased is not { } released || observedAt > released);
     }
 
-    private void Remember(string entryKey, string consoleId)
+    private void Remember(string entryKey, string consoleId, Guid? poolKey)
     {
         var now = _time.GetUtcNow();
         if (!_affinity.ContainsKey(entryKey) && _affinity.Count >= MaxAffinityEntries)
@@ -361,17 +373,18 @@ public sealed class InferenceRouter
             }
         }
 
-        _affinity[entryKey] = new Affinity(consoleId, now);
+        _affinity[entryKey] = new Affinity(consoleId, now, poolKey);
     }
 
-    private readonly record struct Affinity(string ConsoleId, DateTimeOffset LastUsed);
+    /// <summary>One conversation's last console, with the identity of the pool that chose it (an alias can be reused by another pool).</summary>
+    private readonly record struct Affinity(string ConsoleId, DateTimeOffset LastUsed, Guid? PoolKey);
 
     private InferenceLease Take(ConsoleRuntime console)
     {
-        if (!_slots.TryGetValue(console.Id, out var slot))
+        if (!_slots.TryGetValue(console, out var slot))
         {
             slot = new ConsoleSlot();
-            _slots[console.Id] = slot;
+            _slots[console] = slot;
         }
 
         slot.Active++;
@@ -379,7 +392,7 @@ public sealed class InferenceRouter
         return new InferenceLease(this, console, slot);
     }
 
-    private int ActiveOf(string consoleId) => _slots.TryGetValue(consoleId, out var slot) ? slot.Active : 0;
+    private int ActiveOf(ConsoleRuntime console) => _slots.TryGetValue(console, out var slot) ? slot.Active : 0;
 
     /// <summary>Admits waiting requests, oldest first, while a free replica exists. Runs under the lock.</summary>
     private void Dispatch()
@@ -388,7 +401,7 @@ public sealed class InferenceRouter
         {
             var next = node.Next;
             var waiter = node.Value;
-            if (!TryGetPool(waiter.Alias, out var pool))
+            if (!TryGetWaiterPool(waiter, out var pool, out var poolKey))
             {
                 _waiters.Remove(node);
                 waiter.Completion.TrySetResult(InferenceAdmission.Fail(AdmissionFailure.UnknownModel, $"The model '{waiter.Alias}' is not served by this gateway."));
@@ -402,7 +415,7 @@ public sealed class InferenceRouter
                 _waiters.Remove(node);
                 waiter.Completion.TrySetResult(InferenceAdmission.Fail(AdmissionFailure.NoReplica, $"No console is serving '{waiter.Alias}' any more."));
             }
-            else if (Pick(waiter.Alias, eligible, waiter.AffinityKey) is ({ } picked, var outcome))
+            else if (Pick(waiter.Alias, poolKey, eligible, waiter.AffinityKey) is ({ } picked, var outcome))
             {
                 _waiters.Remove(node);
                 waiter.Completion.TrySetResult(new InferenceAdmission(Take(picked), AdmissionFailure.None, null, waiter.Alias, outcome));
@@ -412,13 +425,39 @@ public sealed class InferenceRouter
         }
     }
 
+    /// <summary>
+    /// The pool a queued request waits for. A waiter that knows its pool's identity follows that pool, even when its
+    /// alias now names another pool whose rename notice has not arrived yet; a pool that is gone fails the waiter.
+    /// </summary>
+    private bool TryGetWaiterPool(Waiter waiter, out InferencePoolOptions pool, out Guid? poolKey)
+    {
+        if (_pools is not null && waiter.PoolKey is { } key)
+        {
+            var found = _pools.All.FirstOrDefault(candidate => candidate.Key == key);
+            if (found is null)
+            {
+                pool = null!;
+                poolKey = null;
+                return false;
+            }
+
+            waiter.Alias = found.Alias;
+            pool = ToOptions(found);
+            poolKey = key;
+            return true;
+        }
+
+        return TryGetPool(waiter.Alias, out pool, out _, out poolKey);
+    }
+
     private void OnRegistryChanged(ConsoleChange change)
     {
         if (change.Kind == ConsoleChangeKind.Removed && change.Previous is { } removed)
         {
             lock (_gate)
             {
-                _slots.Remove(removed.Id);
+                // Only the removed runtime's accounting goes: a replacement that reused the id has a slot of its own.
+                _slots.Remove(removed);
                 foreach (var key in _affinity.Where(pair => string.Equals(pair.Value.ConsoleId, removed.Id, StringComparison.OrdinalIgnoreCase)).Select(pair => pair.Key).ToList())
                 {
                     _affinity.Remove(key);
@@ -431,7 +470,7 @@ public sealed class InferenceRouter
             return;
         }
 
-        if (!change.IsRename || change.Previous is null || change.Current is null)
+        if (change.Kind != ConsoleChangeKind.Replaced || change.Previous is null || change.Current is null)
         {
             return;
         }
@@ -440,19 +479,33 @@ public sealed class InferenceRouter
         var to = change.Current.Id;
         lock (_gate)
         {
-            foreach (var key in _affinity.Keys.ToList())
+            if (change.IsRename)
             {
-                var entry = _affinity[key];
-                if (string.Equals(entry.ConsoleId, from, StringComparison.OrdinalIgnoreCase))
+                foreach (var key in _affinity.Keys.ToList())
                 {
-                    _affinity[key] = entry with { ConsoleId = to };
+                    var entry = _affinity[key];
+                    if (string.Equals(entry.ConsoleId, from, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _affinity[key] = entry with { ConsoleId = to };
+                    }
                 }
             }
 
-            // Leases taken before the rename keep the slot, so it moves with the console.
-            if (_slots.Remove(from, out var slot))
+            // Leases taken before the replacement keep their slot, so it moves with the console. The new runtime may
+            // already have been admitted to (the registry publishes it before this notice): keep both sets of leases.
+            if (_slots.Remove(change.Previous, out var slot))
             {
-                _slots[to] = slot;
+                if (_slots.TryGetValue(change.Current, out var existing))
+                {
+                    existing.Active += slot.Active;
+                    existing.LastAssigned = Math.Max(existing.LastAssigned, slot.LastAssigned);
+                    existing.LastReleased = existing.LastReleased is { } a && slot.LastReleased is { } b ? (a > b ? a : b) : existing.LastReleased ?? slot.LastReleased;
+                    slot.MergedInto = existing;
+                }
+                else
+                {
+                    _slots[change.Current] = slot;
+                }
             }
 
             Dispatch();
@@ -484,16 +537,22 @@ public sealed class InferenceRouter
     {
         lock (_gate)
         {
+            // Only the requests and conversations of the pool that was renamed follow it. A pool created under the old
+            // alias since is another pool, and what it earned stays under that alias.
+            var renamed = _pools?.Find(to)?.Key;
             var prefix = from + "\n";
             foreach (var key in _affinity.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList())
             {
                 var entry = _affinity[key];
+                if (renamed is not null && entry.PoolKey is not null && entry.PoolKey != renamed)
+                {
+                    continue;
+                }
+
                 _affinity.Remove(key);
                 _affinity[to + "\n" + key[prefix.Length..]] = entry;
             }
 
-            // Only the requests of the pool that was renamed follow it. A pool created under the old alias since is another pool.
-            var renamed = _pools?.Find(to)?.Key;
             foreach (var waiter in _waiters.Where(w => string.Equals(w.Alias, from, StringComparison.OrdinalIgnoreCase) && (renamed is null || w.PoolKey is null || w.PoolKey == renamed)))
             {
                 waiter.Alias = to;
@@ -501,11 +560,13 @@ public sealed class InferenceRouter
         }
     }
 
-    private bool TryGetPool(string alias, out InferencePoolOptions pool) => TryGetPool(alias, out pool, out _);
+    private bool TryGetPool(string alias, out InferencePoolOptions pool) => TryGetPool(alias, out pool, out _, out _);
 
-    private bool TryGetPool(string alias, out InferencePoolOptions pool, out string resolved)
+    /// <summary>Resolves <paramref name="alias"/> once: the configuration, the alias it resolved to and the pool's identity all describe the same pool.</summary>
+    private bool TryGetPool(string alias, out InferencePoolOptions pool, out string resolved, out Guid? poolKey)
     {
         resolved = alias;
+        poolKey = null;
         if (_pools is null)
         {
             var names = new InferencePoolNames(_options.Pools.Select(p => (p.Key, (IReadOnlyList<string>)p.Value.AlternateNames)));
@@ -526,11 +587,14 @@ public sealed class InferenceRouter
             return false;
         }
 
-        pool = new InferencePoolOptions { Model = found.Model, Consoles = found.Consoles.ToList(), AlternateNames = found.Names.ToList() };
+        pool = ToOptions(found);
         resolved = found.Alias;
+        poolKey = found.Key;
         return true;
     }
 
+    private static InferencePoolOptions ToOptions(InferencePool found) =>
+        new() { Model = found.Model, Consoles = found.Consoles.ToList(), AlternateNames = found.Names.ToList() };
     private IEnumerable<(string Key, InferencePoolOptions Value, InferencePoolOrigin Origin)> PoolPairs()
     {
         if (_pools is null)
