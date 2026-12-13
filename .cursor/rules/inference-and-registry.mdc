@@ -1,0 +1,21 @@
+---
+description: Concurrency, identity, and lifecycle invariants for the inference router and console registry
+globs:
+  - src/PS5LM.Companion.Core/Inference/**/*.cs
+  - src/PS5LM.Companion.Core/Consoles/**/*.cs
+  - src/PS5LM.Companion.App/Inference/**/*.cs
+  - tests/PS5LM.Companion.Tests/Core/Inference*.cs
+alwaysApply: false
+---
+
+# Inference gateway and console lifecycle
+
+Console IDs and pool aliases are mutable at runtime. Consoles can be renamed, removed, and re-added under the same ID while streams or syncs are in flight.
+
+- Key active-request slots by `ConsoleRuntime` instance, never by console ID string.
+- Key conversation affinity by the stable pool `Key`; fall back to the pool alias only for static pools without a key.
+- Capture the `ConsoleSlot` inside each `InferenceLease` and release that captured slot directly, so releasing an old lease after a rename or ID reuse cannot corrupt a replacement console's count.
+- Carry retiring/predecessor slot accounting across ID reuse and rename before admitting new work, so `MaxConcurrentPerConsole` holds even before a delayed `Removed` notification arrives.
+- Emit `ConsoleRegistry.Changed` in commit order under a dedicated notification lock so subscribers never observe a stale removal after a replacement or rename.
+- Re-check state after awaiting any gate or lock (e.g. command gates, pool locks); check for a replacement console under the pool lock before pruning removed memberships.
+- When an edge-case interleaving is intentionally accepted rather than redesigned, document it concisely in `README.md` under "Known limitations".
