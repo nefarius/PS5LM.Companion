@@ -10,7 +10,7 @@ public sealed class ConsoleProvisioningServiceTests
 {
     private sealed class Fixture : IDisposable
     {
-        public Fixture(ConsolesOptions? options = null)
+        public Fixture(ConsolesOptions? options = null, Action<ProvisioningLogLevel, string, Exception?>? log = null)
         {
             Harness = SetupHarness.Fresh();
             Registry = new ConsoleRegistry(options ?? new ConsolesOptions(), new FakeConnectorFactory(), TimeProvider.System);
@@ -22,13 +22,13 @@ public sealed class ConsoleProvisioningServiceTests
                 transfers,
                 TimeProvider.System,
                 Harness.Manifest,
-                (level, message, exception) =>
+                log ?? ((level, message, exception) =>
                 {
                     lock (Logs)
                     {
                         Logs.Add((level, message, exception));
                     }
-                })
+                }))
             {
                 WaitOverride = TimeSpan.FromMilliseconds(2),
             };
@@ -247,6 +247,23 @@ public sealed class ConsoleProvisioningServiceTests
         using var f = new Fixture();
 
         Assert.False(f.Service.Cancel("nope"));
+    }
+
+    [Fact]
+    public async Task Throwing_logger_does_not_leave_job_reserved()
+    {
+        using var f = new Fixture(
+            new ConsolesOptions
+            {
+                Consoles = { ["den"] = new PS5Options { Host = "ps5.test" } },
+            },
+            (_, _, _) => throw new InvalidOperationException("logger down"));
+
+        var start = f.Service.StartUpdate("den", new ConsoleUpdateRequest { CheckOnly = true });
+        Assert.Equal(ProvisioningStartStatus.Started, start.Status);
+        var job = await f.FinishedAsync(start.JobId!);
+        Assert.False(job.IsActive);
+        Assert.False(f.Service.HasActiveFor("den"));
     }
 
     [Fact]

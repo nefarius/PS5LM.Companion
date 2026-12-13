@@ -655,8 +655,22 @@ public sealed class ConsoleProvisioningService : IDisposable
         }
     }
 
-    private void Log(ProvisioningLogLevel level, string message, Exception? exception = null) =>
-        _log?.Invoke(level, message, exception);
+    private void Log(ProvisioningLogLevel level, string message, Exception? exception = null)
+    {
+        if (_log is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _log(level, message, exception);
+        }
+        catch
+        {
+            // Diagnostics must not affect job lifecycle, reservations, or API responses.
+        }
+    }
 
     private static bool IsExpected(Exception ex) =>
         ex is IOException or HttpRequestException or InvalidDataException or InvalidOperationException
