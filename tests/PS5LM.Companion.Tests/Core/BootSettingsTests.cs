@@ -190,6 +190,68 @@ public sealed class BootSettingsTests
     }
 
     [Fact]
+    public async Task An_unverified_onionhen_reads_config_once_and_preserves_autoload_when_ftp_drops_after_it()
+    {
+        using var harness = await PreparedAsync();
+        var onion = harness.Stored.Single(item => item.FileName == "onionhen.elf");
+        harness.Stored.Remove(onion);
+        harness.Stored.Add(onion with { Slot = "local/onionhen", Path = null });
+        harness.Files.AddFile(ConfigPath, "[kstuff]\nautoload = true\n");
+        harness.Files.ReadCounts.Clear();
+
+        var decision = await BootSettings.ApplyKstuffAsync(
+            harness.Manifest,
+            Resolved(harness),
+            Services(harness),
+            2121,
+            new OnionConfigSession(),
+            (_, _, _) => { },
+            CancellationToken.None,
+            OnionHenKstuffMode.Unverified);
+
+        Assert.Equal(KstuffAutoload.Include, decision);
+        Assert.Equal(1, harness.Files.ReadCounts[ConfigPath]);
+    }
+
+    [Fact]
+    public async Task An_unverified_onionhen_preserves_autoload_when_ftp_is_closed()
+    {
+        using var harness = await PreparedAsync();
+        harness.Ports.Remove(2121);
+
+        var decision = await BootSettings.ApplyKstuffAsync(
+            harness.Manifest,
+            Resolved(harness),
+            Services(harness),
+            2121,
+            new OnionConfigSession(),
+            (_, _, _) => { },
+            CancellationToken.None,
+            OnionHenKstuffMode.Unverified);
+
+        Assert.Equal(KstuffAutoload.Preserve, decision);
+    }
+
+    [Fact]
+    public async Task An_unverified_onionhen_preserves_autoload_when_config_cannot_be_read()
+    {
+        using var harness = await PreparedAsync();
+        harness.Files.Unreadable.Add(ConfigPath);
+
+        var decision = await BootSettings.ApplyKstuffAsync(
+            harness.Manifest,
+            Resolved(harness),
+            Services(harness),
+            2121,
+            new OnionConfigSession(),
+            (_, _, _) => { },
+            CancellationToken.None,
+            OnionHenKstuffMode.Unverified);
+
+        Assert.Equal(KstuffAutoload.Preserve, decision);
+    }
+
+    [Fact]
     public async Task An_unprepared_console_has_no_findings()
     {
         using var harness = new SetupHarness();
