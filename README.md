@@ -316,6 +316,11 @@ Known limitations (edge cases around editing consoles and pools while requests a
   until that console exists. Removing a member console updates the pools the gateway holds, but a withheld entry is only
   rewritten by the next pool edit, and if saving the pool file fails after a console removal the stored pool still names
   the removed console until the next successful pool save. Re-save the pool in the dashboard to repair it.
+- Removing a console that was just renamed or replaced runs after the replacement already exists. A removal that arrives
+  late (a delayed or retried request) can still take the replacement's pool membership with it, and delete a pool whose
+  only member it was. Re-add the console and re-create the pool if that happens.
+- A pool sync that is running when its target console is replaced finishes against the console it started with, not the
+  replacement. The next sync of that pool uses the replacement.
 
 ## Planned MCP agent runtime
 
