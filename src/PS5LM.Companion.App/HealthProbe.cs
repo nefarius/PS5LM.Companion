@@ -7,9 +7,13 @@ internal static class HealthProbe
 
     public static async Task<int> RunAsync()
     {
+        var urls = PreferredUrls(Environment.GetEnvironmentVariable("URLS"), Environment.GetEnvironmentVariable("ASPNETCORE_URLS"));
         var first = ResolveBaseUrl(
-            PreferredUrls(Environment.GetEnvironmentVariable("URLS"), Environment.GetEnvironmentVariable("ASPNETCORE_URLS")),
-            PreferredHttpPorts(Environment.GetEnvironmentVariable("HTTP_PORTS"), Environment.GetEnvironmentVariable("ASPNETCORE_HTTP_PORTS")));
+            ConfiguredEndpointUrls(EnvironmentVariables()) ?? urls,
+            PreferredHttpPorts(
+                Environment.GetEnvironmentVariable("HTTP_PORTS"),
+                Environment.GetEnvironmentVariable("DOTNET_HTTP_PORTS"),
+                Environment.GetEnvironmentVariable("ASPNETCORE_HTTP_PORTS")));
 
         try
         {
@@ -27,9 +31,36 @@ internal static class HealthProbe
     internal static string? PreferredUrls(string? urls, string? aspNetCoreUrls) =>
         string.IsNullOrWhiteSpace(urls) ? aspNetCoreUrls : urls;
 
-    /// <summary>Kestrel gives the unprefixed <c>HTTP_PORTS</c> priority over <c>ASPNETCORE_HTTP_PORTS</c>.</summary>
-    internal static string? PreferredHttpPorts(string? unprefixed, string? prefixed) =>
-        string.IsNullOrWhiteSpace(unprefixed) ? prefixed : unprefixed;
+    /// <summary>
+    /// Kestrel gives the unprefixed <c>HTTP_PORTS</c> priority over <c>DOTNET_HTTP_PORTS</c>, which takes priority over
+    /// <c>ASPNETCORE_HTTP_PORTS</c>. Pass the values in that order.
+    /// </summary>
+    internal static string? PreferredHttpPorts(params string?[] inPriorityOrder) =>
+        inPriorityOrder.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+
+    /// <summary>
+    /// The <c>Url</c> of every endpoint set through <c>Kestrel__Endpoints__{name}__Url</c>, in name order, joined by <c>;</c>.
+    /// Kestrel listens on these instead of <c>URLS</c> when any is configured. Null when none is.
+    /// </summary>
+    internal static string? ConfiguredEndpointUrls(IEnumerable<KeyValuePair<string, string?>> environment)
+    {
+        const string Prefix = "Kestrel__Endpoints__";
+        const string Suffix = "__Url";
+        var urls = environment
+            .Where(pair => pair.Key.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)
+                           && pair.Key.EndsWith(Suffix, StringComparison.OrdinalIgnoreCase)
+                           && pair.Key.Length > Prefix.Length + Suffix.Length
+                           && !string.IsNullOrWhiteSpace(pair.Value))
+            .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(pair => pair.Value!.Trim())
+            .ToList();
+        return urls.Count == 0 ? null : string.Join(';', urls);
+    }
+
+    private static IEnumerable<KeyValuePair<string, string?>> EnvironmentVariables() =>
+        Environment.GetEnvironmentVariables()
+            .Cast<System.Collections.DictionaryEntry>()
+            .Select(entry => new KeyValuePair<string, string?>((string)entry.Key, entry.Value as string));
 
     /// <summary>
     /// The address the container's own listener answers on: the first of <c>URLS</c> (else <c>ASPNETCORE_URLS</c>), else the first of the
@@ -51,6 +82,17 @@ internal static class HealthProbe
             .Replace("[::]", "localhost", StringComparison.Ordinal)
             .Replace("+", "localhost", StringComparison.Ordinal)
             .Replace("*", "localhost", StringComparison.Ordinal);
-        return Uri.TryCreate(resolved, UriKind.Absolute, out _) ? resolved : DefaultUrl;
+        if (!Uri.TryCreate(resolved, UriKind.Absolute, out var uri))
+        {
+            return DefaultUrl;
+        }
+
+        // A host name other than localhost binds Kestrel to every interface, so the name itself may not resolve here.
+        if (!uri.IsLoopback && uri.HostNameType == UriHostNameType.Dns)
+        {
+            return new UriBuilder(uri) { Host = "localhost" }.Uri.GetLeftPart(UriPartial.Authority);
+        }
+
+        return resolved;
     }
 }

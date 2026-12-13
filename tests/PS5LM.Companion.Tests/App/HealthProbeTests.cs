@@ -16,6 +16,9 @@ public sealed class HealthProbeTests
     [InlineData("http://[::]:8082", null, "http://localhost:8082")]
     [InlineData("http://0.0.0.0:8083", null, "http://localhost:8083")]
     [InlineData("http://192.168.1.5:8084", null, "http://192.168.1.5:8084")]
+    [InlineData("http://dashboard.invalid:8085", null, "http://localhost:8085")]
+    [InlineData("https://companion.lan:8443/", null, "https://localhost:8443")]
+    [InlineData("http://localhost:8086", null, "http://localhost:8086")]
     public void The_probe_address_follows_the_listener_configuration(string? urls, string? ports, string expected) =>
         Assert.Equal(expected, HealthProbe.ResolveBaseUrl(urls, ports));
 
@@ -43,4 +46,28 @@ public sealed class HealthProbeTests
     [InlineData(null, null, null)]
     public void The_unprefixed_http_ports_win_over_the_aspnetcore_prefixed_ones(string? unprefixed, string? prefixed, string? expected) =>
         Assert.Equal(expected, HealthProbe.PreferredHttpPorts(unprefixed, prefixed));
+
+    [Theory]
+    [InlineData("8080", "8081", "9000", "8080")]
+    [InlineData(null, "8081", "9000", "8081")]
+    [InlineData("", "  ", "9000", "9000")]
+    [InlineData(null, null, null, null)]
+    public void The_dotnet_prefixed_http_ports_sit_between_the_other_two(string? unprefixed, string? dotnet, string? aspNetCore, string? expected) =>
+        Assert.Equal(expected, HealthProbe.PreferredHttpPorts(unprefixed, dotnet, aspNetCore));
+
+    [Fact]
+    public void Configured_kestrel_endpoints_are_read_in_name_order()
+    {
+        var environment = new Dictionary<string, string?>
+        {
+            ["Kestrel__Endpoints__Http__Url"] = "http://+:8080",
+            ["KESTREL__ENDPOINTS__Admin__URL"] = " http://localhost:9090 ",
+            ["Kestrel__Endpoints__Blank__Url"] = " ",
+            ["Kestrel__Endpoints__Http__Protocols"] = "Http1",
+            ["URLS"] = "http://+:9001",
+        };
+
+        Assert.Equal("http://localhost:9090;http://+:8080", HealthProbe.ConfiguredEndpointUrls(environment));
+        Assert.Null(HealthProbe.ConfiguredEndpointUrls(new Dictionary<string, string?> { ["URLS"] = "http://+:9001" }));
+    }
 }

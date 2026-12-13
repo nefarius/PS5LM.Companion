@@ -224,13 +224,6 @@ public sealed class HybridInferencePools : IInferencePoolSource
     {
         if (change.Kind == ConsoleChangeKind.Removed && change.Previous is { } removed)
         {
-            // The registry frees the id before it publishes the removal. When another console already took it, the
-            // memberships under that id are the replacement's to keep.
-            if (_consoles.Find(removed.Id) is not null)
-            {
-                return;
-            }
-
             OnConsoleRemoved(removed.Id);
             return;
         }
@@ -302,6 +295,14 @@ public sealed class HybridInferencePools : IInferencePoolSource
     {
         lock (_gate)
         {
+            // The registry frees the id before it publishes the removal. When another console took it since, the
+            // memberships under that id are the replacement's to keep. Checked under the lock that pool edits validate
+            // under: a pool saved with the replacement cannot slip in between this check and the cleanup.
+            if (_consoles.Find(id) is not null)
+            {
+                return;
+            }
+
             var poolsChanged = false;
             var next = new List<InferencePool>(_state.All.Count);
             foreach (var pool in _state.All)
