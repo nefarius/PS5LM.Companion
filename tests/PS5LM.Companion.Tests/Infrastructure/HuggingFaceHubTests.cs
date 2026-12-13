@@ -223,6 +223,40 @@ public sealed class HuggingFaceHubTests : IDisposable
     }
 
     [Fact]
+    public async Task A_restart_answered_with_another_offset_fails_instead_of_truncating_the_file()
+    {
+        var path = Path.Combine(_dir, "m.gguf");
+        await File.WriteAllBytesAsync(path, FakeHub.Content[..2000]);
+        var handler = new StubHandler(_ => Partial(1000));
+
+        await Assert.ThrowsAsync<IOException>(() => Hub(handler).DownloadAsync("a/b", "m.gguf", path, null, CancellationToken.None));
+
+        Assert.Equal(FakeHub.Content[..2000], await File.ReadAllBytesAsync(path));
+    }
+
+    [Fact]
+    public async Task A_restart_after_a_416_answered_with_another_offset_fails_instead_of_truncating_the_file()
+    {
+        var path = Path.Combine(_dir, "m.gguf");
+        await File.WriteAllBytesAsync(path, [.. FakeHub.Content, 1, 2, 3]);
+        var handler = new StubHandler(request =>
+        {
+            if (request.Headers.Range is { } range && range.Ranges.Single().From > 0)
+            {
+                var refused = new HttpResponseMessage(HttpStatusCode.RequestedRangeNotSatisfiable) { Content = new ByteArrayContent([]) };
+                refused.Content.Headers.ContentRange = new ContentRangeHeaderValue(FakeHub.Content.Length);
+                return refused;
+            }
+
+            return Partial(1000);
+        });
+
+        await Assert.ThrowsAsync<IOException>(() => Hub(handler).DownloadAsync("a/b", "m.gguf", path, null, CancellationToken.None));
+
+        Assert.Equal([.. FakeHub.Content, 1, 2, 3], await File.ReadAllBytesAsync(path));
+    }
+
+    [Fact]
     public async Task A_local_file_longer_than_the_remote_one_is_restarted_after_a_416()
     {
         var path = Path.Combine(_dir, "m.gguf");

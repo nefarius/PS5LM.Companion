@@ -65,7 +65,7 @@ public sealed class HubFitService
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var loadable = files.Where(file => file.IsLoadableModel).ToList();
-        var weightByFile = new Dictionary<string, SplitWeight>(loadable.Count, StringComparer.OrdinalIgnoreCase);
+        var weightByFile = new Dictionary<string, SplitWeight>(loadable.Count, StringComparer.Ordinal);
         foreach (var candidate in loadable)
         {
             if (!SplitGguf.IsLaterPart(candidate.Name))

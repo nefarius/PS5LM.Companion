@@ -135,6 +135,34 @@ public sealed class ModelPlanningTests
     }
 
     [Fact]
+    public async Task A_huge_sliding_window_does_not_wrap_the_window_arithmetic()
+    {
+        var header = new GgufBuilder()
+            .Kv("general.architecture", "spark2_5")
+            .Kv("spark2_5.block_count", 8u)
+            .Kv("spark2_5.attention.head_count", 16u)
+            .Kv("spark2_5.attention.head_count_kv", 4u)
+            .Kv("spark2_5.embedding_length", 2560u)
+            .Kv("spark2_5.attention.key_length", 256u)
+            .Kv("spark2_5.attention.value_length", 256u)
+            .Kv("spark2_5.context_length", 65536u)
+            .Kv("spark2_5.attention.sliding_window", 512u)
+            .Kv("spark2_5.attention.sliding_window_pattern", new[] { false, true, true, true, true, true, true, true });
+        var info = await Read("swa.gguf", 1L << 30, header);
+        Assert.True(info.Ok);
+
+        // A window of uint.MaxValue plus the batch wraps in 32 bits and would shrink the sliding cache to 256 tokens.
+        var huge = info with { SlidingWindow = uint.MaxValue };
+        var reference = info with { SlidingWindow = 1u << 20 };
+
+        var fits = ModelPlanner.Plan(huge, 100, ubatch: 64);
+        Assert.Equal(ModelPlanner.Plan(reference, 100, ubatch: 64).TotalGib, fits.TotalGib);
+
+        var tight = ModelPlanner.Plan(huge, 0.5, ubatch: 64);
+        Assert.False(tight.Fits);
+        Assert.Equal(ModelPlanner.Plan(reference, 0.5, ubatch: 64).TotalGib, tight.TotalGib);
+    }
+    [Fact]
     public async Task Qwen3_8_27b_at_the_calibrated_budget_gets_64k_with_a_q4_0_cache()
     {
         // 16 of 64 layers keep a KV cache, 4 heads of 256, and a recurrent state in the measured range.
