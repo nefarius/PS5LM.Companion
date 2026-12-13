@@ -464,11 +464,12 @@ public sealed class ConsoleProvisioningService : IDisposable
             {
                 _jobs.Remove(old);
             }
+
+            Log(
+                outcome == ProvisioningState.Failed ? ProvisioningLogLevel.Warning : ProvisioningLogLevel.Information,
+                $"Provisioning job {job.Id} ({job.Kind}) finished with state {outcome}: {job.Title}.");
         }
 
-        Log(
-            outcome == ProvisioningState.Failed ? ProvisioningLogLevel.Warning : ProvisioningLogLevel.Information,
-            $"Provisioning job {job.Id} ({job.Kind}) finished with state {outcome}: {job.Title}.");
         Raise();
     }
 

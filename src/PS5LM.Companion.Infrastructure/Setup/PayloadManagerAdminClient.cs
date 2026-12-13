@@ -20,6 +20,20 @@ public sealed class PayloadManagerAdminClient(HttpClient http, ILogger<PayloadMa
 {
     private const string Marker = "X-PLDMGR-Request";
 
+    private string BaseAddressForLog => DescribeBaseAddress(http.BaseAddress);
+
+    /// <summary>Scheme, host, port, and path only — excludes URI user-info from diagnostics.</summary>
+    private static string DescribeBaseAddress(Uri? address)
+    {
+        if (address is null)
+        {
+            return "(none)";
+        }
+
+        var port = address.IsDefaultPort ? string.Empty : $":{address.Port}";
+        return $"{address.Scheme}://{address.Host}{port}{address.AbsolutePath}";
+    }
+
     public async Task<string?> GetVersionAsync(CancellationToken cancellationToken)
     {
         try
@@ -27,7 +41,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http, ILogger<PayloadMa
             using var response = await http.GetAsync("version", cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
-                logger?.LogDebug("Payload Manager {BaseAddress} /version returned HTTP {StatusCode}", http.BaseAddress, (int)response.StatusCode);
+                logger?.LogDebug("Payload Manager {BaseAddress} /version returned HTTP {StatusCode}", BaseAddressForLog, (int)response.StatusCode);
                 return null;
             }
 
@@ -36,7 +50,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http, ILogger<PayloadMa
         }
         catch (Exception ex) when (IsTransportFailure(ex, cancellationToken))
         {
-            logger?.LogDebug(ex, "Payload Manager {BaseAddress} /version probe did not answer", http.BaseAddress);
+            logger?.LogDebug(ex, "Payload Manager {BaseAddress} /version probe did not answer", BaseAddressForLog);
             return null;
         }
     }
@@ -55,7 +69,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http, ILogger<PayloadMa
         if (!response.IsSuccessStatusCode)
         {
             var body = Snippet(await response.Content.ReadAsStringAsync(cancellationToken));
-            logger?.LogWarning("Payload Manager {BaseAddress} /list_payloads failed with HTTP {StatusCode}: {Body}", http.BaseAddress, (int)response.StatusCode, body);
+            logger?.LogWarning("Payload Manager {BaseAddress} /list_payloads failed with HTTP {StatusCode}: {Body}", BaseAddressForLog, (int)response.StatusCode, body);
         }
 
         response.EnsureSuccessStatusCode();
@@ -99,7 +113,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http, ILogger<PayloadMa
             var body = Snippet(await response.Content.ReadAsStringAsync(cancellationToken));
             logger?.LogWarning(
                 "Payload Manager {BaseAddress} refused upload of {FileName} with HTTP {StatusCode}: {Body}",
-                http.BaseAddress,
+                BaseAddressForLog,
                 fileName,
                 (int)response.StatusCode,
                 body);
@@ -127,7 +141,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http, ILogger<PayloadMa
             {
                 logger?.LogWarning(
                     "Payload Manager {BaseAddress} failed to launch {Target} with HTTP {StatusCode}: {Body}",
-                    http.BaseAddress,
+                    BaseAddressForLog,
                     target,
                     (int)response.StatusCode,
                     Snippet(body));
@@ -139,7 +153,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http, ILogger<PayloadMa
         }
         catch (Exception ex) when (IsTransportFailure(ex, cancellationToken))
         {
-            logger?.LogWarning(ex, "Payload Manager {BaseAddress} did not answer while launching {Target}", http.BaseAddress, target);
+            logger?.LogWarning(ex, "Payload Manager {BaseAddress} did not answer while launching {Target}", BaseAddressForLog, target);
             return new PayloadLaunchResult(false, null, $"Payload Manager did not answer: {ex.Message}");
         }
     }
@@ -158,7 +172,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http, ILogger<PayloadMa
             using var response = await http.GetAsync("processes_list", cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
-                logger?.LogWarning("Payload Manager {BaseAddress} /processes_list returned HTTP {StatusCode}", http.BaseAddress, (int)response.StatusCode);
+                logger?.LogWarning("Payload Manager {BaseAddress} /processes_list returned HTTP {StatusCode}", BaseAddressForLog, (int)response.StatusCode);
                 return null;
             }
 
@@ -176,7 +190,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http, ILogger<PayloadMa
         }
         catch (Exception ex) when (IsTransportFailure(ex, cancellationToken, includeJson: true))
         {
-            logger?.LogWarning(ex, "Payload Manager {BaseAddress} /processes_list request failed", http.BaseAddress);
+            logger?.LogWarning(ex, "Payload Manager {BaseAddress} /processes_list request failed", BaseAddressForLog);
             return null;
         }
     }
@@ -188,7 +202,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http, ILogger<PayloadMa
             using var response = await http.GetAsync("processes_list", cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
-                logger?.LogWarning("Payload Manager {BaseAddress} /processes_list returned HTTP {StatusCode}", http.BaseAddress, (int)response.StatusCode);
+                logger?.LogWarning("Payload Manager {BaseAddress} /processes_list returned HTTP {StatusCode}", BaseAddressForLog, (int)response.StatusCode);
                 return null;
             }
 
@@ -213,7 +227,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http, ILogger<PayloadMa
         }
         catch (Exception ex) when (IsTransportFailure(ex, cancellationToken, includeJson: true))
         {
-            logger?.LogWarning(ex, "Payload Manager {BaseAddress} /processes_list request failed", http.BaseAddress);
+            logger?.LogWarning(ex, "Payload Manager {BaseAddress} /processes_list request failed", BaseAddressForLog);
             return null;
         }
     }
@@ -227,14 +241,14 @@ public sealed class PayloadManagerAdminClient(HttpClient http, ILogger<PayloadMa
             using var response = await http.SendAsync(request, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
-                logger?.LogWarning("Payload Manager {BaseAddress} /process_kill?pid={Pid} returned HTTP {StatusCode}", http.BaseAddress, pid, (int)response.StatusCode);
+                logger?.LogWarning("Payload Manager {BaseAddress} /process_kill?pid={Pid} returned HTTP {StatusCode}", BaseAddressForLog, pid, (int)response.StatusCode);
             }
 
             return response.IsSuccessStatusCode;
         }
         catch (Exception ex) when (IsTransportFailure(ex, cancellationToken))
         {
-            logger?.LogWarning(ex, "Payload Manager {BaseAddress} /process_kill?pid={Pid} request failed", http.BaseAddress, pid);
+            logger?.LogWarning(ex, "Payload Manager {BaseAddress} /process_kill?pid={Pid} request failed", BaseAddressForLog, pid);
             return false;
         }
     }
@@ -246,7 +260,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http, ILogger<PayloadMa
             using var response = await http.GetAsync("get_config", cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
-                logger?.LogWarning("Payload Manager {BaseAddress} /get_config returned HTTP {StatusCode}", http.BaseAddress, (int)response.StatusCode);
+                logger?.LogWarning("Payload Manager {BaseAddress} /get_config returned HTTP {StatusCode}", BaseAddressForLog, (int)response.StatusCode);
                 return null;
             }
 
@@ -259,7 +273,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http, ILogger<PayloadMa
         }
         catch (Exception ex) when (IsTransportFailure(ex, cancellationToken, includeJson: true))
         {
-            logger?.LogWarning(ex, "Payload Manager {BaseAddress} /get_config request failed", http.BaseAddress);
+            logger?.LogWarning(ex, "Payload Manager {BaseAddress} /get_config request failed", BaseAddressForLog);
             return null;
         }
     }
@@ -271,7 +285,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http, ILogger<PayloadMa
             using var response = await http.GetAsync("autoload_status", cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
-                logger?.LogDebug("Payload Manager {BaseAddress} /autoload_status returned HTTP {StatusCode}", http.BaseAddress, (int)response.StatusCode);
+                logger?.LogDebug("Payload Manager {BaseAddress} /autoload_status returned HTTP {StatusCode}", BaseAddressForLog, (int)response.StatusCode);
                 return null;
             }
 
@@ -297,7 +311,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http, ILogger<PayloadMa
         }
         catch (Exception ex) when (IsTransportFailure(ex, cancellationToken, includeJson: true))
         {
-            logger?.LogDebug(ex, "Payload Manager {BaseAddress} /autoload_status request failed", http.BaseAddress);
+            logger?.LogDebug(ex, "Payload Manager {BaseAddress} /autoload_status request failed", BaseAddressForLog);
             return null;
         }
     }
@@ -320,7 +334,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http, ILogger<PayloadMa
             var body = Snippet(await response.Content.ReadAsStringAsync(cancellationToken));
             logger?.LogWarning(
                 "Payload Manager {BaseAddress} refused autoload settings (/set_config) with HTTP {StatusCode}: {Body}",
-                http.BaseAddress,
+                BaseAddressForLog,
                 (int)response.StatusCode,
                 body);
             throw new IOException($"Payload Manager refused the autoload settings ({(int)response.StatusCode}){(body.Length == 0 ? string.Empty : ": " + body)}.");
@@ -339,7 +353,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http, ILogger<PayloadMa
                 var body = Snippet(await response.Content.ReadAsStringAsync(cancellationToken));
                 logger?.LogWarning(
                     "Payload Manager {BaseAddress} refused /shutdown with HTTP {StatusCode}: {Body}",
-                    http.BaseAddress,
+                    BaseAddressForLog,
                     (int)response.StatusCode,
                     body);
                 throw new IOException($"Payload Manager refused to shut down ({(int)response.StatusCode}).");
@@ -349,7 +363,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http, ILogger<PayloadMa
         {
             // The manager can drop the connection while it exits, and a stuck one trips the client's timeout
             // (Polly's TimeoutRejectedException). The caller waits for the port to close either way.
-            logger?.LogDebug(ex, "Payload Manager {BaseAddress} /shutdown connection ended before response", http.BaseAddress);
+            logger?.LogDebug(ex, "Payload Manager {BaseAddress} /shutdown connection ended before response", BaseAddressForLog);
         }
     }
 

@@ -236,7 +236,7 @@ public sealed class PayloadManagerAdminClientTests
         var logger = new RecordingLogger<PayloadManagerAdminClient>();
         var http = new HttpClient(new StubHandler(_ => Text("""{"error":"Failed to receive or save request"}""", HttpStatusCode.InternalServerError)))
         {
-            BaseAddress = new Uri("http://ps5.test:8084/"),
+            BaseAddress = new Uri("http://user:secret@ps5.test:8084/manager/"),
         };
         var client = new PayloadManagerAdminClient(http, logger);
 
@@ -247,6 +247,9 @@ public sealed class PayloadManagerAdminClientTests
         Assert.Contains("pldmgr_v0.6.4.elf", entry.Message, StringComparison.Ordinal);
         Assert.Contains("500", entry.Message, StringComparison.Ordinal);
         Assert.Contains("Failed to receive or save request", entry.Message, StringComparison.Ordinal);
+        Assert.Contains("http://ps5.test:8084/manager/", entry.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret", entry.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("user:", entry.Message, StringComparison.Ordinal);
     }
 
     private sealed class RecordingLogger<T> : Microsoft.Extensions.Logging.ILogger<T>
