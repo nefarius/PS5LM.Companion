@@ -53,7 +53,7 @@ public sealed partial class JsonConsoleStore(string path, ILogger<JsonConsoleSto
             {
                 entry = node?.Deserialize<Entry>(Json);
             }
-            catch (JsonException ex)
+            catch (Exception ex) when (ex is JsonException or ArgumentException)
             {
                 LogSkipped("(unreadable entry)", ex.Message);
                 continue;
@@ -149,7 +149,7 @@ public sealed partial class JsonConsoleStore(string path, ILogger<JsonConsoleSto
             {
                 entry = node.Deserialize<Entry>(Json);
             }
-            catch (JsonException)
+            catch (Exception ex) when (ex is JsonException or ArgumentException)
             {
                 entry = null;
             }
@@ -171,21 +171,31 @@ public sealed partial class JsonConsoleStore(string path, ILogger<JsonConsoleSto
 
     /// <summary>
     /// The string <c>id</c> of a raw entry, matched case-insensitively like the serializer does. With several spellings
-    /// (<c>id</c>, <c>Id</c>) an exact <c>id</c> wins, else the first one that holds a string.
+    /// (<c>id</c>, <c>Id</c>) an exact <c>id</c> wins, else the first one that holds a string. Read through
+    /// <see cref="JsonDocument"/>, which tolerates duplicate property names that a <see cref="JsonObject"/> rejects once
+    /// it is enumerated; an entry that cannot be read this way has no known id and is simply retained.
     /// </summary>
     private static string? RawId(JsonNode node)
     {
-        if (node is not JsonObject obj)
+        try
+        {
+            using var document = JsonDocument.Parse(node.ToJsonString());
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            var matches = document.RootElement.EnumerateObject()
+                .Where(property => property.Name.Equals("id", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            string? Read(JsonProperty property) => property.Value.ValueKind == JsonValueKind.String ? property.Value.GetString() : null;
+            return matches.Where(property => property.Name == "id").Select(Read).FirstOrDefault(id => id is not null)
+                   ?? matches.Select(Read).FirstOrDefault(id => id is not null);
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
         {
             return null;
         }
-
-        string? Read(KeyValuePair<string, JsonNode?> property) =>
-            property.Value is JsonValue value && value.TryGetValue<string>(out var id) ? id : null;
-
-        var matches = obj.Where(property => property.Key.Equals("id", StringComparison.OrdinalIgnoreCase)).ToList();
-        return matches.Where(property => property.Key == "id").Select(Read).FirstOrDefault(id => id is not null)
-               ?? matches.Select(Read).FirstOrDefault(id => id is not null);
     }
 
     /// <summary>Moves a corrupt file aside. A failure here still leaves <see cref="Load"/> with an empty list.</summary>

@@ -316,6 +316,7 @@ Known limitations (edge cases around editing consoles and pools while requests a
   until that console exists. Removing a member console updates the pools the gateway holds, but a withheld entry is only
   rewritten by the next pool edit, and if saving the pool file fails after a console removal the stored pool still names
   the removed console until the next successful pool save. Re-save the pool in the dashboard to repair it.
+- A stored console that fails to load (a setting of the wrong type, say) stays untouched in the console file, and other consoles keep loading and saving beside it. An older build that reads the whole file at once rejects such a mixed file and loads no stored consoles, so before rolling back, fix or remove the entry the logs report as kept.
 
 ## Planned MCP agent runtime
 
