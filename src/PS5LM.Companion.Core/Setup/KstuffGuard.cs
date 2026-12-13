@@ -79,11 +79,12 @@ public static class KstuffGuard
             {
                 var storedOnion = FindStoredOnion(manifest, inventory);
                 if (storedOnion is not null
+                    && BootSettings.ClassifyManifest(manifest) == OnionHenKstuffMode.BundledConfigurable
                     && BootSettings.SlotSuggestsBundledConfigurable(storedOnion.Slot)
                     && await services.Probe.PortOpenAsync(ftpPort, cancellationToken)
                     && await services.Files.ReadTextAsync(BootSettings.OnionConfigPath, 4 * 1024 * 1024, cancellationToken) is null)
                 {
-                    // Payload Manager can still load the ELF when FTP cannot hash it: let v0.9.x create config.ini alone.
+                    // Payload Manager can still load the ELF when FTP cannot hash it: let a pinned v0.9.x create config.ini alone.
                     return null;
                 }
 

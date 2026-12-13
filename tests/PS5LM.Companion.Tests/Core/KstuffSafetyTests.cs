@@ -111,6 +111,30 @@ public sealed class KstuffSafetyTests
     }
 
     [Fact]
+    public async Task The_guard_refuses_unverified_bootstrap_when_the_pin_is_v1_but_the_slot_is_stale()
+    {
+        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta7");
+        var path = BootSettings.PayloadStorageRoot + "onionhen.elf";
+        harness.Stored.Add(new ManagedPayload("repo/onionhen@v0.9.0", null, "onionhen.elf", path));
+        harness.Files.AddFile(path, [1, 2, 3]);
+        harness.Files.Unreadable.Add(path);
+        harness.Processes.Remove("kstuff.elf");
+        harness.Processes.Remove("kstuff-lite.elf");
+        harness.KstuffCount = 0;
+        harness.Ports.Add(2121);
+
+        var refusal = await KstuffGuard.RefusalAsync(
+            harness.Manifest.Payloads.Single(payload => payload.Id == BootSettings.OnionHenPayloadId),
+            harness.Manifest,
+            harness.Services,
+            2121,
+            CancellationToken.None);
+
+        Assert.NotNull(refusal);
+        Assert.Contains("Load kstuff-lite first", refusal, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_guard_refuses_an_unverified_onionhen_while_kstuff_runs_even_when_autoload_is_false()
     {
         using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta7");
