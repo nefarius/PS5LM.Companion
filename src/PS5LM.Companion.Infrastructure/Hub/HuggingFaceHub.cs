@@ -126,14 +126,14 @@ public sealed class HuggingFaceHub(IHuggingFaceApi api, IHttpClientFactory httpC
 
                 response.Dispose();
                 existing = 0;
-                response = await RequestAsync(http, repo, fileName, 0, cancellationToken);
+                response = await RestartAsync(http, repo, fileName, cancellationToken);
             }
             else if (response.StatusCode == HttpStatusCode.PartialContent && response.Content.Headers.ContentRange?.From != existing)
             {
                 // The body starts somewhere else than the end of the partial file: appending it would corrupt the model.
                 response.Dispose();
                 existing = 0;
-                response = await RequestAsync(http, repo, fileName, 0, cancellationToken);
+                response = await RestartAsync(http, repo, fileName, cancellationToken);
             }
 
             await CopyAsync(response, destinationPath, existing, progress, cancellationToken);
@@ -142,6 +142,22 @@ public sealed class HuggingFaceHub(IHuggingFaceApi api, IHttpClientFactory httpC
         {
             response.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Requests the whole file again. The answer must be the full body: a <c>206</c> that starts anywhere but at zero
+    /// would be written over the truncated file as if it were the beginning.
+    /// </summary>
+    private async Task<HttpResponseMessage> RestartAsync(HttpClient http, string repo, string fileName, CancellationToken cancellationToken)
+    {
+        var response = await RequestAsync(http, repo, fileName, 0, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.PartialContent && response.Content.Headers.ContentRange?.From != 0)
+        {
+            response.Dispose();
+            throw new IOException("The model hub answered a request for the whole file with a partial body that does not start at its beginning.");
+        }
+
+        return response;
     }
 
     private async Task<HttpResponseMessage> RequestAsync(HttpClient http, string repo, string fileName, long from, CancellationToken cancellationToken)

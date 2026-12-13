@@ -8,7 +8,7 @@ internal static class HealthProbe
     public static async Task<int> RunAsync()
     {
         var first = ResolveBaseUrl(
-            Environment.GetEnvironmentVariable("ASPNETCORE_URLS"),
+            PreferredUrls(Environment.GetEnvironmentVariable("URLS"), Environment.GetEnvironmentVariable("ASPNETCORE_URLS")),
             PreferredHttpPorts(Environment.GetEnvironmentVariable("HTTP_PORTS"), Environment.GetEnvironmentVariable("ASPNETCORE_HTTP_PORTS")));
 
         try
@@ -23,12 +23,16 @@ internal static class HealthProbe
         }
     }
 
+    /// <summary>The host reads <c>URLS</c> as configuration and gives it precedence over <c>ASPNETCORE_URLS</c>.</summary>
+    internal static string? PreferredUrls(string? urls, string? aspNetCoreUrls) =>
+        string.IsNullOrWhiteSpace(urls) ? aspNetCoreUrls : urls;
+
     /// <summary>Kestrel gives the unprefixed <c>HTTP_PORTS</c> priority over <c>ASPNETCORE_HTTP_PORTS</c>.</summary>
     internal static string? PreferredHttpPorts(string? unprefixed, string? prefixed) =>
         string.IsNullOrWhiteSpace(unprefixed) ? prefixed : unprefixed;
 
     /// <summary>
-    /// The address the container's own listener answers on: the first of <c>ASPNETCORE_URLS</c>, else the first of the
+    /// The address the container's own listener answers on: the first of <c>URLS</c> (else <c>ASPNETCORE_URLS</c>), else the first of the
     /// <c>HTTP_PORTS</c> list, else port 8080. Wildcard hosts (<c>+</c>, <c>*</c>, <c>0.0.0.0</c>, <c>[::]</c>) become <c>localhost</c>.
     /// </summary>
     internal static string ResolveBaseUrl(string? urls, string? httpPorts)
