@@ -28,12 +28,12 @@ public sealed partial class JsonConsoleStore(string path, ILogger<JsonConsoleSto
             return [];
         }
 
-        List<Entry>? entries;
+        JsonArray? nodes;
         lock (_gate)
         {
             try
             {
-                entries = JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(path), Json);
+                nodes = JsonNode.Parse(File.ReadAllText(path)) as JsonArray;
             }
             catch (JsonException ex)
             {
@@ -44,8 +44,25 @@ public sealed partial class JsonConsoleStore(string path, ILogger<JsonConsoleSto
         }
 
         var consoles = new List<StoredConsole>();
-        foreach (var entry in entries ?? [])
+        foreach (var node in nodes ?? [])
         {
+            // Entries are read one by one so a single malformed one (a numeric host, say) never hides its siblings.
+            Entry? entry;
+            try
+            {
+                entry = node?.Deserialize<Entry>(Json);
+            }
+            catch (JsonException ex)
+            {
+                LogSkipped("(unreadable entry)", ex.Message);
+                continue;
+            }
+
+            if (entry is null)
+            {
+                continue;
+            }
+
             var id = entry.Id?.Trim().ToLowerInvariant() ?? "";
             if (entry.Options is null)
             {
