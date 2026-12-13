@@ -60,6 +60,27 @@ public sealed class JsonConsoleStoreTests
     }
 
     [Fact]
+    public void A_malformed_entry_neither_hides_valid_consoles_nor_is_lost_on_save()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "ps5lm-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "consoles.json");
+        File.WriteAllText(path, """[ { "id": "legacy", "options": { "host": 42 } } ]""");
+        var store = new JsonConsoleStore(path, NullLogger<JsonConsoleStore>.Instance);
+
+        Assert.Empty(store.Load());
+        store.Save([new("den", new PS5Options { Host = "10.0.0.8" })]);
+        store.Save([new("den", new PS5Options { Host = "10.0.0.8" }), new("attic", new PS5Options { Host = "10.0.0.9" })]);
+
+        var loaded = store.Load();
+        Assert.Equal(["attic", "den"], loaded.Select(c => c.Id).Order().ToArray());
+        Assert.Empty(Directory.GetFiles(directory, "*.unreadable"));
+        var raw = File.ReadAllText(path);
+        Assert.Contains("legacy", raw, StringComparison.Ordinal);
+        Assert.Contains("42", raw, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_failed_save_is_logged_and_still_propagates()
     {
         var directory = Path.Combine(Path.GetTempPath(), "ps5lm-tests", Guid.NewGuid().ToString("N"));
