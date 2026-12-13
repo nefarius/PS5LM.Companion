@@ -37,13 +37,21 @@ public sealed class ConsoleRegistry : IConsoleRegistry, IDisposable
         {
             foreach (var stored in store.Load())
             {
-                if (runtimes.Any(runtime => string.Equals(runtime.Id, stored.Id, StringComparison.Ordinal)))
+                // Lookups lower-case ids, so a hand-edited store entry must be normalised the same way.
+                var storedId = (stored.Id ?? string.Empty).Trim().ToLowerInvariant();
+                if (storedId.Length == 0)
                 {
-                    warn?.Invoke($"Stored console '{stored.Id}' is ignored because configuration already defines that id.");
+                    warn?.Invoke("A stored console without an id is ignored.");
                     continue;
                 }
 
-                runtimes.Add(Create(stored.Id, stored.Options, ConsoleSource.User));
+                if (runtimes.Any(runtime => string.Equals(runtime.Id, storedId, StringComparison.Ordinal)))
+                {
+                    warn?.Invoke($"Stored console '{storedId}' is ignored because that id is already defined.");
+                    continue;
+                }
+
+                runtimes.Add(Create(storedId, stored.Options, ConsoleSource.User));
             }
         }
 
@@ -116,8 +124,15 @@ public sealed class ConsoleRegistry : IConsoleRegistry, IDisposable
             return new ConsoleEditResult(ConsoleEditStatus.NotFound, $"The console '{key}' is not configured.");
         }
 
-        Changed?.Invoke(new ConsoleChange(ConsoleChangeKind.Removed, removed, null));
-        removed.Dispose();
+        try
+        {
+            Changed?.Invoke(new ConsoleChange(ConsoleChangeKind.Removed, removed, null));
+        }
+        finally
+        {
+            removed.Dispose();
+        }
+
         return new ConsoleEditResult(ConsoleEditStatus.Ok, null, removed);
     }
 
@@ -180,8 +195,15 @@ public sealed class ConsoleRegistry : IConsoleRegistry, IDisposable
             }
         }
 
-        Changed?.Invoke(new ConsoleChange(replacing ? ConsoleChangeKind.Replaced : ConsoleChangeKind.Added, previous, created));
-        previous?.Dispose();
+        try
+        {
+            Changed?.Invoke(new ConsoleChange(replacing ? ConsoleChangeKind.Replaced : ConsoleChangeKind.Added, previous, created));
+        }
+        finally
+        {
+            previous?.Dispose();
+        }
+
         return new ConsoleEditResult(ConsoleEditStatus.Ok, null, created);
     }
 

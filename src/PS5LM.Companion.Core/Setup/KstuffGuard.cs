@@ -75,7 +75,13 @@ public static class KstuffGuard
 
         if (onionMode == OnionHenKstuffMode.Unverified)
         {
-            return kstuffRunning && await BundledMayLoadAsync(services, ftpPort, cancellationToken)
+            // The stored build is unknown: without a running kstuff a v1.x build would start bare, so load kstuff-lite first.
+            if (!kstuffRunning)
+            {
+                return "OnionHEN was not launched: the stored OnionHEN build could not be verified and no kstuff is running. Load kstuff-lite first.";
+            }
+
+            return await BundledMayLoadAsync(services, ftpPort, cancellationToken)
                 ? "OnionHEN was not launched: kstuff is already running and OnionHEN's bundled kstuff is not confirmed off. Reboot the console, then run setup again."
                 : null;
         }

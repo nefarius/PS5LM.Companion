@@ -16,9 +16,13 @@ public sealed class AppCloseService(
     CompanionStatusStore store,
     LoadTracker loadTracker,
     TimeSpan pickupWait,
-    TimeSpan pollInterval)
+    TimeSpan pollInterval,
+    ConsoleCommandGate? commandGate = null,
+    TimeProvider? timeProvider = null)
 {
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SemaphoreSlim _gate = (commandGate ?? new ConsoleCommandGate()).Semaphore;
+
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
 
     public async Task<OperationResult> CloseAsync(PS5Variant variant, CancellationToken cancellationToken)
     {
@@ -41,7 +45,7 @@ public sealed class AppCloseService(
 
         if (!await _gate.WaitAsync(0, cancellationToken))
         {
-            return new OperationResult(OperationOutcome.Conflict, "A close request is already in progress.");
+            return new OperationResult(OperationOutcome.Conflict, "Another command for this console is already in progress.");
         }
 
         try
@@ -57,9 +61,7 @@ public sealed class AppCloseService(
             }
 
             var path = $"{root.FtpPath}/{VariantProfile.QuitCommandFile}";
-            if (await fileSystem.FileExistsAsync(path, cancellationToken)
-                || await fileSystem.FileExistsAsync($"{root.FtpPath}/{VariantProfile.LoadCommandFile}", cancellationToken)
-                || await fileSystem.FileExistsAsync($"{root.FtpPath}/{VariantProfile.UnloadCommandFile}", cancellationToken))
+            if (await ConsoleCommandGate.IsPendingAsync(fileSystem, root, cancellationToken))
             {
                 return new OperationResult(OperationOutcome.Conflict, "A previous command has not been picked up yet.");
             }
@@ -69,17 +71,17 @@ public sealed class AppCloseService(
             var taken = false;
             try
             {
-                var deadline = DateTimeOffset.UtcNow + pickupWait;
+                var deadline = _time.GetUtcNow() + pickupWait;
                 while (true)
                 {
-                    await Task.Delay(pollInterval, cancellationToken);
+                    await Task.Delay(pollInterval, _time, cancellationToken);
                     if (!await fileSystem.FileExistsAsync(path, cancellationToken))
                     {
                         taken = true;
                         break;
                     }
 
-                    if (DateTimeOffset.UtcNow >= deadline)
+                    if (_time.GetUtcNow() >= deadline)
                     {
                         break;
                     }
@@ -112,7 +114,7 @@ public sealed class AppCloseService(
     private async Task WithdrawAsync(string path)
     {
         // Independent of the caller's token, but bounded.
-        using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5), _time);
         try
         {
             await fileSystem.DeleteAsync(path, cleanup.Token);

@@ -193,7 +193,12 @@ public sealed class HubFitService
             await using var stream = await _hub.OpenHeaderAsync(repo, file.Name, cancellationToken);
             var info = await GgufHeader.ReadAsync(stream, file.Name, (ulong)Math.Max(0, bytes), cancellationToken);
             var fit = FromHeader(file.Name, info, budget);
-            _cache.TryAdd(key, fit);
+            if (info.Ok)
+            {
+                // A truncated or unreadable header is not a property of the file: ask again next time.
+                _cache.TryAdd(key, fit);
+            }
+
             return fit;
         }
         catch (OperationCanceledException)

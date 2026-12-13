@@ -1,4 +1,5 @@
 using PS5LM.Companion.Core.Models.Planning;
+using PS5LM.Companion.Core.Transfers;
 using PS5LM.Companion.Tests.Support;
 
 namespace PS5LM.Companion.Tests.Core;
@@ -272,6 +273,134 @@ public sealed class ModelPlanningTests
     [Fact]
     public void A_repository_without_a_parameter_count_has_no_hint() =>
         Assert.Null(RepoFit.Estimate(null, "llama", 11.38));
+
+    [Theory]
+    [InlineData(2u, true)]
+    [InlineData(3u, true)]
+    [InlineData(1u, false)]
+    [InlineData(4u, false)]
+    public async Task Only_gguf_versions_2_and_3_are_read(uint version, bool ok)
+    {
+        var info = await Read("llama.gguf", 100, Llama().Version(version));
+
+        Assert.Equal(ok, info.Ok);
+        if (!ok)
+        {
+            Assert.Contains("version", info.Error, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task Nested_arrays_are_skipped_and_later_keys_are_still_read()
+    {
+        var info = await Read("llama.gguf", 100, Llama().NestedArrays("tokenizer.nested", 3, 5).Kv("llama.expert_count", 8u));
+
+        Assert.True(info.Ok);
+        Assert.Equal(8u, info.ExpertCount);
+    }
+
+    [Fact]
+    public async Task More_nextn_layers_than_blocks_is_a_failure_not_a_wrapped_layer_count()
+    {
+        var info = await Read("llama.gguf", 100, Llama().Kv("llama.nextn_predict_layers", 9u));
+
+        Assert.False(info.Ok);
+        Assert.Equal(0u, info.LayerCount);
+    }
+
+    [Fact]
+    public async Task A_zero_conv_kernel_and_huge_state_values_do_not_wrap()
+    {
+        var zero = await Read("hybrid.gguf", 100, Llama()
+            .Kv("llama.full_attention_interval", 2u)
+            .Kv("llama.ssm.inner_size", 8u)
+            .Kv("llama.ssm.state_size", 4u)
+            .Kv("llama.ssm.conv_kernel", 0u));
+        Assert.True(zero.Ok);
+        Assert.Equal(2UL * 8 * 4 * 4, zero.StateBytes);
+
+        var huge = await Read("hybrid.gguf", 100, Llama()
+            .Kv("llama.full_attention_interval", 2u)
+            .Kv("llama.ssm.inner_size", uint.MaxValue)
+            .Kv("llama.ssm.state_size", uint.MaxValue)
+            .Kv("llama.ssm.group_count", uint.MaxValue)
+            .Kv("llama.ssm.conv_kernel", uint.MaxValue));
+        Assert.False(huge.Ok);
+    }
+
+    [Fact]
+    public async Task A_string_longer_than_the_stream_is_a_failure_without_a_huge_allocation()
+    {
+        var bytes = Llama().Bytes();
+        var truncated = bytes[..(bytes.Length - 3)];
+
+        var info = await GgufHeader.ReadAsync(new MemoryStream(truncated), "x.gguf", 100, CancellationToken.None);
+
+        Assert.False(info.Ok);
+    }
+
+    [Fact]
+    public async Task A_model_that_does_not_fit_reports_the_figure_with_its_4k_cache()
+    {
+        var info = await Read("llama.gguf", 40L << 30, Llama());
+
+        var plan = ModelPlanner.Plan(info, 8.0);
+
+        Assert.False(plan.Fits);
+        const double weightsAndReserve = 40.0 + 0.75;
+        Assert.True(plan.TotalGib > weightsAndReserve);
+        Assert.Contains("KV cache", plan.Why, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_forced_cache_type_is_case_insensitive_and_more_sliding_layers_than_kv_layers_is_clamped()
+    {
+        var info = await Read("llama.gguf", 100, Llama());
+
+        var plan = ModelPlanner.Plan(info, Budget, kvType: "Q8_0");
+        Assert.True(plan.Fits);
+        Assert.Equal("q8_0", plan.KvType);
+        Assert.True(ModelPlanner.Plan(info, Budget, kvType: "AUTO").Fits);
+        Assert.Equal(0, ModelPlanner.KvBytesPerToken(info with { SlidingWindowLayers = 99 }, "Q8_0"));
+    }
+
+    [Fact]
+    public void Split_parts_are_validated_and_counted_once()
+    {
+        Assert.False(SplitGguf.TryParse("m-00005-of-00003.gguf", out _, out _, out _));
+        var files = new[]
+        {
+            new HubFile("m-00001-of-00002.gguf", 100, "a"),
+            new HubFile("M-00001-of-00002.gguf", 100, "b"),
+            new HubFile("m-00002-of-00002.gguf", 50, "c"),
+        };
+
+        var weight = SplitGguf.WeightBytes(files[0], files);
+
+        Assert.Equal(150, weight.Bytes);
+        Assert.True(weight.Complete);
+    }
+
+    [Fact]
+    public void Duplicate_part_numbers_count_the_largest_listed_size()
+    {
+        const long Gib = 1L << 30;
+        var files = new[]
+        {
+            new HubFile("m-00001-of-00002.gguf", Gib, "a"),
+            new HubFile("M-00001-of-00002.gguf", 12 * Gib, "b"),
+            new HubFile("m-00002-of-00002.gguf", 2 * Gib, "c"),
+        };
+
+        var weight = SplitGguf.WeightBytes(files[0], files);
+
+        Assert.Equal(14 * Gib, weight.Bytes);
+        Assert.True(weight.Complete);
+    }
+
+    [Fact]
+    public void An_infinite_budget_has_no_repository_hint() =>
+        Assert.Null(RepoFit.Estimate(7_000_000_000, "llama", double.PositiveInfinity));
 
     private static GgufBuilder Llama() => new GgufBuilder()
         .Kv("general.architecture", "llama")

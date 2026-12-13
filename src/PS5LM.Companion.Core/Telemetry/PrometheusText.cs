@@ -73,7 +73,7 @@ public sealed class PrometheusText
         string rest;
 
         var brace = line.IndexOf('{', StringComparison.Ordinal);
-        var space = line.IndexOf(' ', StringComparison.Ordinal);
+        var space = line.AsSpan().IndexOfAny(' ', '\t');
         if (brace >= 0 && (space < 0 || brace < space))
         {
             name = line[..brace];
@@ -98,14 +98,31 @@ public sealed class PrometheusText
         }
 
         // A sample may carry a trailing timestamp: "<value> <timestamp>".
-        var valueText = rest.Split(' ', 2)[0];
-        if (!double.TryParse(valueText, NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+        var valueText = rest.Split([' ', '\t'], 2, StringSplitOptions.RemoveEmptyEntries) is { Length: > 0 } fields ? fields[0] : string.Empty;
+        if (!TryParseValue(valueText, out var value))
         {
             return false;
         }
 
         sample = new PrometheusSample(name, labels, value);
         return true;
+    }
+
+    private static bool TryParseValue(string text, out double value)
+    {
+        if (text.Equals("+Inf", StringComparison.OrdinalIgnoreCase) || text.Equals("Inf", StringComparison.OrdinalIgnoreCase))
+        {
+            value = double.PositiveInfinity;
+            return true;
+        }
+
+        if (text.Equals("-Inf", StringComparison.OrdinalIgnoreCase))
+        {
+            value = double.NegativeInfinity;
+            return true;
+        }
+
+        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
     }
 
     private static int FindClosingBrace(string line, int open)
@@ -155,6 +172,9 @@ public sealed class PrometheusText
                 if (text[end] == '\\' && end + 1 < text.Length)
                 {
                     end++;
+                    value.Append(text[end] == 'n' ? '\n' : text[end]);
+                    end++;
+                    continue;
                 }
 
                 value.Append(text[end]);

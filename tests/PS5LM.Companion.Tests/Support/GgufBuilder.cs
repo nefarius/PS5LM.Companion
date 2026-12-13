@@ -10,6 +10,35 @@ internal sealed class GgufBuilder
 
     private ulong _count;
 
+    private uint _version = 3;
+
+    public GgufBuilder Version(uint version)
+    {
+        _version = version;
+        return this;
+    }
+
+    /// <summary>An array whose elements are arrays of uint32 (tokenizer-style nested metadata).</summary>
+    public GgufBuilder NestedArrays(string key, int outer, int inner)
+    {
+        WriteString(_values, key);
+        WriteU32(_values, 9);
+        WriteU32(_values, 9);
+        WriteU64(_values, (ulong)outer);
+        for (var i = 0; i < outer; i++)
+        {
+            WriteU32(_values, 4);
+            WriteU64(_values, (ulong)inner);
+            for (var j = 0; j < inner; j++)
+            {
+                WriteU32(_values, (uint)j);
+            }
+        }
+
+        _count++;
+        return this;
+    }
+
     public GgufBuilder Kv(string key, string value)
     {
         WriteString(_values, key);
@@ -47,7 +76,7 @@ internal sealed class GgufBuilder
     {
         var stream = new MemoryStream();
         stream.Write("GGUF"u8);
-        WriteU32(stream, 3);
+        WriteU32(stream, _version);
         WriteU64(stream, 0);
         WriteU64(stream, _count);
         _values.Position = 0;

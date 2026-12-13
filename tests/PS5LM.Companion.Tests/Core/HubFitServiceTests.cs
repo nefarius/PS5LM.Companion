@@ -149,6 +149,28 @@ public sealed class HubFitServiceTests
     }
 
     [Fact]
+    public async Task A_truncated_header_is_unknown_and_not_remembered()
+    {
+        var full = new GgufBuilder()
+            .Kv("general.architecture", "llama")
+            .Kv("llama.block_count", 4u)
+            .Kv("llama.attention.head_count", 4u)
+            .Kv("llama.embedding_length", 128u)
+            .Bytes();
+        var hub = new HeaderHub { Header = full[..(full.Length - 5)] };
+        var service = new HubFitService(hub);
+        var files = new[] { new HubFile("a.gguf", 1024, "abc") };
+
+        var first = (await Collect(service.CheckAsync("acme/m", files, ModelBudget.Assumed(11.38)))).Single();
+        hub.Header = full;
+        var second = (await Collect(service.CheckAsync("acme/m", files, ModelBudget.Assumed(11.38)))).Single();
+
+        Assert.Equal(HubFitKind.Unknown, first.Kind);
+        Assert.Equal(HubFitKind.Fits, second.Kind);
+        Assert.Equal(2, hub.Headers);
+    }
+
+    [Fact]
     public async Task The_budget_is_read_from_the_state_root_and_falls_back_when_it_cannot()
     {
         var fs = new FakeFileSystem()

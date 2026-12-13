@@ -71,6 +71,32 @@ public sealed class SetupBuildersTests
         Assert.Throws<InvalidDataException>(() => SetupManifest.Parse(json.Replace(from, to, StringComparison.Ordinal)));
     }
 
+    [Theory]
+    [InlineData("\"id\": \"ps5lm\",", "\"id\": \"\",")]
+    [InlineData("\"id\": \"ps5lm\",", "\"id\": \"  \",")]
+    [InlineData("\"id\": \"ps5lm\",", "\"id\": null,")]
+    public void Manifest_rejects_an_app_without_an_id(string from, string to)
+    {
+        using var stream = typeof(SetupManifest).Assembly.GetManifestResourceStream("PS5LM.Companion.Core.Setup.setup-manifest.json")!;
+        var json = new StreamReader(stream).ReadToEnd();
+
+        var ex = Assert.Throws<InvalidDataException>(() => SetupManifest.Parse(json.Replace(from, to, StringComparison.Ordinal)));
+        Assert.Contains("App id", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Payload_manager_versions_with_and_without_a_patch_compare_equal()
+    {
+        Assert.True(PayloadManagerVersion.TryParse("0.6", out var short_));
+        Assert.True(PayloadManagerVersion.TryParse("v0.6.0", out var full));
+        Assert.True(PayloadManagerVersion.TryParse("0.6.0.0", out var four));
+
+        Assert.Equal(short_, full);
+        Assert.Equal(full, four);
+        Assert.True(PayloadManagerVersion.TryParse("0.6.1", out var newer));
+        Assert.True(newer > short_);
+    }
+
     [Fact]
     public void Autoload_list_orders_payloads_adds_pauses_and_keeps_foreign_entries_once()
     {
@@ -136,7 +162,8 @@ public sealed class SetupBuildersTests
     public void Version_parsing(string text, bool ok, string expected)
     {
         Assert.Equal(ok, PayloadManagerVersion.TryParse(text, out var version));
-        Assert.Equal(new Version(expected), version);
+        var parsed = new Version(expected);
+        Assert.Equal(new Version(parsed.Major, parsed.Minor, Math.Max(parsed.Build, 0), Math.Max(parsed.Revision, 0)), version);
     }
 
     [Fact]
@@ -195,5 +222,46 @@ public sealed class SetupBuildersTests
         Assert.Equal("[other]\nautoload=true\n[kstuff]\nautoload=false\n", added.Text);
         Assert.Equal(ConfigValueStatus.Unchanged, same.Status);
         Assert.Equal("[kstuff]\nautoload=False\n", same.Text);
+    }
+
+    [Fact]
+    public void Onion_editor_rejects_a_glued_semicolon_list_and_treats_a_spaced_one_as_a_comment()
+    {
+        var glued = OnionHenConfigEditor.AllowTitle("[app_jailbreak]\nexact_title_ids=PPSA1;PPSA2\n", "PPSA3");
+        var commented = OnionHenConfigEditor.AllowTitle("[app_jailbreak]\nexact_title_ids=PPSA1 ;PPSA2\n", "PPSA3");
+
+        Assert.Equal(AllowListStatus.UnsupportedFormat, glued.Status);
+        Assert.Equal("[app_jailbreak]\nexact_title_ids=PPSA1;PPSA2\n", glued.Text);
+        Assert.Equal(AllowListStatus.UnsupportedFormat, OnionHenConfigEditor.AllowTitle("[app_jailbreak]\nexact_title_ids=PPSA1;PPSA3\n", "PPSA3").Status);
+        Assert.Equal("[app_jailbreak]\nexact_title_ids=PPSA1,PPSA3 ;PPSA2\n", commented.Text);
+    }
+
+    [Fact]
+    public void Onion_editor_appends_a_key_at_the_end_of_a_crlf_file_without_a_trailing_newline()
+    {
+        var edit = OnionHenConfigEditor.SetValue("[a]\r\nx=1\r\n[kstuff]\r\n# keep", "kstuff", "autoload", "false");
+
+        Assert.Equal(ConfigValueStatus.Added, edit.Status);
+        Assert.Equal("[a]\r\nx=1\r\n[kstuff]\r\n# keep\r\nautoload=false\r\n", edit.Text);
+    }
+
+    [Fact]
+    public void Onion_editor_appends_a_key_at_the_end_of_an_lf_file_without_a_trailing_newline()
+    {
+        var edit = OnionHenConfigEditor.SetValue("[kstuff]\n# keep", "kstuff", "autoload", "false");
+
+        Assert.Equal("[kstuff]\n# keep\nautoload=false\n", edit.Text);
+    }
+
+    [Fact]
+    public void Onion_editor_accepts_section_headers_with_a_trailing_comment()
+    {
+        var kstuff = OnionHenConfigEditor.SetValue("[kstuff] ; boot\nautoload=true\n[other]\nautoload=true\n", "kstuff", "autoload", "false");
+        var allow = OnionHenConfigEditor.AllowTitle("[app_jailbreak] # ids\nexact_title_ids=PPSA1\n", "PPSA2");
+
+        Assert.Equal("[kstuff] ; boot\nautoload=false\n[other]\nautoload=true\n", kstuff.Text);
+        Assert.Equal(AllowListStatus.Added, allow.Status);
+        Assert.True(OnionHenConfigEditor.TryGetValue("[kstuff] ; boot\nautoload=false\n", "kstuff", "autoload", out var value));
+        Assert.Equal("false", value);
     }
 }

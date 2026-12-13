@@ -51,6 +51,21 @@ public sealed class KstuffSafetyTests
     }
 
     [Fact]
+    public async Task An_onionhen_elf_that_cannot_be_read_is_unverified_and_not_launched_without_kstuff()
+    {
+        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta2");
+        var onion = new ManagedPayload("local/onionhen", null, "onionhen.elf", BootSettings.PayloadStorageRoot + "onionhen.elf");
+        harness.Ports.Remove(2121);
+
+        var mode = await BootSettings.ResolveOnionHenKstuffModeAsync(harness.Manifest, onion, harness.Services, 2121, CancellationToken.None);
+        var missingPath = await BootSettings.ResolveOnionHenKstuffModeAsync(
+            harness.Manifest, onion with { Path = null }, harness.Services, 2121, CancellationToken.None);
+
+        Assert.Equal(OnionHenKstuffMode.Unverified, mode);
+        Assert.Equal(OnionHenKstuffMode.Unverified, missingPath);
+    }
+
+    [Fact]
     public async Task A_config_that_never_appears_keeps_kstuff_lite_out_of_autoload()
     {
         using var harness = SetupHarness.Fresh().PinOnionHen("v0.9.0");

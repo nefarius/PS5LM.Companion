@@ -26,6 +26,9 @@ internal sealed class FakeHub : IModelHub
     /// <summary>When set, the download waits for this task before writing.</summary>
     public TaskCompletionSource<bool>? DownloadGate { get; set; }
 
+    /// <summary>Throws a cancellation that nobody asked for, like an HttpClient timeout.</summary>
+    public bool TimeoutOnDownload { get; set; }
+
     public byte[]? ServedContent { get; set; }
 
     public List<long> ResumeOffsets { get; } = [];
@@ -46,6 +49,11 @@ internal sealed class FakeHub : IModelHub
         if (DownloadGate is { } gate)
         {
             await gate.Task.WaitAsync(cancellationToken);
+        }
+
+        if (TimeoutOnDownload)
+        {
+            throw new TaskCanceledException("The request timed out.");
         }
 
         var content = ServedContent ?? Content;
