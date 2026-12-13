@@ -270,8 +270,10 @@ public sealed class ConsoleProvisioningService : IDisposable
         }
 
         // A console that is already managed may have work in progress; a fresh target has none to check.
-        var managed = _registry.All.FirstOrDefault(console => string.Equals(console.Host.Trim(), host, StringComparison.OrdinalIgnoreCase));
-        if (managed is not null && BootSettings.IsBusy(managed.Store.Current, _transfers.HasActive(managed.Id)))
+        var managed = _registry.All.FirstOrDefault(console =>
+            string.Equals(console.Host.Trim(), host, StringComparison.OrdinalIgnoreCase)
+            && BootSettings.IsBusy(console.Store.Current, _transfers.HasActive(console.Id)));
+        if (managed is not null)
         {
             return new ProvisioningStartResult(ProvisioningStartStatus.Conflict, $"{managed.Name} has a transfer or model load running. Wait for it to finish before setting it up again.");
         }
@@ -352,7 +354,7 @@ public sealed class ConsoleProvisioningService : IDisposable
             }
         }
 
-        if (consoles.Count == 1 && !request.CheckOnly && BootSettings.IsBusy(consoles[0].Store.Current, _transfers.HasActive(consoles[0].Id)))
+        if (kind == ProvisioningKind.Update && !request.CheckOnly && BootSettings.IsBusy(consoles[0].Store.Current, _transfers.HasActive(consoles[0].Id)))
         {
             return new ProvisioningStartResult(ProvisioningStartStatus.Conflict, "A transfer or model load is running. Wait for it to finish before updating.");
         }
