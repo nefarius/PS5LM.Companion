@@ -125,7 +125,9 @@ internal static class Display
     };
 
     public static ComponentUpdate? UpdateFor(CompanionStatus status, string id) =>
-        status.Updates?.Outdated.FirstOrDefault(update => update.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+        status.Updates?.Outdated.FirstOrDefault(update =>
+            update.Id.Equals(id, StringComparison.OrdinalIgnoreCase)
+            || PayloadDependencies.Satisfies(id, update.Id));
 
     public static string UpdateTooltip(ComponentUpdate update) =>
         $"Pinned {update.Pinned}. {update.Detail}.";

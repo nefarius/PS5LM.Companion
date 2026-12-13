@@ -116,7 +116,9 @@ public sealed record CompanionStatus(
     string? FirmwareVersion = null,
     /// <summary>The installed app version, such as <c>0.11.0</c>, or null when <c>param.json</c> could not be read.</summary>
     string? AppVersion = null,
-    ComponentUpdateStatus? Updates = null)
+    ComponentUpdateStatus? Updates = null,
+    /// <summary>The text from Payload Manager <c>/version</c>, when it parsed as a version.</summary>
+    string? PayloadManagerVersion = null)
 {
     public static CompanionStatus Initial { get; } = new(
         CompanionLifecycle.Disconnected,

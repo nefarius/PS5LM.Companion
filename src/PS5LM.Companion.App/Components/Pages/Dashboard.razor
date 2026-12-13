@@ -83,14 +83,26 @@ else
         {
             <div id="updates" tabindex="-1" class="warning-anchor" @ref="_updatesAnchor">
             <MudAlert Severity="Severity.Warning" Class="mt-2">
-                @(outdated.Count == 1 ? "1 component differs" : $"{outdated.Count} components differ") from this companion's pinned versions:
-                @string.Join(", ", outdated.Select(update => update.Name)).
-                @Display.UpdateCommandGuidance(Target.Host, Target.Options, HasAppUpdate)
-                Add <code>--restart</code> to replace a differing stored VoidShell build by stopping and relaunching it, or ShadowMountPlus, which replaces its own running copy when launched again.
-                Stored files that already match the pin are skipped; a console reboot can recover a still-running older copy.
+                <strong>@(outdated.Count == 1 ? "1 component differs" : $"{outdated.Count} components differ") from this companion's pinned versions:</strong>
+                <ul class="alert-list">
+                    @foreach (var update in outdated)
+                    {
+                        <li><strong>@update.Name</strong>: @update.Detail</li>
+                    }
+                </ul>
                 <div class="mt-2">
                     <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="UpdateConsoleAsync">Update console...</MudButton>
                 </div>
+                <details class="alert-details">
+                    <summary>CLI command and restart notes</summary>
+                    <div class="mt-1">@Display.UpdateCommandGuidance(Target.Host, Target.Options, HasAppUpdate)</div>
+                    <ul class="alert-list">
+                        <li>Add <code>--restart</code> to replace a differing stored VoidShell build by stopping and relaunching it.</li>
+                        <li>ShadowMountPlus replaces its own running copy when launched again.</li>
+                        <li>Stored files that already match the pin are skipped.</li>
+                        <li>A console reboot can recover a still-running older copy.</li>
+                    </ul>
+                </details>
             </MudAlert>
             </div>
         }
@@ -99,7 +111,7 @@ else
             <div id="boot-settings" tabindex="-1" class="warning-anchor" @ref="_settingsAnchor">
             <MudAlert Severity="Severity.Warning" Class="mt-2">
                 Boot settings differ from the recommendation. Fix settings only rewrites configuration. It takes effect at the next console boot or autoload and does not restart any payload.
-                <ul>
+                <ul class="alert-list">
                     @foreach (var item in drift)
                     {
                         <li>@item.Name: @item.Detail</li>
@@ -118,7 +130,7 @@ else
         @if (SettingWarnings is { Count: > 0 } settingWarnings)
         {
             <MudAlert Severity="Severity.Warning" Class="mt-2">
-                <ul>
+                <ul class="alert-list">
                     @foreach (var warning in settingWarnings)
                     {
                         <li>@warning</li>
@@ -262,6 +274,18 @@ else
             <MudSimpleTable Dense="true" Hover="false" Elevation="0">
                 <tbody>
                     <tr><td>State</td><td><MudChip T="string" Size="Size.Small" Color="@Display.ConsoleStateColor(Status)">@Display.ConsoleState(Status)</MudChip></td></tr>
+                    <tr>
+                        <td>Payload Manager</td>
+                        <td>
+                            @(Status.PayloadManagerAvailable ? (Status.PayloadManagerVersion ?? "Reachable") : "Unreachable")
+                            @if (Display.UpdateFor(Status, PayloadDependencies.ManagerId) is { } managerUpdate)
+                            {
+                                <MudTooltip Text="@Display.UpdateTooltip(managerUpdate)">
+                                    <MudChip T="string" Size="Size.Small" Color="Color.Warning" Class="ml-2">Update available</MudChip>
+                                </MudTooltip>
+                            }
+                        </td>
+                    </tr>
                     <tr><td>App</td><td>@Display.AppText(Status)</td></tr>
                     <tr><td>Firmware</td><td>@(Status.FirmwareVersion ?? "n/a")</td></tr>
                     <tr><td>Loaded model</td><td>@(Status.LoadedModel ?? "None")</td></tr>

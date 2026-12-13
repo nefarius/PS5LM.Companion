@@ -99,3 +99,23 @@
     outline: 2px solid currentColor;
     outline-offset: 2px;
 }
+
+.alert-list {
+    margin: 0.4rem 0 0.5rem;
+    padding-left: 1.25rem;
+    list-style: disc;
+}
+
+.alert-list li + li {
+    margin-top: 0.15rem;
+}
+
+.alert-details {
+    margin-top: 0.5rem;
+}
+
+.alert-details summary {
+    cursor: pointer;
+    font-size: 0.875rem;
+    opacity: 0.85;
+}
