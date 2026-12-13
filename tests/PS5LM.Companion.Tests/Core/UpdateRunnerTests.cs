@@ -35,9 +35,9 @@ public sealed class UpdateRunnerTests
         return harness;
     }
 
-    private static UpdateRunner Runner(SetupHarness h, bool apps = false, bool check = false, string? variant = null, bool restart = false, bool force = false, bool settings = false) => new(
+    private static UpdateRunner Runner(SetupHarness h, bool apps = false, bool check = false, string? variant = null, bool restart = false, bool force = false, bool settings = false, bool upgradePayloadManager = false) => new(
         h.Manifest,
-        new UpdateOptions("ps5.test", variant) { IncludeApps = apps, CheckOnly = check, Restart = restart, Force = force, IncludeSettings = settings, WaitOverride = TimeSpan.FromMilliseconds(2) },
+        new UpdateOptions("ps5.test", variant) { IncludeApps = apps, CheckOnly = check, Restart = restart, Force = force, IncludeSettings = settings, UpgradePayloadManager = upgradePayloadManager, WaitOverride = TimeSpan.FromMilliseconds(2) },
         new SetupServices(h.Manager, h.Artifacts, h.Files, h.Probe, h.Elfldr, h.VoidShell, new SetupHarness.FakeUi(h), TimeProvider.System));
 
     private static void Stale(SetupHarness h, string fileName) =>
@@ -656,6 +656,23 @@ public sealed class UpdateRunnerTests
         Assert.Equal("pldmgr", update.Id);
         Assert.Equal("Payload Manager", update.Name);
         Assert.Equal(harness.Manifest.PayloadManager.Version, update.Pinned);
+    }
+
+    [Fact]
+    public async Task Update_upgrades_an_older_0_6_x_payload_manager_over_ftp_and_checks_it_once()
+    {
+        using var harness = await PreparedAsync();
+        harness.Version = "0.6.3";
+        harness.Messages.Clear();
+
+        var report = await Runner(harness, upgradePayloadManager: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.Equal("0.6.5", harness.Version);
+        Assert.True(harness.Files.Has(PayloadManagerUpgrade.SelfUpdateDirectory + "pldmgr_v0.6.5.elf"));
+        Assert.DoesNotContain("upload:pldmgr_v0.6.5.elf", harness.Events);
+        Assert.Equal(1, harness.Messages.Count(m => m.StartsWith("Checking Payload Manager on ", StringComparison.Ordinal)));
+        Assert.Contains(report.Lines, l => l.Component == "Payload Manager" && l.Status == SetupStatus.Ok && l.Message.StartsWith("Upgraded", StringComparison.Ordinal));
     }
 
     [Fact]

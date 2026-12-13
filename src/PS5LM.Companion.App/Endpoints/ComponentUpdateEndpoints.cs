@@ -51,7 +51,13 @@ public sealed class CheckComponentUpdatesEndpoint(IConsoleRegistry registry) : E
             return;
         }
 
-        await Send.OkAsync(await console.Updates.CheckAsync(ct), ct);
+        var status = await console.Updates.CheckAsync(ct);
+        if (status.Failure is { Length: > 0 } failure)
+        {
+            Logger.LogWarning("On-demand pinned version check on console {ConsoleId} failed: {Failure}", console.Id, failure);
+        }
+
+        await Send.OkAsync(status, ct);
     }
 }
 
@@ -91,6 +97,12 @@ public sealed class ApplyBootSettingsEndpoint(IConsoleRegistry registry, Transfe
             return;
         }
 
-        await Send.OkAsync(await console.Updates.ApplySettingsAsync(ct), ct);
+        var status = await console.Updates.ApplySettingsAsync(ct);
+        if (status.Failure is { Length: > 0 } failure)
+        {
+            Logger.LogWarning("Applying boot settings on console {ConsoleId} failed: {Failure}", console.Id, failure);
+        }
+
+        await Send.OkAsync(status, ct);
     }
 }

@@ -14,6 +14,7 @@ using PS5LM.Companion.Infrastructure.Setup;
 using ConsoleProvisioningService = PS5LM.Companion.Core.Setup.ConsoleProvisioningService;
 using IArtifactStore = PS5LM.Companion.Core.Setup.IArtifactStore;
 using ISetupSessionFactory = PS5LM.Companion.Core.Setup.ISetupSessionFactory;
+using ProvisioningLogLevel = PS5LM.Companion.Core.Setup.ProvisioningLogLevel;
 using PS5LM.Companion.Core.Transfers;
 using PS5LM.Companion.Infrastructure.Hub;
 using PS5LM.Companion.Infrastructure.Persistence;
@@ -71,10 +72,34 @@ public static class ServiceCollectionExtensions
             var dataDirectory = sp.GetRequiredService<IConfiguration>()["Companion:DataDirectory"] ?? "data";
             return new HttpArtifactStore(
                 sp.GetRequiredService<IHttpClientFactory>().CreateClient(ConsoleConnectorFactory.ArtifactClient),
-                Path.Combine(dataDirectory, "setup-cache"));
+                Path.Combine(dataDirectory, "setup-cache"),
+                sp.GetRequiredService<ILogger<HttpArtifactStore>>());
         });
         services.AddSingleton<ISetupSessionFactory, SetupSessionFactory>();
-        services.AddSingleton<ConsoleProvisioningService>();
+        services.AddSingleton(sp =>
+        {
+            var logger = sp.GetRequiredService<ILogger<ConsoleProvisioningService>>();
+            return new ConsoleProvisioningService(
+                sp.GetRequiredService<IConsoleRegistry>(),
+                sp.GetRequiredService<ISetupSessionFactory>(),
+                sp.GetRequiredService<TransferService>(),
+                sp.GetRequiredService<TimeProvider>(),
+                log: (level, message, exception) =>
+                {
+                    switch (level)
+                    {
+                        case ProvisioningLogLevel.Error:
+                            logger.LogError(exception, "{Message}", message);
+                            break;
+                        case ProvisioningLogLevel.Warning:
+                            logger.LogWarning(exception, "{Message}", message);
+                            break;
+                        default:
+                            logger.LogInformation(exception, "{Message}", message);
+                            break;
+                    }
+                });
+        });
         services.AddSingleton<IConsoleConnectorFactory, ConsoleConnectorFactory>();
         services.AddSingleton<IConsoleProbe, ConsoleConnectionProbe>();
         services.AddSingleton<IHostNameResolver, DnsHostNameResolver>();

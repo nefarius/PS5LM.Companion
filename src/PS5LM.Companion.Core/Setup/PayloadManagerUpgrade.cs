@@ -1,11 +1,14 @@
+using PS5LM.Companion.Core.Abstractions;
 using PS5LM.Companion.Core.Domain;
 
 namespace PS5LM.Companion.Core.Setup;
 
 /// <summary>
 /// Replaces the running Payload Manager with the manifest version.
-/// Storing <c>pldmgr_vX.Y.Z.elf</c> through the manager is what makes the upgrade survive a reboot: on startup the old
-/// copy finds the newer file in its own folder and hands off to it. The rest starts the new copy now, through elfldr.
+/// Storing <c>pldmgr_vX.Y.Z.elf</c> in <c>/data/pldmgr/payloads/pldmgr/</c> is what makes the upgrade survive a reboot:
+/// on startup the old copy finds the newer file in that folder and hands off to it. Payload Manager 0.5.x accepts
+/// <c>pldmgr_v*.elf</c> over HTTP <c>/manage:upload</c>; 0.6.x rejects <c>pldmgr*</c> uploads over HTTP, so the companion
+/// writes the file over FTP instead. The rest starts the new copy now, through elfldr.
 /// </summary>
 internal sealed class PayloadManagerUpgrade(
     SetupManifest manifest,
@@ -15,15 +18,17 @@ internal sealed class PayloadManagerUpgrade(
     Action<string> info)
 {
     private const string Component = "Payload Manager";
+    internal const string SelfUpdateDirectory = BootSettings.PayloadStorageRoot + "pldmgr/";
+    private static readonly Version SlotStorageSince = new(0, 6, 0, 0);
 
-    public async Task<bool> RunAsync(Version target, CancellationToken cancellationToken)
+    public async Task<bool> RunAsync(Version running, Version target, CancellationToken cancellationToken)
     {
         var wanted = manifest.PayloadManager;
         info($"Upgrading Payload Manager to {wanted.Version}");
         var path = await services.Artifacts.FetchAsync(wanted.Url, wanted.Sha256, cancellationToken);
-        await using (var file = File.OpenRead(path))
+        if (!await StoreSelfUpdateAsync(running, wanted, path, cancellationToken))
         {
-            await services.Manager.UploadAsync(wanted.FileName, file, cancellationToken);
+            return false;
         }
 
         if (!await EnsureElfldrAsync(cancellationToken))
@@ -67,6 +72,41 @@ internal sealed class PayloadManagerUpgrade(
 
         add(Component, SetupStatus.Ok, $"Upgraded to {wanted.Version}.");
         return true;
+    }
+
+    private async Task<bool> StoreSelfUpdateAsync(Version running, ManifestPayloadManager wanted, string localPath, CancellationToken cancellationToken)
+    {
+        if (running < SlotStorageSince)
+        {
+            await using var httpStream = File.OpenRead(localPath);
+            await services.Manager.UploadAsync(wanted.FileName, httpStream, cancellationToken);
+            return true;
+        }
+
+        if (!await services.Probe.PortOpenAsync(options.FtpPort, cancellationToken))
+        {
+            add(Component, SetupStatus.Fail, $"Payload Manager 0.6.x does not accept self-update uploads over HTTP, and FTP on port {options.FtpPort} is not reachable to store {wanted.FileName}. Start ftpsrv and run again, or update Payload Manager from its own web page.");
+            return false;
+        }
+
+        var remotePath = SelfUpdateDirectory + wanted.FileName;
+        var partPath = remotePath + ".part";
+        info($"Storing {wanted.FileName} over FTP at {remotePath}");
+        try
+        {
+            await using (var ftpStream = File.OpenRead(localPath))
+            {
+                await services.Files.UploadAsync(ftpStream, partPath, null, cancellationToken);
+            }
+
+            await services.Files.MoveAsync(partPath, remotePath, cancellationToken);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or ConsoleUnreachableException)
+        {
+            add(Component, SetupStatus.Fail, $"Could not store {wanted.FileName} over FTP at {remotePath}: {ex.Message} Nothing else was changed.");
+            return false;
+        }
     }
 
     // Payload Manager reaches other payloads through elfldr, so a closed port has to be fixed first.

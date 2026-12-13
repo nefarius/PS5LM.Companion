@@ -10,17 +10,31 @@ public sealed class ConsoleProvisioningServiceTests
 {
     private sealed class Fixture : IDisposable
     {
-        public Fixture(ConsolesOptions? options = null)
+        public Fixture(ConsolesOptions? options = null, Action<ProvisioningLogLevel, string, Exception?>? log = null)
         {
             Harness = SetupHarness.Fresh();
             Registry = new ConsoleRegistry(options ?? new ConsolesOptions(), new FakeConnectorFactory(), TimeProvider.System);
             Sessions = new HarnessSessions(Harness);
             var transfers = new TransferService(new FakeHub(), Registry, new MemoryTransferStore(), new TransferOptions(), TimeProvider.System);
-            Service = new ConsoleProvisioningService(Registry, Sessions, transfers, TimeProvider.System, Harness.Manifest)
+            Service = new ConsoleProvisioningService(
+                Registry,
+                Sessions,
+                transfers,
+                TimeProvider.System,
+                Harness.Manifest,
+                log ?? ((level, message, exception) =>
+                {
+                    lock (Logs)
+                    {
+                        Logs.Add((level, message, exception));
+                    }
+                }))
             {
                 WaitOverride = TimeSpan.FromMilliseconds(2),
             };
         }
+
+        public List<(ProvisioningLogLevel Level, string Message, Exception? Exception)> Logs { get; } = [];
 
         public SetupHarness Harness { get; }
 
@@ -233,5 +247,41 @@ public sealed class ConsoleProvisioningServiceTests
         using var f = new Fixture();
 
         Assert.False(f.Service.Cancel("nope"));
+    }
+
+    [Fact]
+    public async Task Throwing_logger_does_not_leave_job_reserved()
+    {
+        using var f = new Fixture(
+            new ConsolesOptions
+            {
+                Consoles = { ["den"] = new PS5Options { Host = "ps5.test" } },
+            },
+            (_, _, _) => throw new InvalidOperationException("logger down"));
+
+        var start = f.Service.StartUpdate("den", new ConsoleUpdateRequest { CheckOnly = true });
+        Assert.Equal(ProvisioningStartStatus.Started, start.Status);
+        var job = await f.FinishedAsync(start.JobId!);
+        Assert.False(job.IsActive);
+        Assert.False(f.Service.HasActiveFor("den"));
+    }
+
+    [Fact]
+    public async Task Failed_update_emits_server_error_and_warning_logs()
+    {
+        using var f = new Fixture(new ConsolesOptions
+        {
+            Consoles = { ["den"] = new PS5Options { Host = "ps5.test" } },
+        });
+        f.Harness.Version = "0.6.3";
+        f.Harness.Ports.Remove(2121);
+
+        var start = f.Service.StartUpdate("den", new ConsoleUpdateRequest { UpgradePayloadManager = true });
+
+        Assert.Equal(ProvisioningStartStatus.Started, start.Status);
+        var job = await f.FinishedAsync(start.JobId!);
+        Assert.Equal(ProvisioningState.Failed, job.State);
+        Assert.Contains(f.Logs, entry => entry.Level == ProvisioningLogLevel.Error && entry.Message.Contains("Payload Manager", StringComparison.Ordinal));
+        Assert.Contains(f.Logs, entry => entry.Level == ProvisioningLogLevel.Warning && entry.Message.Contains("Failed", StringComparison.Ordinal));
     }
 }

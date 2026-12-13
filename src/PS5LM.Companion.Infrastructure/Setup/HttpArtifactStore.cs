@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 
+using Microsoft.Extensions.Logging;
+
 using PS5LM.Companion.Core.Setup;
 
 namespace PS5LM.Companion.Infrastructure.Setup;
@@ -10,7 +12,7 @@ namespace PS5LM.Companion.Infrastructure.Setup;
 /// a download that does not match the pinned hash is deleted and reported. Each fetch writes a unique
 /// temporary file so concurrent callers cannot share a <c>.part</c> path.
 /// </summary>
-public sealed class HttpArtifactStore(HttpClient http, string cacheDirectory) : IArtifactStore
+public sealed class HttpArtifactStore(HttpClient http, string cacheDirectory, ILogger<HttpArtifactStore>? logger = null) : IArtifactStore
 {
     /// <summary>One fetch per cache file at a time: a second caller waits and then finds the finished file.</summary>
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _flights = new(StringComparer.OrdinalIgnoreCase);
@@ -50,6 +52,11 @@ public sealed class HttpArtifactStore(HttpClient http, string cacheDirectory) : 
         {
             using (var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken))
             {
+                if (!response.IsSuccessStatusCode)
+                {
+                    logger?.LogError("Artifact download from {Url} failed with HTTP {StatusCode}", url, (int)response.StatusCode);
+                }
+
                 response.EnsureSuccessStatusCode();
                 await using var source = await response.Content.ReadAsStreamAsync(cancellationToken);
                 await using var target = File.Create(part);
@@ -59,11 +66,17 @@ public sealed class HttpArtifactStore(HttpClient http, string cacheDirectory) : 
             var actual = await HashAsync(part, cancellationToken);
             if (!string.Equals(actual, sha256, StringComparison.OrdinalIgnoreCase))
             {
+                logger?.LogError("Artifact {Url} failed SHA-256 verification: actual {Actual}, expected {Expected}", url, actual, sha256);
                 throw new InvalidDataException($"{url} has SHA-256 {actual}, expected {sha256}.");
             }
 
             File.Move(part, path, overwrite: true);
             return path;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not InvalidDataException)
+        {
+            logger?.LogError(ex, "Artifact download from {Url} failed", url);
+            throw;
         }
         finally
         {

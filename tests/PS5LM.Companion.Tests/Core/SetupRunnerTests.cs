@@ -630,6 +630,40 @@ public sealed class SetupRunnerTests
     }
 
     [Fact]
+    public async Task Upgrade_from_0_6_x_stores_the_versioned_file_over_ftp_instead_of_http_upload()
+    {
+        using var harness = Ready();
+        harness.Version = "0.6.3";
+        harness.Ports.Add(2121);
+        harness.Ports.Add(9021);
+
+        var report = await harness.Runner(SetupHarness.Options() with { UpgradePayloadManager = true }).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.DoesNotContain("upload:pldmgr_v0.6.5.elf", harness.Events);
+        const string expectedPath = PayloadManagerUpgrade.SelfUpdateDirectory + "pldmgr_v0.6.5.elf";
+        Assert.True(harness.Files.Has(expectedPath));
+        Assert.Contains((expectedPath + ".part", expectedPath), harness.Files.Moves);
+        Assert.Contains("shutdown", harness.Events);
+        Assert.Contains("elfldr-send:pldmgr_v0.6.5.elf", harness.Events);
+        Assert.Contains(report.Lines, l => l.Component == "Payload Manager" && l.Status == SetupStatus.Ok && l.Message.StartsWith("Upgraded", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Upgrade_from_0_6_x_fails_before_shutdown_when_ftp_is_not_reachable()
+    {
+        using var harness = Ready();
+        harness.Version = "0.6.3";
+        harness.Ports.Add(9021);
+
+        var report = await harness.Runner(SetupHarness.Options() with { UpgradePayloadManager = true }).RunAsync(CancellationToken.None);
+
+        Assert.Equal(2, report.ExitCode);
+        Assert.DoesNotContain("shutdown", harness.Events);
+        Assert.Contains(report.Lines, l => l.Component == "Payload Manager" && l.Status == SetupStatus.Fail && l.Message.Contains("FTP", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Verify_manifest_fetches_every_artifact()
     {
         using var harness = Ready();

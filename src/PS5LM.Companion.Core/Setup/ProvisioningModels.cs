@@ -126,6 +126,13 @@ public enum ProvisioningStartStatus
     Conflict,
 }
 
+public enum ProvisioningLogLevel
+{
+    Information,
+    Warning,
+    Error,
+}
+
 public sealed record ProvisioningStartResult(ProvisioningStartStatus Status, string? Message = null, string? JobId = null)
 {
     public bool Started => Status == ProvisioningStartStatus.Started;
