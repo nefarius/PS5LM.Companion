@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net;
 using System.Net.Http.Headers;
 
@@ -197,13 +198,20 @@ public sealed class HuggingFaceHub(IHuggingFaceApi api, IHttpClientFactory httpC
             BufferSize,
             useAsync: true);
 
-        var buffer = new byte[BufferSize];
-        int read;
-        while ((read = await ReadWithIdleTimeoutAsync(source, buffer, cancellationToken)) > 0)
+        var buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
+        try
         {
-            await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
-            total += read;
-            progress?.Report(total);
+            int read;
+            while ((read = await ReadWithIdleTimeoutAsync(source, buffer, cancellationToken)) > 0)
+            {
+                await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                total += read;
+                progress?.Report(total);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 

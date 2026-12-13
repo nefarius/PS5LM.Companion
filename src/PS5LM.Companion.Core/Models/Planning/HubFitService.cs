@@ -19,6 +19,8 @@ public sealed class HubFitService
 {
     public const int MaxConcurrent = 2;
 
+    private const int MaxCacheEntries = 512;
+
     private readonly IModelHub _hub;
 
     private readonly double _defaultBudgetGib;
@@ -63,6 +65,15 @@ public sealed class HubFitService
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var loadable = files.Where(file => file.IsLoadableModel).ToList();
+        var weightByFile = new Dictionary<string, SplitWeight>(loadable.Count, StringComparer.Ordinal);
+        foreach (var candidate in loadable)
+        {
+            if (!SplitGguf.IsLaterPart(candidate.Name))
+            {
+                weightByFile[candidate.Name] = SplitGguf.WeightBytes(candidate, loadable);
+            }
+        }
+
         var pending = new List<HubFile>();
         foreach (var file in loadable)
         {
@@ -73,7 +84,7 @@ public sealed class HubFitService
                 continue;
             }
 
-            var weight = SplitGguf.WeightBytes(file, loadable);
+            var weight = weightByFile[file.Name];
             if (ModelPlanner.WeightsAloneExceed(weight.Bytes, budget.Gib))
             {
                 yield return HubFileFit.TooBig(file.Name, "too big: the weights alone need more than is free");
@@ -97,7 +108,7 @@ public sealed class HubFitService
         var channel = Channel.CreateUnbounded<HubFileFit>();
         var gate = new SemaphoreSlim(MaxConcurrent);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var tasks = pending.Select(file => CheckQueuedAsync(repo, file, loadable, budget, gate, channel.Writer, linked.Token)).ToArray();
+        var tasks = pending.Select(file => CheckQueuedAsync(repo, file, weightByFile[file.Name], budget, gate, channel.Writer, linked.Token)).ToArray();
         var completing = Task.WhenAll(tasks).ContinueWith(
             antecedent =>
             {
@@ -132,7 +143,7 @@ public sealed class HubFitService
     private async Task CheckQueuedAsync(
         string repo,
         HubFile file,
-        IReadOnlyList<HubFile> files,
+        SplitWeight weight,
         ModelBudget budget,
         SemaphoreSlim gate,
         ChannelWriter<HubFileFit> writer,
@@ -143,7 +154,7 @@ public sealed class HubFitService
             await gate.WaitAsync(cancellationToken);
             try
             {
-                var fit = await CheckHeaderAsync(repo, file, files, budget, cancellationToken);
+                var fit = await CheckHeaderAsync(repo, file, weight, budget, cancellationToken);
                 await writer.WriteAsync(fit, cancellationToken);
             }
             finally
@@ -171,11 +182,10 @@ public sealed class HubFitService
     private async Task<HubFileFit> CheckHeaderAsync(
         string repo,
         HubFile file,
-        IReadOnlyList<HubFile> files,
+        SplitWeight weight,
         ModelBudget budget,
         CancellationToken cancellationToken)
     {
-        var weight = SplitGguf.WeightBytes(file, files);
         if (!weight.Complete)
         {
             return HubFileFit.Unknown(file.Name, "not all parts of this split model are listed");
@@ -197,6 +207,7 @@ public sealed class HubFitService
             {
                 // A truncated or unreadable header is not a property of the file: ask again next time.
                 _cache.TryAdd(key, fit);
+                TrimCacheIfNeeded();
             }
 
             return fit;
@@ -220,6 +231,27 @@ public sealed class HubFitService
 
         var plan = ModelPlanner.Plan(info, budget.Gib, budget.CtxCap, budget.ForcedKvType);
         return plan.Fits ? HubFileFit.Fits(name, plan) : HubFileFit.TooBig(name, plan.Why);
+    }
+
+    private void TrimCacheIfNeeded()
+    {
+        while (_cache.Count > MaxCacheEntries)
+        {
+            var removed = false;
+            foreach (var stale in _cache.Keys)
+            {
+                if (_cache.TryRemove(stale, out _))
+                {
+                    removed = true;
+                    break;
+                }
+            }
+
+            if (!removed)
+            {
+                break;
+            }
+        }
     }
 
     private static string CacheKey(string repo, HubFile file, long weightBytes, ModelBudget budget) =>

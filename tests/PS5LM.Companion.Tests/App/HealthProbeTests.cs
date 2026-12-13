@@ -18,13 +18,22 @@ public sealed class HealthProbeTests
     [InlineData("http://[::]:8082", null, "http://localhost:8082")]
     [InlineData("http://0.0.0.0:8083", null, "http://localhost:8083")]
     [InlineData("http://192.168.1.5:8084", null, "http://192.168.1.5:8084")]
-    [InlineData("http://dashboard.invalid:8085", null, "http://localhost:8085")]
+    [InlineData("http://dashboard.invalid:8085", null, "http://dashboard.invalid:8085")]
     [InlineData("https://companion.lan:8443/", null, "https://companion.lan:8443/")]
     [InlineData("https://+:8443", null, "https://localhost:8443")]
     [InlineData("https://[::]:8443", null, "https://localhost:8443")]
     [InlineData("http://localhost:8086", null, "http://localhost:8086")]
     public void The_probe_address_follows_the_listener_configuration(string? urls, string? ports, string expected) =>
         Assert.Equal(expected, HealthProbe.ResolveBaseUrl(urls, ports));
+
+    [Theory]
+    [InlineData("dashboard.invalid", true)]
+    [InlineData("companion.lan", true)]
+    [InlineData("localhost", false)]
+    [InlineData("192.168.1.5", false)]
+    [InlineData("[::1]", false)]
+    public void Only_dns_names_are_redirected_to_loopback(string host, bool expected) =>
+        Assert.Equal(expected, HealthProbe.ConnectsViaLoopback(host));
 
     [Theory]
     [InlineData("http://localhost:8080", "http://+:7000", "http://localhost:8080")]
@@ -128,5 +137,29 @@ public sealed class HealthProbeTests
 
         Assert.Equal("http://localhost:9090;http://+:8080", HealthProbe.ConfiguredEndpointUrls(environment));
         Assert.Null(HealthProbe.ConfiguredEndpointUrls(new Dictionary<string, string?> { ["URLS"] = "http://+:9001" }));
+    }
+
+    [Fact]
+    public async Task A_dns_name_is_probed_over_loopback_with_its_own_host_header()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        var request = Task.Run(async () =>
+        {
+            using var client = await listener.AcceptTcpClientAsync();
+            var stream = client.GetStream();
+            var buffer = new byte[4096];
+            var read = await stream.ReadAsync(buffer);
+            await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray());
+            return System.Text.Encoding.ASCII.GetString(buffer, 0, read);
+        });
+
+        var exit = await HealthProbe.ProbeAsync($"http://ps5lm.probe.invalid:{port}");
+
+        Assert.Equal(0, exit);
+        var text = await request;
+        Assert.Contains($"Host: ps5lm.probe.invalid:{port}", text, StringComparison.OrdinalIgnoreCase);
+        Assert.StartsWith("GET /health ", text, StringComparison.Ordinal);
     }
 }

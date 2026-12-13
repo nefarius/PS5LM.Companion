@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Sockets;
+
 namespace PS5LM.Companion.App;
 
 /// <summary>Probes the app's own <c>/health</c> endpoint for the container HEALTHCHECK.</summary>
@@ -24,15 +27,47 @@ internal static class HealthProbe
                 Environment.GetEnvironmentVariable("DOTNET_HTTP_PORTS"),
                 Environment.GetEnvironmentVariable("ASPNETCORE_HTTP_PORTS")));
 
+        return await ProbeAsync(first);
+    }
+
+    internal static async Task<int> ProbeAsync(string first)
+    {
         try
         {
-            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(4) };
+            // The request keeps the configured authority (Host header, TLS server name, certificate check); only the
+            // connection goes to this container, never through a proxy from HTTP_PROXY.
+            using var handler = new SocketsHttpHandler { UseProxy = false, ConnectCallback = ConnectAsync };
+            using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(4) };
             using var response = await client.GetAsync(new Uri(new Uri(first), "/health"));
             return response.IsSuccessStatusCode ? 0 : 1;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or UriFormatException)
         {
             return 1;
+        }
+    }
+
+    /// <summary>
+    /// A DNS name other than <c>localhost</c> makes Kestrel bind every interface, and the name may not resolve inside
+    /// the container: connect to loopback instead. IP addresses and <c>localhost</c> connect as written.
+    /// </summary>
+    internal static bool ConnectsViaLoopback(string host) =>
+        Uri.CheckHostName(host) == UriHostNameType.Dns && !host.Equals("localhost", StringComparison.OrdinalIgnoreCase);
+
+    private static async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
+    {
+        var endpoint = context.DnsEndPoint;
+        var target = ConnectsViaLoopback(endpoint.Host) ? new DnsEndPoint("localhost", endpoint.Port) : endpoint;
+        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            await socket.ConnectAsync(target, cancellationToken);
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
         }
     }
 
@@ -88,7 +123,7 @@ internal static class HealthProbe
 
     /// <summary>
     /// The address the container's own listener answers on: the first of <c>URLS</c> (else <c>ASPNETCORE_URLS</c>), else the first of the
-    /// <c>HTTP_PORTS</c> list, else Kestrel's default (port 5000) when neither names an address, else port 8080 for an unusable port list. Wildcard hosts (<c>+</c>, <c>*</c>, <c>0.0.0.0</c>, <c>[::]</c>) become <c>localhost</c>; other DNS names become <c>localhost</c> for HTTP only, so an HTTPS probe still matches its certificate.
+    /// <c>HTTP_PORTS</c> list, else Kestrel's default (port 5000) when neither names an address, else port 8080 for an unusable port list. Wildcard hosts (<c>+</c>, <c>*</c>, <c>0.0.0.0</c>, <c>[::]</c>) become <c>localhost</c>; other DNS names stay in the URL, so the Host header (<c>AllowedHosts</c>) and the TLS name match, and the probe connects to loopback instead.
     /// </summary>
     internal static string ResolveBaseUrl(string? urls, string? httpPorts)
     {
@@ -116,13 +151,6 @@ internal static class HealthProbe
         if (!Uri.TryCreate(resolved, UriKind.Absolute, out var uri))
         {
             return DefaultUrl;
-        }
-
-        // A host name other than localhost binds Kestrel to every interface, so the name itself may not resolve here.
-        // An HTTPS probe keeps the name: the certificate is validated against it.
-        if (!uri.IsLoopback && uri.HostNameType == UriHostNameType.Dns && uri.Scheme != Uri.UriSchemeHttps)
-        {
-            return new UriBuilder(uri) { Host = "localhost" }.Uri.GetLeftPart(UriPartial.Authority);
         }
 
         return resolved;
