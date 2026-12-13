@@ -16,6 +16,7 @@
         <MudStack Row="true" Spacing="2">
             <MudButton Variant="Variant.Outlined" OnClick="ScanAsync">Scan network</MudButton>
             <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="AddAsync">Add manually</MudButton>
+            <MudButton Variant="Variant.Outlined" OnClick="SetupAsync">Set up fresh console</MudButton>
         </MudStack>
         <MudText Typo="Typo.caption" Class="mt-2">A container on a bridge network only sees its own subnet. Use network_mode: host, or enter a CIDR in the scan.</MudText>
     </MudPaper>
@@ -27,6 +28,8 @@ else
         <MudChip T="string" Size="Size.Small" Color="Color.Success">@_ready ready</MudChip>
         <MudChip T="string" Size="Size.Small" Color="Color.Primary">@_generating generating</MudChip>
         <MudChip T="string" Size="Size.Small" Color="Color.Error">@_offline offline</MudChip>
+        <MudSpacer />
+        <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="UpdateAsync">Update consoles</MudButton>
     </MudStack>
     <MudGrid>
         @foreach (var console in Registry.All)
@@ -105,6 +108,10 @@ else
     private Task AddAsync() => ConsoleEditor.ShowAsync(Dialogs, null);
 
     private Task ScanAsync() => NetworkScanDialog.ShowAsync(Dialogs);
+
+    private Task SetupAsync() => ConsoleActions.SetupAsync(Dialogs, Navigation);
+
+    private Task UpdateAsync() => ConsoleActions.UpdateAsync(Dialogs, Navigation);
 
     private void Recount()
     {

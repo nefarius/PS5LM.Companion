@@ -1,0 +1,155 @@
+@using PS5LM.Companion.Core.Setup
+@inject ConsoleProvisioningService Provisioning
+@inject IConsoleRegistry Registry
+
+<MudDialog>
+    <DialogContent>
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+            Brings payloads and extra files up to the versions this companion pins, the same as the <code>update</code> command.
+            It never looks for newer upstream releases.
+        </MudAlert>
+        @if (_errors.Count > 0)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mb-3">@string.Join(" ", _errors)</MudAlert>
+        }
+        @if (ConsoleId is null)
+        {
+            <MudText Typo="Typo.subtitle2">Consoles</MudText>
+            @foreach (var console in Registry.All)
+            {
+                var id = console.Id;
+                <div>
+                    <MudCheckBox T="bool" Value="@_selected.Contains(id)" ValueChanged="@(on => Toggle(id, on))" Color="Color.Primary"
+                                 Label="@Label(console)" Disabled="@Provisioning.HasActiveFor(id)" />
+                </div>
+            }
+        }
+        <MudSwitch T="bool" @bind-Value="_apps" Color="Color.Primary" Label="Also update the installed PS5LM / PS5LM Plus app" />
+        <MudSwitch T="bool" @bind-Value="_settings" Color="Color.Primary" Label="Fix boot settings (autoload list, countdown, kstuff switch)" />
+        <MudSwitch T="bool" @bind-Value="_restart" Color="Color.Primary" Label="Restart updated payloads that are still running" />
+        <MudSwitch T="bool" @bind-Value="_upgradeManager" Color="Color.Primary" Label="Upgrade an older Payload Manager if needed" />
+        <MudSwitch T="bool" @bind-Value="_checkOnly" Color="Color.Primary" Label="Only check, change nothing" />
+        <MudExpansionPanels Class="mt-2">
+            <MudExpansionPanel Text="Advanced">
+                <MudSwitch T="bool" @bind-Value="_force" Color="Color.Warning" Label="Also replace an installed app that is newer than the pin" />
+            </MudExpansionPanel>
+        </MudExpansionPanels>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Cancel">Cancel</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="Start">@(_checkOnly ? "Check" : "Update")</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private readonly List<string> _errors = [];
+    private readonly HashSet<string> _selected = new(StringComparer.OrdinalIgnoreCase);
+    private bool _apps;
+    private bool _settings;
+    private bool _restart;
+    private bool _upgradeManager;
+    private bool _checkOnly;
+    private bool _force;
+
+    [CascadingParameter]
+    private IMudDialogInstance MudDialog { get; set; } = default!;
+
+    /// <summary>The console to update. Null updates the consoles chosen in the dialog.</summary>
+    [Parameter]
+    public string? ConsoleId { get; set; }
+
+    /// <summary>Returns the id of the started job, or null when cancelled.</summary>
+    public static async Task<string?> ShowAsync(IDialogService dialogs, string? consoleId = null)
+    {
+        var parameters = new DialogParameters<ConsoleUpdateDialog> { { dialog => dialog.ConsoleId, consoleId } };
+        var dialog = await dialogs.ShowAsync<ConsoleUpdateDialog>(
+            consoleId is null ? "Update consoles" : "Update console",
+            parameters,
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
+        return (await dialog.Result) is { Canceled: false, Data: string jobId } ? jobId : null;
+    }
+
+    protected override void OnInitialized()
+    {
+        // Pre-select what the last comparison found out of date.
+        var targets = ConsoleId is null ? Registry.All : Registry.All.Where(console => string.Equals(console.Id, ConsoleId, StringComparison.OrdinalIgnoreCase)).ToList();
+        foreach (var console in targets)
+        {
+            var updates = console.Store.Current.Updates;
+            if (ConsoleId is not null || updates is { Outdated.Count: > 0 } || updates is { Settings.Count: > 0 })
+            {
+                _selected.Add(console.Id);
+            }
+
+            _apps |= updates?.Outdated.Any(update => update.Id is "ps5lm" or "ps5lmplus") == true;
+            _settings |= updates is { Settings.Count: > 0 };
+        }
+    }
+
+    private static string Label(ConsoleRuntime console)
+    {
+        var updates = console.Store.Current.Updates;
+        var notes = new List<string>();
+        if (updates is { Outdated.Count: > 0 })
+        {
+            notes.Add($"{updates.Outdated.Count} outdated");
+        }
+
+        if (updates is { Settings.Count: > 0 })
+        {
+            notes.Add("boot settings differ");
+        }
+
+        return notes.Count == 0 ? $"{console.Name} ({console.Host})" : $"{console.Name} ({console.Host}) - {string.Join(", ", notes)}";
+    }
+
+    private void Toggle(string id, bool on)
+    {
+        if (on)
+        {
+            _selected.Add(id);
+        }
+        else
+        {
+            _selected.Remove(id);
+        }
+    }
+
+    private void Start()
+    {
+        _errors.Clear();
+        var options = new ConsoleUpdateRequest
+        {
+            IncludeApps = _apps,
+            IncludeSettings = _settings,
+            CheckOnly = _checkOnly,
+            Restart = _restart,
+            Force = _force,
+            UpgradePayloadManager = _upgradeManager,
+        };
+        ProvisioningStartResult result;
+        if (ConsoleId is not null)
+        {
+            result = Provisioning.StartUpdate(ConsoleId, options);
+        }
+        else if (_selected.Count == 0)
+        {
+            _errors.Add("Choose at least one console.");
+            return;
+        }
+        else
+        {
+            result = Provisioning.StartFleetUpdate(new FleetUpdateRequest { ConsoleIds = [.. _selected], Options = options });
+        }
+
+        if (!result.Started)
+        {
+            _errors.Add(result.Message ?? "The update could not be started.");
+            return;
+        }
+
+        MudDialog.Close(DialogResult.Ok(result.JobId));
+    }
+
+    private void Cancel() => MudDialog.Cancel();
+}

@@ -118,6 +118,7 @@ public sealed class ConsoleEditorDialogTests : BunitContext, IAsyncLifetime
         Services.AddSingleton<IConsoleProbe, UnusedProbe>();
         var transfers = new TransferService(new FakeHub(), registry, new MemoryTransferStore(), new TransferOptions(), TimeProvider.System);
         Services.AddSingleton(transfers);
+        Services.AddSingleton(ProvisioningFixtures.Idle(registry, transfers));
         Services.AddSingleton(new ConsoleSettingsService(registry, transfers, new HybridInferencePools(new InferenceOptions(), registry)));
 
         var cut = Render<MudDialogProvider>();
@@ -151,6 +152,7 @@ public sealed class ConsoleEditorDialogTests : BunitContext, IAsyncLifetime
         Services.AddSingleton<IConsoleProbe, UnusedProbe>();
         var transfers = new TransferService(new FakeHub(), registry, new MemoryTransferStore(), new TransferOptions(), TimeProvider.System);
         Services.AddSingleton(transfers);
+        Services.AddSingleton(ProvisioningFixtures.Idle(registry, transfers));
         Services.AddSingleton(new ConsoleSettingsService(registry, transfers, new HybridInferencePools(new InferenceOptions(), registry)));
 
         var cut = Render<MudDialogProvider>();
@@ -186,6 +188,7 @@ public sealed class ConsoleEditorDialogTests : BunitContext, IAsyncLifetime
         Services.AddSingleton(harness.Registry);
         Services.AddSingleton<IConsoleProbe, UnusedProbe>();
         Services.AddSingleton(harness.Service);
+        Services.AddSingleton(ProvisioningFixtures.Idle(harness.Registry, harness.Service));
         Services.AddSingleton(new ConsoleSettingsService(harness.Registry, harness.Service, new HybridInferencePools(new InferenceOptions(), harness.Registry)));
 
         var cut = Render<MudDialogProvider>();

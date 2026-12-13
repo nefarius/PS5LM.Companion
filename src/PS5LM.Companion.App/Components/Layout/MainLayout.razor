@@ -9,6 +9,7 @@
 @inject LatestReleaseChecker VersionChecker
 @inject IDialogService Dialogs
 @inject ISnackbar Snackbar
+@inject PS5LM.Companion.Core.Setup.ConsoleProvisioningService Provisioning
 
 <MudThemeProvider @bind-IsDarkMode="_dark" />
 <MudPopoverProvider />
@@ -125,6 +126,7 @@
                     </ActivatorContent>
                     <ChildContent>
                         <MudMenuItem Icon="@Icons.Material.Filled.Cable" OnClick="@(() => TestConsoleAsync(current))">Test connection</MudMenuItem>
+                        <MudMenuItem Icon="@Icons.Material.Filled.SystemUpdateAlt" OnClick="@(() => ConsoleActions.UpdateAsync(Dialogs, Navigation, current.Id))">Update...</MudMenuItem>
                         <MudMenuItem Icon="@Icons.Material.Filled.CopyAll" OnClick="@(() => CopyModelsAsync(current))" Disabled="@(Registry.All.Count < 2)">Copy models from this console...</MudMenuItem>
                         @if (current.Source == ConsoleSource.User)
                         {
@@ -135,6 +137,12 @@
                 </MudMenu>
             }
             <MudDivider Class="my-2" />
+            <MudNavLink Href="maintenance" Icon="@Icons.Material.Filled.SystemUpdateAlt">
+                <span class="nav-activity-row">
+                    Setup and updates
+                    <NavActivity Busy="@Provisioning.HasActive" Label="A setup or update is running" />
+                </span>
+            </MudNavLink>
             <MudNavLink Href="about" Icon="@Icons.Material.Filled.Info">About</MudNavLink>
         </MudNavMenu>
     </MudDrawer>
@@ -173,6 +181,7 @@
         Navigation.LocationChanged += OnLocationChanged;
         Registry.Changed += OnRegistryChanged;
         Transfers.Changed += OnTransfersChanged;
+        Provisioning.Changed += OnProvisioningChanged;
         foreach (var console in Registry.All)
         {
             _open[console.Id] = false;
@@ -255,7 +264,24 @@
     private Task EditConsoleAsync(ConsoleRuntime console) => ConsoleActions.EditAsync(Dialogs, Navigation, console);
 
     private Task RemoveConsoleAsync(ConsoleRuntime console) =>
-        ConsoleActions.RemoveAsync(Dialogs, Snackbar, Registry, Transfers, console, "Delete");
+        ConsoleActions.RemoveAsync(Dialogs, Snackbar, Registry, Transfers, console, "Delete", Provisioning);
+
+    private void OnProvisioningChanged()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            _ = InvokeAsync(StateHasChanged);
+        }
+        catch (ObjectDisposedException)
+        {
+            // The circuit ended.
+        }
+    }
 
     private Task CopyModelsAsync(ConsoleRuntime console) => ModelCopyDialog.ShowAsync(Dialogs, console.Id);
 
@@ -523,6 +549,7 @@
         Navigation.LocationChanged -= OnLocationChanged;
         Registry.Changed -= OnRegistryChanged;
         Transfers.Changed -= OnTransfersChanged;
+        Provisioning.Changed -= OnProvisioningChanged;
         foreach (var console in Registry.All)
         {
             console.Store.Changed -= OnStatusChanged;

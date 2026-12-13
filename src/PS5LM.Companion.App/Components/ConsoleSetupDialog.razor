@@ -1,0 +1,134 @@
+@using PS5LM.Companion.Core.Setup
+@inject ConsoleProvisioningService Provisioning
+
+<MudDialog>
+    <DialogContent>
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+            Prepares a console that already runs Payload Manager, the same as the <code>setup</code> command. It uploads the pinned payloads,
+            sets up autoload and installs the app. It takes several minutes and keeps running if you close this page.
+        </MudAlert>
+        @if (_errors.Count > 0)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mb-3">@string.Join(" ", _errors)</MudAlert>
+        }
+        <MudTextField @bind-Value="_host" Label="Host" Required="true" HelperText="IP address or host name of the console." Class="mb-2" />
+        <MudSelect T="string" @bind-Value="_app" Label="App to install" Class="mb-2">
+            @foreach (var app in Provisioning.Manifest?.Apps ?? [])
+            {
+                <MudSelectItem T="string" Value="@app.Id">@app.Name @app.Version</MudSelectItem>
+            }
+            <MudSelectItem T="string" Value="@SkipApp">None (payloads only)</MudSelectItem>
+        </MudSelect>
+        <MudSwitch T="bool" @bind-Value="_upgradeManager" Color="Color.Primary" Label="Upgrade an older Payload Manager if needed" />
+        <MudSwitch T="bool" @bind-Value="_force" Color="Color.Primary" Label="Upload everything again and reinstall the app" />
+        <MudSwitch T="bool" Value="_register" ValueChanged="RegisterChanged" Color="Color.Primary" Label="Add the console to the companion when setup finishes" />
+        @if (_register)
+        {
+            <MudTextField T="string" Value="@_name" ValueChanged="NameChanged" Label="Name" Class="mb-2" />
+            <MudTextField @bind-Value="_id" Label="Id" Immediate="true" OnBlur="TouchId" HelperText="Used in the address. Suggested from the name." Class="mb-2" />
+            <MudTextField @bind-Value="_description" Label="Description" Class="mb-2" />
+            <MudTextField @bind-Value="_location" Label="Location" Class="mb-2" />
+        }
+        <MudExpansionPanels Class="mt-2">
+            <MudExpansionPanel Text="Advanced">
+                <MudNumericField @bind-Value="_ftpPort" Label="FTP port" Min="1" Max="65535" Class="mb-2" />
+                <MudNumericField @bind-Value="_elfldrPort" Label="elfldr port" Min="1" Max="65535" Class="mb-2" />
+                <MudTextField @bind-Value="_payloadManagerUrl" Label="Payload Manager URL" HelperText="Empty uses http://host:8084." Class="mb-2" />
+                <MudNumericField @bind-Value="_voidShellPort" Label="VoidShell port" Min="1" Max="65535" />
+            </MudExpansionPanel>
+        </MudExpansionPanels>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Cancel">Cancel</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="Start">Start setup</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private const string SkipApp = "skip";
+
+    private readonly List<string> _errors = [];
+    private string _host = string.Empty;
+    private string? _app;
+    private bool _upgradeManager;
+    private bool _force;
+    private bool _register = true;
+    private bool _idTouched;
+    private string _name = string.Empty;
+    private string _id = string.Empty;
+    private string _description = string.Empty;
+    private string _location = string.Empty;
+    private int _ftpPort = 2121;
+    private int _elfldrPort = 9021;
+    private int _voidShellPort = 7007;
+    private string? _payloadManagerUrl;
+
+    [CascadingParameter]
+    private IMudDialogInstance MudDialog { get; set; } = default!;
+
+    /// <summary>Host filled in beforehand, for example from a network scan.</summary>
+    [Parameter]
+    public string? InitialHost { get; set; }
+
+    /// <summary>Returns the id of the started job, or null when cancelled.</summary>
+    public static async Task<string?> ShowAsync(IDialogService dialogs, string? initialHost = null)
+    {
+        var parameters = new DialogParameters<ConsoleSetupDialog> { { dialog => dialog.InitialHost, initialHost } };
+        var dialog = await dialogs.ShowAsync<ConsoleSetupDialog>(
+            "Set up a fresh console",
+            parameters,
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true });
+        return (await dialog.Result) is { Canceled: false, Data: string jobId } ? jobId : null;
+    }
+
+    protected override void OnInitialized()
+    {
+        _host = InitialHost?.Trim() ?? string.Empty;
+        _app = Provisioning.Manifest?.Apps.FirstOrDefault()?.Id ?? SkipApp;
+    }
+
+    private void RegisterChanged(bool value) => _register = value;
+
+    private void NameChanged(string value)
+    {
+        _name = value;
+        if (!_idTouched)
+        {
+            _id = ConsoleIds.Suggest(value);
+        }
+    }
+
+    private void TouchId() => _idTouched = true;
+
+    private void Start()
+    {
+        _errors.Clear();
+        var skip = _app is null || _app == SkipApp;
+        var result = Provisioning.StartSetup(new ConsoleSetupRequest
+        {
+            Host = _host,
+            AppId = skip ? null : _app,
+            SkipApp = skip,
+            UpgradePayloadManager = _upgradeManager,
+            Force = _force,
+            FtpPort = _ftpPort,
+            ElfldrPort = _elfldrPort,
+            PayloadManagerUrl = _payloadManagerUrl,
+            VoidShellPort = _voidShellPort,
+            RegisterConsole = _register,
+            ConsoleId = _id,
+            DisplayName = _name,
+            Description = _description,
+            Location = _location,
+        });
+        if (!result.Started)
+        {
+            _errors.Add(result.Message ?? "Setup could not be started.");
+            return;
+        }
+
+        MudDialog.Close(DialogResult.Ok(result.JobId));
+    }
+
+    private void Cancel() => MudDialog.Cancel();
+}

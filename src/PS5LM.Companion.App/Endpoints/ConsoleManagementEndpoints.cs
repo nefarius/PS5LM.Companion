@@ -5,6 +5,8 @@ using PS5LM.Companion.Core.Discovery;
 using PS5LM.Companion.Core.Domain;
 using PS5LM.Companion.Core.Transfers;
 
+using ConsoleProvisioningService = PS5LM.Companion.Core.Setup.ConsoleProvisioningService;
+
 namespace PS5LM.Companion.App.Endpoints;
 
 public class ConsoleSettingsBody
@@ -129,7 +131,7 @@ public sealed class UpdateConsoleBody : ConsoleSettingsBody
     public string? Id { get; set; }
 }
 
-public sealed class UpdateConsoleEndpoint(IConsoleRegistry registry, TransferService transfers, ConsoleSettingsService settings) : Endpoint<UpdateConsoleBody>
+public sealed class UpdateConsoleEndpoint(IConsoleRegistry registry, TransferService transfers, ConsoleSettingsService settings, ConsoleProvisioningService provisioning) : Endpoint<UpdateConsoleBody>
 {
     public override void Configure()
     {
@@ -141,6 +143,12 @@ public sealed class UpdateConsoleEndpoint(IConsoleRegistry registry, TransferSer
     public override async Task HandleAsync(UpdateConsoleBody request, CancellationToken ct)
     {
         var id = Route<string>("consoleId") ?? "";
+        if (provisioning.HasActiveFor(id))
+        {
+            await Send.ResultAsync(ApiResults.Error("A setup or update is running on this console. Wait for it to finish before changing it.", StatusCodes.Status409Conflict));
+            return;
+        }
+
         var requested = request.Id?.Trim();
         var renaming = !string.IsNullOrEmpty(requested)
             && !string.Equals(requested, id.Trim(), StringComparison.OrdinalIgnoreCase);
@@ -163,7 +171,7 @@ public sealed class UpdateConsoleEndpoint(IConsoleRegistry registry, TransferSer
     }
 }
 
-public sealed class DeleteConsoleEndpoint(IConsoleRegistry registry, TransferService transfers) : EndpointWithoutRequest
+public sealed class DeleteConsoleEndpoint(IConsoleRegistry registry, TransferService transfers, ConsoleProvisioningService provisioning) : EndpointWithoutRequest
 {
     public override void Configure()
     {
@@ -175,6 +183,12 @@ public sealed class DeleteConsoleEndpoint(IConsoleRegistry registry, TransferSer
     public override async Task HandleAsync(CancellationToken ct)
     {
         var id = Route<string>("consoleId") ?? "";
+        if (provisioning.HasActiveFor(id))
+        {
+            await Send.ResultAsync(ApiResults.Error("A setup or update is running on this console. Wait for it to finish before removing it.", StatusCodes.Status409Conflict));
+            return;
+        }
+
         if (transfers.HasActive(id))
         {
             await Send.ResultAsync(ApiResults.Error("Cancel this console's transfers before removing it.", StatusCodes.Status409Conflict));

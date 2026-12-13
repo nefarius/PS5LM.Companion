@@ -120,6 +120,7 @@ public sealed class ConsoleNavigationActionTests
         var transfers = Idle(registry);
         ctx.Services.AddSingleton<IConsoleRegistry>(registry);
         ctx.Services.AddSingleton(transfers);
+        ctx.Services.AddSingleton(ProvisioningFixtures.Idle(registry, transfers));
         ctx.Services.AddSingleton(new ConsoleSettingsService(registry, transfers, new EmptyPools()));
         ctx.Services.AddSingleton<IConsoleProbe>(new UnusedProbe());
         ctx.Services.AddMudServices();
@@ -150,6 +151,7 @@ public sealed class ConsoleNavigationActionTests
     {
         ctx.Services.AddSingleton(registry);
         ctx.Services.AddSingleton(transfers);
+        ctx.Services.AddSingleton(ProvisioningFixtures.Idle(registry, transfers));
         ctx.Services.AddSingleton<IConsoleProbe>(new UnusedProbe());
         ctx.Services.AddMudServices();
     }

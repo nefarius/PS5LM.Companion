@@ -1,5 +1,6 @@
 using PS5LM.Companion.Core.Consoles;
 using PS5LM.Companion.Core.Domain;
+using PS5LM.Companion.Core.Setup;
 using PS5LM.Companion.Core.Transfers;
 using PS5LM.Companion.Core.Updates;
 
@@ -13,6 +14,7 @@ namespace PS5LM.Companion.App.Monitoring;
 public sealed partial class ComponentUpdateMonitor(
     IConsoleRegistry consoles,
     TransferService transfers,
+    ConsoleProvisioningService provisioning,
     ILogger<ComponentUpdateMonitor> logger) : BackgroundService
 {
     private static readonly TimeSpan Poll = TimeSpan.FromSeconds(5);
@@ -121,7 +123,8 @@ public sealed partial class ComponentUpdateMonitor(
         {
             while (!loop.IsCancellationRequested)
             {
-                if (!CanCheck(console.Store.Current, transfers.HasActive(console.Id)))
+                // A setup or update run owns the console's FTP and Payload Manager; the job refreshes the comparison itself.
+                if (!CanCheck(console.Store.Current, transfers.HasActive(console.Id)) || provisioning.HasActiveFor(console.Id))
                 {
                     await DelayAsync(Poll, loop.Token);
                     continue;
