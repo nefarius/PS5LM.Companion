@@ -375,7 +375,9 @@ internal sealed class SetupHarness : IDisposable
 
         public async Task UploadAsync(string fileName, Stream content, CancellationToken cancellationToken)
         {
-            if (owner.UploadFails.Contains(fileName))
+            // Payload Manager 0.6.x rejects pldmgr* names over HTTP /manage:upload (payload_mgr_import_to_storage_mode).
+            if (owner.UploadFails.Contains(fileName)
+                || (!owner.LegacyList && fileName.StartsWith("pldmgr", StringComparison.OrdinalIgnoreCase)))
             {
                 throw new IOException($"Payload Manager refused the upload of {fileName} (500).");
             }

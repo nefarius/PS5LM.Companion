@@ -128,6 +128,11 @@ public sealed class SetupRunner(SetupManifest manifest, SetupOptions options, Se
             return false;
         }
 
+        return await UpgradePayloadManagerIfNeededAsync(running, text, cancellationToken);
+    }
+
+    internal async Task<bool> UpgradePayloadManagerIfNeededAsync(Version running, string text, CancellationToken cancellationToken)
+    {
         var wanted = manifest.PayloadManager;
         PayloadManagerVersion.TryParse(wanted.Version, out var target);
         PayloadManagerVersion.TryParse(wanted.MinimumVersion, out var minimum);
@@ -152,7 +157,7 @@ public sealed class SetupRunner(SetupManifest manifest, SetupOptions options, Se
             return true;
         }
 
-        return await new PayloadManagerUpgrade(manifest, options, services, Add, Notify).RunAsync(target, cancellationToken);
+        return await new PayloadManagerUpgrade(manifest, options, services, Add, Notify).RunAsync(running, target, cancellationToken);
     }
 
     // The boot list can still be counting down or sending payloads. Launching over that is how a second kstuff gets sent.

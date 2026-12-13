@@ -110,13 +110,7 @@ public sealed class UpdateRunner
             return true;
         }
 
-        var ok = await _setup.EnsurePayloadManagerAsync(cancellationToken);
-        if (ok && await _services.Manager.GetVersionAsync(cancellationToken) is { } now && PayloadManagerVersion.TryParse(now, out var after) && after >= target)
-        {
-            Add("Payload Manager", SetupStatus.Ok, $"Updated to {now}.");
-        }
-
-        return ok;
+        return await _setup.UpgradePayloadManagerIfNeededAsync(running, text, cancellationToken);
     }
 
     private async Task UpdatePayloadsAsync(CancellationToken cancellationToken)

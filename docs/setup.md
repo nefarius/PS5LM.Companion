@@ -149,7 +149,9 @@ Existing OnionHEN plugins (`v0.0.1` / `v0.0.2`) should be upgraded to `v0.0.3` b
 ## Payload Manager upgrade
 
 Payload Manager 0.5.x and 0.6.x look in `/data/pldmgr/payloads/pldmgr/` at startup for a newer `pldmgr*.elf` and hand off to it.
-Setup uploads `pldmgr_v0.6.5.elf` (the `_vX.Y.Z` suffix is what puts it in that folder), which makes the upgrade survive reboots.
+On 0.5.x, setup uploads `pldmgr_v0.6.5.elf` through Payload Manager's HTTP upload (the `_vX.Y.Z` suffix puts it in that folder).
+Payload Manager 0.6.x rejects `pldmgr*` filenames over `/manage:upload`, so setup and `update` write `pldmgr_v0.6.5.elf` over FTP
+into `/data/pldmgr/payloads/pldmgr/` instead. Either way, storing it there makes the upgrade survive reboots.
 To switch now it then:
 
 1. makes sure elfldr listens on 9021 (stores and launches it through the old manager if not);
