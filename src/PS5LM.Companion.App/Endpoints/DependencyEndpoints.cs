@@ -48,7 +48,7 @@ public sealed class LaunchDependencyEndpoint(IConsoleRegistry registry) : Endpoi
         }
 
         var id = Route<string>("id");
-        await Send.ResultAsync(await ApiResults.GuardAsync(async () => ApiResults.From(await console.Dependencies.LaunchAsync(id, ct))));
+        await Send.ResultAsync(await ApiResults.GuardAsync(Logger, HttpContext, async () => ApiResults.From(await console.Dependencies.LaunchAsync(id, ct))));
     }
 }
 
@@ -70,6 +70,6 @@ public sealed class RestartPayloadManagerEndpoint(IConsoleRegistry registry) : E
             return;
         }
 
-        await Send.ResultAsync(await ApiResults.GuardAsync(async () => ApiResults.From(await console.ManagerRestart.RestartAsync(ct))));
+        await Send.ResultAsync(await ApiResults.GuardAsync(Logger, HttpContext, async () => ApiResults.From(await console.ManagerRestart.RestartAsync(ct))));
     }
 }
