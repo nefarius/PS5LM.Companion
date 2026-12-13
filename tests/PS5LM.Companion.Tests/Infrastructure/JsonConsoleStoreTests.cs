@@ -84,4 +84,45 @@ public sealed class JsonConsoleStoreTests
 
         public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
             Messages.Add(formatter(state, exception));
-    }}
+    }
+
+    [Fact]
+    public void Saving_keeps_an_entry_that_failed_validation_on_load()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "ps5lm-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "consoles.json");
+        File.WriteAllText(path, """
+            [
+              { "id": "den", "options": { "host": "10.0.0.8" } },
+              { "id": "legacy", "options": { "host": "bad host name", "displayName": "Old box" } }
+            ]
+            """);
+        var store = new JsonConsoleStore(path, NullLogger<JsonConsoleStore>.Instance);
+
+        var loaded = store.Load();
+        store.Save([.. loaded, new("attic", new PS5Options { Host = "10.0.0.9" })]);
+
+        Assert.Equal(["den", "attic"], new JsonConsoleStore(path, NullLogger<JsonConsoleStore>.Instance).Load().Select(c => c.Id));
+        var text = File.ReadAllText(path);
+        Assert.Contains("legacy", text, StringComparison.Ordinal);
+        Assert.Contains("bad host name", text, StringComparison.Ordinal);
+        Assert.Contains("Old box", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_saved_console_replaces_a_rejected_entry_with_the_same_id()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "ps5lm-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "consoles.json");
+        File.WriteAllText(path, """[ { "id": "legacy", "options": { "host": "bad host name" } } ]""");
+        var store = new JsonConsoleStore(path, NullLogger<JsonConsoleStore>.Instance);
+
+        store.Save([new("legacy", new PS5Options { Host = "10.0.0.5" })]);
+
+        var console = Assert.Single(store.Load());
+        Assert.Equal("10.0.0.5", console.Options.Host);
+        Assert.DoesNotContain("bad host name", File.ReadAllText(path), StringComparison.Ordinal);
+    }
+}
