@@ -139,6 +139,29 @@ public sealed class ModelControlServiceTests
     }
 
     [Fact]
+    public async Task A_load_that_waited_for_the_gate_rechecks_whether_the_model_is_still_loaded()
+    {
+        var fs = ConsoleFixtures.PS5LMInstalled().AddFile("/data/PS5LM/models/a.gguf", new byte[1]);
+        var gate = new ConsoleCommandGate();
+        var status = new CompanionStatusService(new PS5Options { Host = "ps5" }, fs, _llama, new FakeSensorProbe(), new FakePayloadCatalog(), new FakeElfldrProbe(), _tracker, _time);
+        var control = new ModelControlService(fs, new ModelCatalog(fs), status, _store, _tracker, TimeSpan.FromSeconds(600), gate);
+        _store.Publish(CompanionStatus.Initial with { LoadedModel = "a.gguf" });
+
+        await gate.Semaphore.WaitAsync();
+        var load = control.LoadAsync("/data/PS5LM/models/a.gguf", CancellationToken.None);
+        await Task.Delay(200);
+        Assert.False(load.IsCompleted);
+
+        // A close that held the gate unloaded the model before the load got its turn.
+        _store.Publish(CompanionStatus.Initial);
+        gate.Semaphore.Release();
+        var result = await load;
+
+        Assert.Equal(OperationOutcome.Accepted, result.Outcome);
+        Assert.Equal("/data/PS5LM/models/a.gguf\n", fs.Text("/data/PS5LM/load"));
+    }
+
+    [Fact]
     public async Task A_pending_unload_outranks_the_already_loaded_no_op()
     {
         var fs = ConsoleFixtures.PS5LMInstalled()
