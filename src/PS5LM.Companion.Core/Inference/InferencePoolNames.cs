@@ -21,7 +21,7 @@ public sealed class InferencePoolNames
         var seenPrefixes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (alias, names) in list)
         {
-            foreach (var name in names.Select(n => n.Trim()).Where(n => n.Length > 0))
+            foreach (var name in (names ?? []).Select(n => n?.Trim() ?? "").Where(n => n.Length > 0))
             {
                 if (name.EndsWith('*'))
                 {
@@ -80,7 +80,7 @@ public sealed class InferencePoolNames
         var claimed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (alias, names) in list)
         {
-            foreach (var name in names.Select(n => n.Trim()).Where(n => n.Length > 0))
+            foreach (var name in (names ?? []).Select(n => n?.Trim() ?? "").Where(n => n.Length > 0))
             {
                 if (!name.EndsWith('*') && aliases.Contains(name) && !name.Equals(alias, StringComparison.OrdinalIgnoreCase))
                 {

@@ -68,6 +68,11 @@ public sealed class ElfldrSender(string host, int port) : IElfldrSender
 {
     private static readonly TimeSpan SettleTime = TimeSpan.FromMilliseconds(500);
 
+    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>Payloads are a few megabytes at most; a console that takes longer than this to read one is stuck.</summary>
+    private static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(60);
+
     /// <summary>Connects and waits briefly: a healthy elfldr stays silent, a wedged one closes the connection straight away.
     /// elfldr has no handshake or readiness reply (it reads a raw ELF until the peer closes), so this is a best-effort guard against the
     /// observed wedged state, not proof that a payload will run.</summary>
@@ -92,11 +97,33 @@ public sealed class ElfldrSender(string host, int port) : IElfldrSender
     public async Task SendAsync(string filePath, CancellationToken cancellationToken)
     {
         using var client = new TcpClient();
-        await client.ConnectAsync(host, port, cancellationToken);
+        using (var connect = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        {
+            connect.CancelAfter(ConnectTimeout);
+            try
+            {
+                await client.ConnectAsync(host, port, connect.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new IOException($"Timed out connecting to elfldr at {host}:{port}.");
+            }
+        }
+
         await using var stream = client.GetStream();
         await using var file = File.OpenRead(filePath);
-        await file.CopyToAsync(stream, cancellationToken);
-        await stream.FlushAsync(cancellationToken);
+        using var write = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        write.CancelAfter(WriteTimeout);
+        try
+        {
+            await file.CopyToAsync(stream, write.Token);
+            await stream.FlushAsync(write.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new IOException($"Timed out sending the payload to elfldr at {host}:{port}.");
+        }
+
         client.Client.Shutdown(SocketShutdown.Send);
     }
 }

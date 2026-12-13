@@ -215,6 +215,87 @@ public sealed class InferencePoolSourceTests
         Assert.Single(warnings);
     }
 
+    [Fact]
+    public void Removing_a_console_leaves_the_stored_pools_and_drops_a_pool_without_consoles()
+    {
+        var registry = Registry();
+        Assert.True(registry.Add("den", new PS5Options { Host = "10.0.0.8" }).Succeeded);
+        Assert.True(registry.Add("solo", new PS5Options { Host = "10.0.0.9" }).Succeeded);
+        var store = new MemoryPoolStore();
+        var pools = new HybridInferencePools(new InferenceOptions(), registry, store, _ => { });
+        Assert.True(pools.Add("shared", "b.gguf", ["den", "a"]).Succeeded);
+        Assert.True(pools.Add("alone", "b.gguf", ["solo"]).Succeeded);
+
+        Assert.True(registry.Remove("den").Succeeded);
+        Assert.True(registry.Remove("solo").Succeeded);
+
+        Assert.Equal(["a"], pools.Find("shared")!.Consoles);
+        Assert.Null(pools.Find("alone"));
+        Assert.Equal(["a"], Assert.Single(store.Pools).Consoles);
+    }
+
+    [Fact]
+    public void An_edit_returns_the_pool_it_stored()
+    {
+        var pools = Source(new MemoryPoolStore(), [], configured: false);
+
+        var result = pools.Add("extra", "b.gguf", ["a"]);
+
+        Assert.Equal("b.gguf", result.Pool!.Model);
+    }
+
+    [Fact]
+    public async Task Rename_notifications_arrive_in_the_order_the_renames_were_committed()
+    {
+        var pools = Source(new MemoryPoolStore(), [], configured: false);
+        Assert.True(pools.Add("chat", "b.gguf", ["a"]).Succeeded);
+        Assert.True(pools.Add("other", "c.gguf", ["a"]).Succeeded);
+        var seen = new List<(string From, string To)>();
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        pools.AliasChanged += (from, to) =>
+        {
+            lock (seen)
+            {
+                seen.Add((from, to));
+            }
+
+            if (from == "chat")
+            {
+                // The first subscriber is slow: the second rename must not overtake its notification.
+                entered.Set();
+                release.Wait(TimeSpan.FromSeconds(10));
+            }
+        };
+
+        var first = Task.Run(() => pools.Update("chat", "b.gguf", ["a"], "middle"));
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
+        var second = Task.Run(() => pools.Update("other", "c.gguf", ["a"], "chat"));
+        await Task.Delay(200);
+
+        lock (seen)
+        {
+            Assert.Equal([("chat", "middle")], seen);
+        }
+
+        release.Set();
+        Assert.True((await first).Succeeded);
+        Assert.True((await second).Succeeded);
+        Assert.Equal([("chat", "middle"), ("other", "chat")], seen);
+    }
+
+    [Fact]
+    public void A_null_alternate_name_is_ignored_and_the_longest_name_is_accepted()
+    {
+        Assert.Equal(["x"], InferencePoolRules.NormalizeNames(["x", null!]));
+        var longest = new string('a', 100);
+        var tooLong = new string('a', 101);
+
+        Assert.Empty(InferencePoolRules.Errors("chat", "m.gguf", ["a"], _ => true, [longest, longest + "*"]));
+        Assert.NotEmpty(InferencePoolRules.Errors("chat", "m.gguf", ["a"], _ => true, [tooLong]));
+        Assert.Null(new InferencePoolNames([("chat", (IReadOnlyList<string>)[null!, "x"])]).Resolve("nothing"));
+    }
+
     private static ConsoleRegistry Registry()
     {
         var consoles = new ConsolesOptions();

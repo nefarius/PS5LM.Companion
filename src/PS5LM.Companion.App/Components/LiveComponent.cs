@@ -18,7 +18,7 @@ public abstract class LiveComponent : ComponentBase, IDisposable
     private static readonly TimeSpan Coalesce = TimeSpan.FromMilliseconds(250);
 
     private int _scheduled;
-    private bool _disposed;
+    private volatile bool _disposed;
     private string? _boundId;
     private CompanionStatusStore? _subscribed;
 
@@ -33,6 +33,9 @@ public abstract class LiveComponent : ComponentBase, IDisposable
 
     [Inject]
     private NavigationManager Navigation { get; set; } = default!;
+
+    [Inject]
+    private ILogger<LiveComponent> Logger { get; set; } = default!;
 
     /// <summary>The console id from the route, unchanged in case.</summary>
     [Parameter]
@@ -75,14 +78,11 @@ public abstract class LiveComponent : ComponentBase, IDisposable
             && string.Equals(renamedFrom.Id, ConsoleId, StringComparison.OrdinalIgnoreCase))
         {
             var target = PathWithConsoleId(renamedFrom.Id, renamedTo.Id) ?? $"/consoles/{renamedTo.Id}";
-            try
+            _ = OnRendererAsync(() =>
             {
-                _ = InvokeAsync(() => Navigation.NavigateTo(target));
-            }
-            catch (ObjectDisposedException)
-            {
-                // The circuit ended.
-            }
+                Navigation.NavigateTo(target);
+                return Task.CompletedTask;
+            });
 
             return;
         }
@@ -91,18 +91,12 @@ public abstract class LiveComponent : ComponentBase, IDisposable
             && change.Previous is { } removed
             && string.Equals(removed.Id, ConsoleId, StringComparison.OrdinalIgnoreCase))
         {
-            try
+            _ = OnRendererAsync(() =>
             {
-                _ = InvokeAsync(() =>
-                {
-                    Snackbar.Add($"{removed.Name} was removed.", Severity.Info);
-                    Navigation.NavigateTo("/");
-                });
-            }
-            catch (ObjectDisposedException)
-            {
-                // The circuit ended.
-            }
+                Snackbar.Add($"{removed.Name} was removed.", Severity.Info);
+                Navigation.NavigateTo("/");
+                return Task.CompletedTask;
+            });
 
             return;
         }
@@ -111,19 +105,44 @@ public abstract class LiveComponent : ComponentBase, IDisposable
             && change.Current is { } current
             && string.Equals(current.Id, ConsoleId, StringComparison.OrdinalIgnoreCase))
         {
-            try
+            _ = OnRendererAsync(async () =>
             {
-                _ = InvokeAsync(async () =>
+                SubscribeToTarget();
+                await OnConsoleChangedAsync();
+                OnChanged();
+            });
+        }
+    }
+
+    /// <summary>
+    /// Runs work on the renderer's thread unless the page is gone by the time it gets its turn. A circuit that ended,
+    /// or work that throws, must not surface as an unobserved task exception.
+    /// </summary>
+    private async Task OnRendererAsync(Func<Task> work)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            await InvokeAsync(async () =>
+            {
+                // The page may have been disposed while this was queued: do not touch subscriptions or navigation then.
+                if (!_disposed)
                 {
-                    SubscribeToTarget();
-                    await OnConsoleChangedAsync();
-                    OnChanged();
-                });
-            }
-            catch (ObjectDisposedException)
-            {
-                // The circuit ended.
-            }
+                    await work();
+                }
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // The circuit ended.
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.LogWarning(ex, "A live update of {Page} failed", GetType().Name);
         }
     }
 
@@ -162,6 +181,13 @@ public abstract class LiveComponent : ComponentBase, IDisposable
         if (_subscribed is not null)
         {
             _subscribed.Changed -= OnStatusChanged;
+            _subscribed = null;
+        }
+
+        // A page that was disposed must not subscribe again: nothing would ever unsubscribe it.
+        if (_disposed)
+        {
+            return;
         }
 
         _subscribed = Target?.Store;
@@ -192,18 +218,11 @@ public abstract class LiveComponent : ComponentBase, IDisposable
             return;
         }
 
-        try
+        await OnRendererAsync(async () =>
         {
-            await InvokeAsync(async () =>
-            {
-                await OnLiveChangeAsync();
-                StateHasChanged();
-            });
-        }
-        catch (ObjectDisposedException)
-        {
-            // The circuit ended while the refresh was pending.
-        }
+            await OnLiveChangeAsync();
+            StateHasChanged();
+        });
     }
 
     public void Dispose()
@@ -212,6 +231,7 @@ public abstract class LiveComponent : ComponentBase, IDisposable
         if (_subscribed is not null)
         {
             _subscribed.Changed -= OnStatusChanged;
+            _subscribed = null;
         }
 
         Transfers.Changed -= OnChanged;

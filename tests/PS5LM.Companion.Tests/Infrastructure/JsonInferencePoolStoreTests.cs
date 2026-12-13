@@ -97,6 +97,37 @@ public sealed class JsonInferencePoolStoreTests
         Assert.DoesNotContain("second.gguf", File.ReadAllText(path), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_null_entry_is_ignored_and_saving_leaves_no_temp_file()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "ps5lm-tests", Guid.NewGuid().ToString("N"), "inference-pools.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, """[ { "alias": "kept", "model": "qwen.gguf", "consoles": ["a"] }, null ]""");
+        var store = new JsonInferencePoolStore(path, NullLogger<JsonInferencePoolStore>.Instance, OneConsole());
+
+        var loaded = Assert.Single(store.Load());
+        store.Save([loaded]);
+
+        Assert.Equal("kept", loaded.Alias);
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(path)!, "*.tmp"));
+    }
+
+    [Fact]
+    public void A_file_that_cannot_be_moved_aside_is_never_overwritten()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "ps5lm-tests", Guid.NewGuid().ToString("N"), "inference-pools.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "{ broken");
+        var store = new JsonInferencePoolStore(path, NullLogger<JsonInferencePoolStore>.Instance, Empty());
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.Empty(store.Load());
+            Assert.Throws<IOException>(() => store.Save([]));
+        }
+
+        Assert.Equal("{ broken", File.ReadAllText(path));
+    }
+
     private static ConsoleRegistry Empty() => new(new ConsolesOptions(), new FakeConnectorFactory(), TimeProvider.System);
 
     private static ConsoleRegistry OneConsole()

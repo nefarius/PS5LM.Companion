@@ -24,7 +24,7 @@ internal static class ListenAddressGuard
                 + "override a blank token.");
         }
 
-        if (!string.IsNullOrEmpty(options.AccessToken) || options.AllowAnonymous || IsLoopbackOnly(urls))
+        if (!string.IsNullOrWhiteSpace(options.AccessToken) || options.AllowAnonymous || IsLoopbackOnly(urls))
         {
             return;
         }

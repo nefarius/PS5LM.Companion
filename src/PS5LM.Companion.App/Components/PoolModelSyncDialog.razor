@@ -1,5 +1,6 @@
 @using PS5LM.Companion.Core.Inference
 @inject PoolSyncService PoolSync
+@implements IDisposable
 @inject IInferencePoolSource Pools
 
 <MudDialog>
@@ -7,6 +8,10 @@
         @if (_loading)
         {
             <MudProgressLinear Indeterminate="true" />
+        }
+        else if (_unreachable.Count > 0 && _models.Count == 0)
+        {
+            <MudAlert Severity="Severity.Warning">No model files were found. Could not list @string.Join(", ", _unreachable.Select(c => $"{c.ConsoleId} ({c.Message})")).</MudAlert>
         }
         else if (_models.Count == 0)
         {
@@ -27,6 +32,10 @@
                     </MudListItem>
                 }
             </MudList>
+            @if (_unreachable.Count > 0)
+            {
+                <MudAlert Severity="Severity.Warning" Class="mt-2">Could not list @string.Join(", ", _unreachable.Select(c => $"{c.ConsoleId} ({c.Message})")). Models only they have are not shown.</MudAlert>
+            }
         }
     </DialogContent>
     <DialogActions>
@@ -36,7 +45,9 @@
 </MudDialog>
 
 @code {
+    private readonly CancellationTokenSource _cts = new();
     private IReadOnlyList<PoolModel> _models = [];
+    private IReadOnlyList<PoolSyncEntry> _unreachable = [];
     private bool _loading = true;
     private int _total;
     private string? _selected;
@@ -63,9 +74,14 @@
     {
         try
         {
-            var result = await PoolSync.ListAsync(Alias, CancellationToken.None);
+            var result = await PoolSync.ListAsync(Alias, _cts.Token);
             _models = result.Models;
+            _unreachable = result.Unreachable ?? [];
             _total = Pools.Find(Alias)?.Consoles.Count ?? 0;
+        }
+        catch (OperationCanceledException)
+        {
+            // The dialog was closed.
         }
         catch (Core.Abstractions.ConsoleUnreachableException)
         {
@@ -83,5 +99,11 @@
 
     private void Cancel() => MudDialog.Cancel();
 
-    private static string Size(long bytes) => $"{bytes / 1024d / 1024d / 1024d:0.00} GB";
+    private static string Size(long bytes) => Display.Bytes(bytes);
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _cts.Dispose();
+    }
 }

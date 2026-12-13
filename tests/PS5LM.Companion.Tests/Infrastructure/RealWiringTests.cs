@@ -58,6 +58,24 @@ public sealed class RealWiringTests
     }
 
     [Fact]
+    public async Task A_hugging_face_base_url_that_is_not_http_is_rejected_when_the_options_are_read()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["HuggingFace:BaseUrl"] = "huggingface.co/models" })
+            .Build();
+        await using var provider = new ServiceCollection()
+            .AddLogging()
+            .AddSingleton<IConfiguration>(configuration)
+            .AddModelManagement(configuration)
+            .BuildServiceProvider();
+
+        var failure = Assert.Throws<Microsoft.Extensions.Options.OptionsValidationException>(
+            () => provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PS5LM.Companion.Infrastructure.Hub.HuggingFaceOptions>>().Value);
+
+        Assert.Contains("BaseUrl", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_hub_client_resolves()
     {
         await using var provider = Build();

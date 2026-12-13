@@ -103,7 +103,14 @@ public sealed partial class ComponentUpdateMonitor(
             _loops.Remove(id, out loop);
         }
 
-        loop?.Cancel();
+        try
+        {
+            loop?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // The loop ended on its own and disposed its source after it was taken out of the list.
+        }
     }
 
     private async Task MonitorAsync(ConsoleRuntime console, ComponentUpdateService updates, CancellationTokenSource loop)

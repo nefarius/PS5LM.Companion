@@ -38,8 +38,11 @@ public sealed class LlamaServerProbe(ILlamaServerApi api, TimeProvider? time = n
 
             if (!metrics.IsSuccessStatusCode)
             {
-                // Something answers but has no metrics (they are optional in llama-server): serving, without telemetry.
-                return new LlamaProbeResult(LlamaServerState.Serving, null, await LoadedModelAsync(cancellationToken));
+                // llama-server answers 404 (or 501) when metrics are not enabled: serving, without telemetry. Any other
+                // status (401, 403, 500, ...) is something else on that port, or a server that is failing: not a model to use.
+                return metrics.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.NotImplemented
+                    ? new LlamaProbeResult(LlamaServerState.Serving, null, await LoadedModelAsync(cancellationToken))
+                    : LlamaProbeResult.Closed;
             }
 
             // While the model loads the server can answer 200 without llama.cpp counters; that is not "ready" yet.

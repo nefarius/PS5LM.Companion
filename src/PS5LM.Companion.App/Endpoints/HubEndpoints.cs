@@ -17,7 +17,7 @@ public sealed class SearchHubEndpoint(IModelHub hub) : Endpoint<SearchRequest>
     }
 
     public override async Task HandleAsync(SearchRequest req, CancellationToken ct) =>
-        await Send.ResultAsync(await ApiResults.GuardAsync(async () => Results.Ok(await hub.SearchAsync(req.Q ?? string.Empty, ct))));
+        await Send.ResultAsync(await ApiResults.GuardAsync(Logger, HttpContext, async () => Results.Ok(await hub.SearchAsync(req.Q ?? string.Empty, ct))));
 }
 
 public sealed record HubFilesRequest(string? Repo);
@@ -32,7 +32,7 @@ public sealed class GetHubFilesEndpoint(IModelHub hub) : Endpoint<HubFilesReques
     }
 
     public override async Task HandleAsync(HubFilesRequest req, CancellationToken ct) =>
-        await Send.ResultAsync(await ApiResults.GuardAsync(async () =>
+        await Send.ResultAsync(await ApiResults.GuardAsync(Logger, HttpContext, async () =>
             ModelNames.IsValidRepoId(req.Repo)
                 ? Results.Ok(await hub.ListFilesAsync(req.Repo!, ct))
                 : ApiResults.Error("A repository id such as owner/name is required.", StatusCodes.Status400BadRequest)));

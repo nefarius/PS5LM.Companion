@@ -332,6 +332,7 @@ else
 }
 
 @code {
+    private int _epoch;
     private bool _launching;
     private bool _launchingApp;
     private bool _restarting;
@@ -388,6 +389,8 @@ else
 
     protected override Task OnConsoleChangedAsync()
     {
+        _focusedFragment = null;
+        _epoch++;
         _launching = false;
         _launchingApp = false;
         _restarting = false;
@@ -402,6 +405,7 @@ else
     private async Task RestartManagerAsync()
     {
         var console = Target;
+        var epoch = _epoch;
         if (console is null || _restarting)
         {
             return;
@@ -422,13 +426,18 @@ else
         }
         finally
         {
-            _restarting = false;
+            // Only the operation that set the flag clears it: a page that left the console (and maybe came back) owns it now.
+            if (epoch == _epoch)
+            {
+                _restarting = false;
+            }
         }
     }
 
     private async Task CloseAppAsync(AppVariantStatus app)
     {
         var console = Target;
+        var epoch = _epoch;
         if (console is null || _launchingApp)
         {
             return;
@@ -447,15 +456,23 @@ else
             var result = await console.Closer.CloseAsync(app.Variant, CancellationToken.None);
             Snackbar.Add(result.Message ?? result.Outcome.ToString(), result.Succeeded ? Severity.Success : Severity.Error);
         }
+        catch (Core.Abstractions.ConsoleUnreachableException ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
         finally
         {
-            _launchingApp = false;
+            if (epoch == _epoch)
+            {
+                _launchingApp = false;
+            }
         }
     }
 
     private async Task LaunchAppAsync(AppVariantStatus app)
     {
         var console = Target;
+        var epoch = _epoch;
         if (console is null || _launchingApp || !app.CanLaunch || app.State == AppRunState.Running)
         {
             return;
@@ -476,7 +493,10 @@ else
         }
         finally
         {
-            _launchingApp = false;
+            if (epoch == _epoch)
+            {
+                _launchingApp = false;
+            }
         }
     }
 
@@ -518,6 +538,7 @@ else
     private async Task CheckUpdatesAsync()
     {
         var console = Target;
+        var epoch = _epoch;
         if (console?.Updates is null || _checking)
         {
             return;
@@ -530,13 +551,17 @@ else
         }
         finally
         {
-            _checking = false;
+            if (epoch == _epoch)
+            {
+                _checking = false;
+            }
         }
     }
 
     private async Task FixSettingsAsync()
     {
         var console = Target;
+        var epoch = _epoch;
         if (console?.Updates is null || _fixing)
         {
             return;
@@ -585,13 +610,17 @@ else
         }
         finally
         {
-            _fixing = false;
+            if (epoch == _epoch)
+            {
+                _fixing = false;
+            }
         }
     }
 
     private async Task LaunchAsync(DependencyStatus dependency)
     {
         var console = Target;
+        var epoch = _epoch;
         if (console is null || _launching || !dependency.CanLaunch)
         {
             return;
@@ -614,7 +643,10 @@ else
         }
         finally
         {
-            _launching = false;
+            if (epoch == _epoch)
+            {
+                _launching = false;
+            }
         }
     }
 

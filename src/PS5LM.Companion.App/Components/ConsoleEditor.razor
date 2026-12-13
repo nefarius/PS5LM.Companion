@@ -1,7 +1,9 @@
 @using PS5LM.Companion.Core.Discovery
 @inject IConsoleRegistry Registry
 @inject ConsoleSettingsService Settings
+@implements IDisposable
 @inject IConsoleProbe Probe
+@inject TransferService Transfers
 
 <MudDialog>
     <DialogContent>
@@ -46,6 +48,7 @@
     private bool _adding = true;
     private bool _idTouched;
     private bool _busy;
+    private readonly CancellationTokenSource _disposed = new();
     private string _id = string.Empty;
     private string _displayName = string.Empty;
     private string _description = string.Empty;
@@ -165,7 +168,11 @@
         _busy = true;
         try
         {
-            _report = await Probe.TestAsync(options, CancellationToken.None);
+            _report = await Probe.TestAsync(options, _disposed.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // The dialog was closed while the test ran.
         }
         finally
         {
@@ -185,7 +192,26 @@
             return;
         }
 
-        var result = _adding ? Registry.Add(id, options) : Settings.Update(ConsoleId ?? id, options, id);
+        // Same rule as the REST endpoint: a rename is followed by the transfers, any other edit would pull the
+        // connection out from under a running one.
+        var renaming = !_adding && !string.Equals(id, ConsoleId?.Trim(), StringComparison.OrdinalIgnoreCase);
+        if (!_adding && !renaming && ConsoleId is not null && Transfers.HasActive(ConsoleId))
+        {
+            _errors.Add("Cancel this console's transfers before changing it.");
+            return;
+        }
+
+        ConsoleEditResult result;
+        try
+        {
+            result = _adding ? Registry.Add(id, options) : Settings.Update(ConsoleId ?? id, options, id);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _errors.Add($"Could not save the console: {ex.Message}");
+            return;
+        }
+
         if (!result.Succeeded)
         {
             _errors.Add(result.Message ?? "Could not save the console.");
@@ -196,4 +222,6 @@
     }
 
     private void Cancel() => MudDialog.Cancel();
+
+    public void Dispose() => _disposed.Cancel();
 }

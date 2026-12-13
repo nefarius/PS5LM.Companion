@@ -46,13 +46,13 @@ public sealed class LaunchAppEndpoint(IConsoleRegistry registry) : EndpointWitho
         }
 
         var text = Route<string>("variant");
-        if (string.IsNullOrEmpty(text) || char.IsDigit(text[0]) || !Enum.TryParse<PS5Variant>(text, true, out var variant) || variant == PS5Variant.Unknown)
+        if (string.IsNullOrEmpty(text) || char.IsDigit(text[0]) || !Enum.TryParse<PS5Variant>(text, true, out var variant) || variant == PS5Variant.Unknown || !Enum.IsDefined(variant))
         {
             await Send.ResultAsync(ApiResults.Error("The variant must be ps5lm or ps5lmplus.", StatusCodes.Status400BadRequest));
             return;
         }
 
-        await Send.ResultAsync(await ApiResults.GuardAsync(async () => ApiResults.From(await console.Apps.LaunchAsync(variant, ct))));
+        await Send.ResultAsync(await ApiResults.GuardAsync(Logger, HttpContext, async () => ApiResults.From(await console.Apps.LaunchAsync(variant, ct))));
     }
 }
 
@@ -75,12 +75,12 @@ public sealed class CloseAppEndpoint(IConsoleRegistry registry) : EndpointWithou
         }
 
         var text = Route<string>("variant");
-        if (string.IsNullOrEmpty(text) || char.IsDigit(text[0]) || !Enum.TryParse<PS5Variant>(text, true, out var variant) || variant == PS5Variant.Unknown)
+        if (string.IsNullOrEmpty(text) || char.IsDigit(text[0]) || !Enum.TryParse<PS5Variant>(text, true, out var variant) || variant == PS5Variant.Unknown || !Enum.IsDefined(variant))
         {
             await Send.ResultAsync(ApiResults.Error("The variant must be ps5lm or ps5lmplus.", StatusCodes.Status400BadRequest));
             return;
         }
 
-        await Send.ResultAsync(await ApiResults.GuardAsync(async () => ApiResults.From(await console.Closer.CloseAsync(variant, ct))));
+        await Send.ResultAsync(await ApiResults.GuardAsync(Logger, HttpContext, async () => ApiResults.From(await console.Closer.CloseAsync(variant, ct))));
     }
 }

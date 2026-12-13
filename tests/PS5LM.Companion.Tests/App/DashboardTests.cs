@@ -842,9 +842,8 @@ public sealed class DashboardTests
 
         using var anonymous = await client.GetAsync("/consoles/ps5/models");
         using var circuit = await client.PostAsync("/_blazor/negotiate", null);
-        using var withCookie = new HttpRequestMessage(HttpMethod.Get, "/consoles/ps5/models");
-        withCookie.Headers.Add("Cookie", "ps5lm_token=secret");
-        using var signedIn = await client.SendAsync(withCookie);
+        using var login = await LoginHelper.SignInAsync(client, "secret");
+        using var signedIn = await client.GetAsync("/consoles/ps5/models");
 
         Assert.Equal(HttpStatusCode.Redirect, anonymous.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, circuit.StatusCode);

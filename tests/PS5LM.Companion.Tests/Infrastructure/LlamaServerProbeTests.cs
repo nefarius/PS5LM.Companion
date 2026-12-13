@@ -55,6 +55,25 @@ public sealed class LlamaServerProbeTests
         Assert.Equal(new DateTimeOffset(2026, 10, 29, 12, 0, 0, TimeSpan.Zero), result.MetricsObservedAt);
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, LlamaServerState.Serving)]
+    [InlineData(HttpStatusCode.NotImplemented, LlamaServerState.Serving)]
+    [InlineData(HttpStatusCode.InternalServerError, LlamaServerState.Closed)]
+    [InlineData(HttpStatusCode.Unauthorized, LlamaServerState.Closed)]
+    [InlineData(HttpStatusCode.Forbidden, LlamaServerState.Closed)]
+    public async Task Only_a_missing_metrics_route_still_counts_as_serving(HttpStatusCode status, LlamaServerState expected)
+    {
+        var api = new FakeApi
+        {
+            Metrics = () => Response<string>(status, null),
+            Models = () => Response(HttpStatusCode.OK, new ModelListResponse([new ModelEntry("m.gguf")])),
+        };
+
+        var result = await new LlamaServerProbe(api).ProbeAsync(CancellationToken.None);
+
+        Assert.Equal(expected, result.State);
+    }
+
     [Fact]
     public async Task A_503_means_the_model_is_still_loading()
     {

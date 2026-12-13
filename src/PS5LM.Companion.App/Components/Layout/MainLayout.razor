@@ -261,14 +261,37 @@
 
     private void OnRegistryChanged(ConsoleChange change)
     {
-        if (change.Previous is { } previous)
+        if (_disposed)
         {
-            previous.Store.Changed -= OnStatusChanged;
+            return;
         }
 
+        // The status subscriptions can follow the change on any thread; the layout's own state belongs to the renderer.
+        change.Previous?.Store.Changed -= OnStatusChanged;
+        change.Current?.Store.Changed += OnStatusChanged;
+        try
+        {
+            _ = InvokeAsync(() =>
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                ApplyRegistryChange(change);
+                StateHasChanged();
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // The circuit ended.
+        }
+    }
+
+    private void ApplyRegistryChange(ConsoleChange change)
+    {
         if (change.Current is { } current)
         {
-            current.Store.Changed += OnStatusChanged;
             if (change.IsRename && change.Previous is { } from && _open.Remove(from.Id, out var open))
             {
                 _open[current.Id] = open;
@@ -291,14 +314,6 @@
         RememberNavOpen();
 
         RefreshCurrent();
-        try
-        {
-            _ = InvokeAsync(StateHasChanged);
-        }
-        catch (ObjectDisposedException)
-        {
-            // The circuit ended.
-        }
     }
 
     private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
@@ -418,6 +433,8 @@
         RememberNavOpen();
     }
 
+    private volatile bool _disposed;
+
     private async Task RestoreNavOpenAsync()
     {
         var storedCurrent = false;
@@ -502,6 +519,7 @@
 
     public void Dispose()
     {
+        _disposed = true;
         Navigation.LocationChanged -= OnLocationChanged;
         Registry.Changed -= OnRegistryChanged;
         Transfers.Changed -= OnTransfersChanged;

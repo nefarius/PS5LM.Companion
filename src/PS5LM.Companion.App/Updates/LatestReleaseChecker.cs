@@ -2,6 +2,8 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json.Serialization;
 
+using Microsoft.Extensions.Logging;
+
 using PS5LM.Companion.Core.Updates;
 
 namespace PS5LM.Companion.App.Updates;
@@ -19,32 +21,90 @@ internal sealed class LatestReleaseChecker : IDisposable
 
     public static readonly TimeSpan DefaultCacheLifetime = TimeSpan.FromHours(1);
 
-    private readonly HttpClient _httpClient;
+    /// <summary>
+    /// A failed lookup (offline, rate limited, GitHub having a bad minute) is retried after this long instead of being
+    /// remembered for a whole <see cref="DefaultCacheLifetime"/>.
+    /// </summary>
+    public static readonly TimeSpan DefaultFailureRetry = TimeSpan.FromMinutes(5);
+
+    private readonly Func<HttpClient> _createClient;
+    private readonly bool _ownsClients;
+    private readonly ILogger? _logger;
     private readonly IAssemblyVersionSource _versions;
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _cacheLifetime;
+    private readonly TimeSpan _failureRetry;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
     private readonly object _cacheGate = new();
     private VersionCheckStatus? _cached;
     private DateTimeOffset _cachedAt;
 
+    /// <summary>Uses one client for every fetch and disposes it with the checker.</summary>
     public LatestReleaseChecker(
         HttpClient httpClient,
         IAssemblyVersionSource versions,
         TimeProvider? timeProvider = null,
-        TimeSpan? cacheLifetime = null)
+        TimeSpan? cacheLifetime = null,
+        ILogger<LatestReleaseChecker>? logger = null,
+        TimeSpan? failureRetry = null)
+        : this(CheckedClient(httpClient), false, versions, timeProvider, cacheLifetime, logger, failureRetry)
     {
-        ArgumentNullException.ThrowIfNull(httpClient);
+    }
+
+    /// <summary>
+    /// Creates a client per fetch from the factory, so a long-lived singleton does not pin one handler (and its DNS answer)
+    /// for the life of the process.
+    /// </summary>
+    public LatestReleaseChecker(
+        IHttpClientFactory httpClients,
+        IAssemblyVersionSource versions,
+        TimeProvider? timeProvider = null,
+        TimeSpan? cacheLifetime = null,
+        ILogger<LatestReleaseChecker>? logger = null,
+        TimeSpan? failureRetry = null)
+        : this(FromFactory(httpClients), true, versions, timeProvider, cacheLifetime, logger, failureRetry)
+    {
+    }
+
+    private LatestReleaseChecker(
+        Func<HttpClient> createClient,
+        bool ownsClients,
+        IAssemblyVersionSource versions,
+        TimeProvider? timeProvider,
+        TimeSpan? cacheLifetime,
+        ILogger? logger,
+        TimeSpan? failureRetry)
+    {
         ArgumentNullException.ThrowIfNull(versions);
         if (cacheLifetime is { } lifetime && lifetime <= TimeSpan.Zero)
         {
             throw new ArgumentOutOfRangeException(nameof(cacheLifetime));
         }
 
-        _httpClient = httpClient;
+        if (failureRetry is { } retry && retry <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(failureRetry));
+        }
+
+        _createClient = createClient;
+        _ownsClients = ownsClients;
+        _logger = logger;
         _versions = versions;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _cacheLifetime = cacheLifetime ?? DefaultCacheLifetime;
+        _failureRetry = failureRetry ?? DefaultFailureRetry;
+    }
+
+    private static Func<HttpClient> CheckedClient(HttpClient httpClient)
+    {
+        ArgumentNullException.ThrowIfNull(httpClient);
+        return () => httpClient;
+    }
+
+    private static Func<HttpClient> FromFactory(IHttpClientFactory httpClients)
+    {
+        ArgumentNullException.ThrowIfNull(httpClients);
+        return () => httpClients.CreateClient(HttpClientName);
     }
 
     public static void ConfigureClient(HttpClient client)
@@ -109,16 +169,21 @@ internal sealed class LatestReleaseChecker : IDisposable
 
     public void Dispose()
     {
-        _httpClient.Dispose();
+        if (!_ownsClients)
+        {
+            _createClient().Dispose();
+        }
+
         _refreshLock.Dispose();
     }
 
     private async Task<VersionCheckStatus> FetchAsync(CancellationToken cancellationToken)
     {
         var localVersion = TryReadLocalVersion();
+        var client = _createClient();
         try
         {
-            using var response = await _httpClient.GetAsync(LatestReleaseUri, cancellationToken);
+            using var response = await client.GetAsync(LatestReleaseUri, cancellationToken);
             response.EnsureSuccessStatusCode();
 
             var release = await response.Content.ReadFromJsonAsync<GitHubLatestRelease>(cancellationToken);
@@ -150,9 +215,17 @@ internal sealed class LatestReleaseChecker : IDisposable
         {
             throw;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            _logger?.LogWarning(ex, "Checking {Uri} for the latest release failed; retrying in {Minutes} minutes", LatestReleaseUri, _failureRetry.TotalMinutes);
             return LocalOnly(localVersion, checkFailed: true);
+        }
+        finally
+        {
+            if (_ownsClients)
+            {
+                client.Dispose();
+            }
         }
     }
 
@@ -179,7 +252,8 @@ internal sealed class LatestReleaseChecker : IDisposable
             }
 
             var age = _timeProvider.GetUtcNow() - _cachedAt;
-            if (age < TimeSpan.Zero || age >= _cacheLifetime)
+            var lifetime = _cached.CheckFailed ? TimeSpan.FromTicks(Math.Min(_failureRetry.Ticks, _cacheLifetime.Ticks)) : _cacheLifetime;
+            if (age < TimeSpan.Zero || age >= lifetime)
             {
                 return null;
             }

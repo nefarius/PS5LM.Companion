@@ -66,9 +66,11 @@ public sealed class PayloadManagerClient(IPayloadManagerApi api) : IPayloadCatal
                 return new PayloadLaunchResult(true, (int)response.StatusCode!, "OK");
             }
 
-            var detail = string.IsNullOrWhiteSpace(body)
-                ? $"Payload Manager returned {(int?)response.StatusCode ?? 0}."
-                : body.Trim();
+            var detail = !string.IsNullOrWhiteSpace(body)
+                ? body.Trim()
+                : response.Error is not null and not ApiException
+                    ? $"Payload Manager did not answer: {response.Error.Message}"
+                    : $"Payload Manager returned {(int?)response.StatusCode ?? 0}.";
             return new PayloadLaunchResult(false, (int?)response.StatusCode, detail);
         }
         catch (Exception ex)

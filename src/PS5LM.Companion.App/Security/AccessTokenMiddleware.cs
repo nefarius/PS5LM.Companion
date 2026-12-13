@@ -1,43 +1,44 @@
 using System.Security.Cryptography;
-using System.Text;
 
 using Microsoft.Extensions.Options;
+
+using PS5LM.Companion.App.Inference;
 
 namespace PS5LM.Companion.App.Security;
 
 /// <summary>
-/// Shared-secret gate for the dashboard and the REST API. The token is accepted as a bearer token (automation)
-/// or in an HttpOnly cookie set by the login form (browsers). <c>/health</c> stays open for container probes.
+/// Shared-secret gate for the dashboard and the REST API. The token is accepted as a bearer token or <c>x-api-key</c>
+/// (automation) or as the protected session cookie set by the login form (browsers). <c>/health</c> stays open for container probes.
 /// </summary>
-internal sealed class AccessTokenMiddleware(RequestDelegate next, IOptions<CompanionOptions> options)
+internal sealed class AccessTokenMiddleware(RequestDelegate next, IOptions<CompanionOptions> options, SessionCookies sessions)
 {
     public const string CookieName = "ps5lm_token";
     public const string LoginPath = "/login";
+    public const string LogoutPath = "/logout";
 
-    private readonly byte[]? _token = string.IsNullOrEmpty(options.Value.AccessToken)
+    private readonly byte[]? _tokenHash = string.IsNullOrWhiteSpace(options.Value.AccessToken)
         ? null
-        : Encoding.UTF8.GetBytes(options.Value.AccessToken);
+        : SessionCookies.Hash(options.Value.AccessToken);
 
     public async Task InvokeAsync(HttpContext context)
     {
-        if (_token is null || IsOpen(context.Request.Path) || IsAuthorized(context.Request))
+        if (_tokenHash is null || IsOpen(context.Request.Path) || IsAuthorized(context.Request))
         {
             await next(context);
             return;
         }
 
-        if (context.Request.Path.StartsWithSegments("/api", StringComparison.Ordinal)
-            || context.Request.Path.StartsWithSegments("/_blazor", StringComparison.Ordinal))
+        if (context.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase)
+            || context.Request.Path.StartsWithSegments("/_blazor", StringComparison.OrdinalIgnoreCase))
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             return;
         }
 
-        if (context.Request.Path.StartsWithSegments("/v1", StringComparison.Ordinal))
+        if (context.Request.Path.StartsWithSegments("/v1", StringComparison.OrdinalIgnoreCase))
         {
             // The inference gateway is called by SDKs, which parse the body and never follow a login redirect.
-            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            await context.Response.WriteAsJsonAsync(new { error = new { message = "Invalid or missing access token.", type = "authentication_error", code = "invalid_api_key" } });
+            await InferenceGateway.WriteError(context, StatusCodes.Status401Unauthorized, "authentication_error", "Invalid or missing access token.", "invalid_api_key");
             return;
         }
 
@@ -47,31 +48,32 @@ internal sealed class AccessTokenMiddleware(RequestDelegate next, IOptions<Compa
     /// <summary>Checks a candidate in constant time.</summary>
     public static bool Matches(string? candidate, string expected) =>
         candidate is not null
-        && CryptographicOperations.FixedTimeEquals(
-            SHA256.HashData(Encoding.UTF8.GetBytes(candidate)),
-            SHA256.HashData(Encoding.UTF8.GetBytes(expected)));
+        && CryptographicOperations.FixedTimeEquals(SessionCookies.Hash(candidate), SessionCookies.Hash(expected));
 
     private static bool IsOpen(PathString path) =>
-        path.StartsWithSegments("/health", StringComparison.Ordinal)
-        || path.StartsWithSegments(LoginPath, StringComparison.Ordinal);
+        path.StartsWithSegments("/health", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWithSegments(LoginPath, StringComparison.OrdinalIgnoreCase)
+        || path.StartsWithSegments(LogoutPath, StringComparison.OrdinalIgnoreCase);
+
+    private bool Matches(string? candidate) =>
+        !string.IsNullOrEmpty(candidate)
+        && CryptographicOperations.FixedTimeEquals(SessionCookies.Hash(candidate), _tokenHash!);
 
     private bool IsAuthorized(HttpRequest request)
     {
-        var expected = Encoding.UTF8.GetString(_token!);
-
         var header = request.Headers.Authorization.ToString();
         if (header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
-            && Matches(header["Bearer ".Length..].Trim(), expected))
+            && Matches(header["Bearer ".Length..].Trim()))
         {
             return true;
         }
 
         // Anthropic SDKs send the key this way.
-        if (request.Headers.TryGetValue("x-api-key", out var apiKey) && Matches(apiKey.ToString().Trim(), expected))
+        if (request.Headers.TryGetValue("x-api-key", out var apiKey) && Matches(apiKey.ToString().Trim()))
         {
             return true;
         }
 
-        return request.Cookies.TryGetValue(CookieName, out var cookie) && Matches(cookie, expected);
+        return request.Cookies.TryGetValue(CookieName, out var cookie) && sessions.IsValid(cookie, _tokenHash!);
     }
 }

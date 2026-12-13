@@ -74,15 +74,49 @@ public sealed class EndpointTests
         using var client = factory.CreateClient(new() { AllowAutoRedirect = false });
 
         using var redirect = await client.GetAsync("/");
-        using var rejected = await client.PostAsync("/login", new FormUrlEncodedContent([new("token", "nope")]));
-        using var accepted = await client.PostAsync("/login", new FormUrlEncodedContent([new("token", "secret")]));
+        using var rejected = await LoginHelper.SignInAsync(client, "nope");
+        using var accepted = await LoginHelper.SignInAsync(client, "secret");
 
         Assert.Equal(HttpStatusCode.Redirect, redirect.StatusCode);
         Assert.Equal("/login", redirect.Headers.Location?.OriginalString);
         Assert.Equal(HttpStatusCode.Unauthorized, rejected.StatusCode);
         Assert.Contains("<title>PS5LM Companion - Sign in</title>", await rejected.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.Redirect, accepted.StatusCode);
-        Assert.Contains(accepted.Headers.GetValues("Set-Cookie"), c => c.StartsWith("ps5lm_token=", StringComparison.Ordinal) && c.Contains("httponly", StringComparison.OrdinalIgnoreCase));
+        var cookie = Assert.Single(accepted.Headers.GetValues("Set-Cookie"), c => c.StartsWith("ps5lm_token=", StringComparison.Ordinal));
+        Assert.Contains("httponly", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("=secret;", cookie, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Login_needs_a_form_and_an_antiforgery_token_and_the_cookie_is_not_the_raw_token()
+    {
+        await using var factory = new CompanionFactory { AccessToken = "secret" };
+        using var client = factory.CreateClient(new() { AllowAutoRedirect = false });
+
+        using var json = await client.PostAsync("/login", new StringContent("{}", System.Text.Encoding.UTF8, "application/json"));
+        using var noToken = await client.PostAsync("/login", new FormUrlEncodedContent([new("token", "secret")]));
+        using var rawCookie = new HttpRequestMessage(HttpMethod.Get, StatusUrl);
+        rawCookie.Headers.Add("Cookie", "ps5lm_token=secret");
+        using var rawResponse = await client.SendAsync(rawCookie);
+
+        Assert.Equal(HttpStatusCode.BadRequest, json.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, noToken.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, rawResponse.StatusCode);
+
+        using var accepted = await LoginHelper.SignInAsync(client, "secret");
+        using var signedIn = await client.GetAsync(StatusUrl);
+        using var forgedLogout = await client.PostAsync("/logout", new FormUrlEncodedContent([new("x", "y")]));
+        using var stillSignedIn = await client.GetAsync(StatusUrl);
+        using var logout = await client.PostAsync("/logout", new FormUrlEncodedContent([await LoginHelper.AntiforgeryFieldAsync(client)]));
+        using var afterLogout = await client.GetAsync(StatusUrl);
+
+        Assert.Equal(HttpStatusCode.Redirect, accepted.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, signedIn.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, forgedLogout.StatusCode);
+        Assert.False(forgedLogout.Headers.Contains("Set-Cookie"));
+        Assert.Equal(HttpStatusCode.OK, stillSignedIn.StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, logout.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, afterLogout.StatusCode);
     }
 
     [Fact]

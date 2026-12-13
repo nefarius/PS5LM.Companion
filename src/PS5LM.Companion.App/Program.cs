@@ -4,6 +4,7 @@ using FastEndpoints;
 
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.HttpOverrides;
 
 using MudBlazor.Services;
 
@@ -69,6 +70,7 @@ public sealed class Program
             builder.Services.AddDataProtection()
                 .SetApplicationName("PS5LM.Companion")
                 .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(companion.DataDirectory, "keys")));
+            builder.Services.AddSingleton<SessionCookies>();
             builder.Services.AddHealthChecks();
             builder.Services.AddFastEndpoints();
             builder.Services.AddRazorComponents().AddInteractiveServerComponents();
@@ -89,6 +91,14 @@ public sealed class Program
 
             var app = builder.Build();
 
+            // Behind a TLS-terminating proxy the scheme and client address arrive in X-Forwarded-* headers; without them
+            // the login cookie would not get the Secure flag. Only loopback proxies are trusted by default (KnownProxies/KnownNetworks
+            // stay at their defaults) so a client cannot spoof the scheme. Another proxy host must be added through
+            // ASPNETCORE_FORWARDEDHEADERS_ENABLED or a custom configuration.
+            app.UseForwardedHeaders(new ForwardedHeadersOptions
+            {
+                ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
+            });
             app.UseSerilogRequestLogging(options => options.GetLevel = RequestLogLevel);
             app.UseMiddleware<AccessTokenMiddleware>();
             // Unknown GET pages have no endpoint, so the router's NotFoundPage is reached by re-executing /not-found.
@@ -148,7 +158,7 @@ public sealed class Program
     private static LogEventLevel RequestLogLevel(HttpContext context, double _, Exception? exception) =>
         exception is null
         && context.Response.StatusCode < StatusCodes.Status500InternalServerError
-        && context.Request.Path.StartsWithSegments("/health")
+        && context.Request.Path.StartsWithSegments("/health", StringComparison.OrdinalIgnoreCase)
             ? LogEventLevel.Verbose
             : exception is not null || context.Response.StatusCode > 499
                 ? LogEventLevel.Error

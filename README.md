@@ -93,7 +93,7 @@ Configuration (environment variables use `__` for nesting). Each console is a se
 is a stable slug (lowercase letters, digits and hyphens, at most 40 characters); it appears in API routes and keys the
 download cache, so do not rename it casually. Consoles can also be added in the dashboard under Manage consoles.
 Entries from configuration stay read-only and are marked "from configuration". Consoles added in the dashboard are
-stored in `data/consoles.json` and apply without a restart. A stored console whose id is also in configuration is ignored.
+stored in `data/consoles.json` and apply without a restart. A stored console whose id is also in configuration is ignored. A stored entry that fails validation (a host the current rules reject, say) is skipped with a warning naming it, and stays untouched in the file when other consoles are saved; fix or remove it by hand.
 
 | Key | Default | Purpose |
 |---|---|---|
@@ -171,7 +171,7 @@ pages, and the top bar names the console the page shows. Every console keeps bei
 - **Inference** (`/inference`): add, edit, rename and delete pools, see which consoles can serve each, run the self-test and benchmark, and download a pool's model to consoles that lack it.
 - **Manage consoles** (`/settings/consoles`): add, edit, rename and remove consoles, scan the local network for them, and test settings before saving. The same test, edit and delete actions are on each console in the drawer; delete asks for confirmation and is refused while a transfer or copy is still running. A scan confirms over FTP, and through VoidShell on port 7007 when FTP is closed or the login fails (including a console that has neither app installed yet). When reverse DNS yields a name that points back at the address, that name is offered and the address can still be chosen.
 
-With `Companion:AccessToken` set, the browser is sent to `/login` once and keeps an HttpOnly cookie.
+With `Companion:AccessToken` set, the browser is sent to `/login` once and keeps an HttpOnly cookie that holds a data-protected, 30-day session proof, not the token itself (`POST /logout` clears it). Behind a TLS-terminating proxy on the same host, `X-Forwarded-Proto` is honoured so the cookie gets `Secure`; proxies on other addresses are not trusted unless you configure them (for example `ASPNETCORE_FORWARDEDHEADERS_ENABLED`).
 
 ## REST API
 
@@ -304,6 +304,25 @@ Behaviour:
   that has the model and learns where it came from: first the finished entries of PS5LM's `downloads.json` in its state folder
   (the PS5LM in-app download list; renamed copies are skipped), then the companion's own completed transfers. It then queues the
   same Hugging Face download on each pool console that lacks the file; progress shows on that console's Downloads page.
+
+Known limitations (edge cases around editing consoles and pools while requests are in flight):
+
+- Console and pool edits are delivered to the router in commit order, and a renamed or replaced console takes over its
+  predecessor's request count before it can be chosen. A conversation's console and pool are tracked by identity, and the
+  most recent assignment wins when a pool is renamed. These guard the common races but not every interleaving of a
+  console edit with a pool edit made by another operator at the same instant; the effect is at worst one request on a
+  console without the conversation's prompt cache, or one over-admission that ends when its lease is released.
+- A pool saved in `data/inference-pools.json` that references a console which is not registered at startup is withheld
+  until that console exists. Removing a member console updates the pools the gateway holds, but a withheld entry is only
+  rewritten by the next pool edit, and if saving the pool file fails after a console removal the stored pool still names
+  the removed console until the next successful pool save. Re-save the pool in the dashboard to repair it.
+- A stored console that fails to load (a setting of the wrong type, say) stays untouched in the console file, and other consoles keep loading and saving beside it. An older build that reads the whole file at once rejects such a mixed file and loads no stored consoles, so before rolling back, fix or remove the entry the logs report as kept.
+- A rejected entry in `consoles.json` that you repair by hand while Companion is running can be overwritten by the next save from the in-memory list. Stop Companion, repair the file, then start it again.
+- If the current `consoles.json` cannot be read during a save, malformed entries that would have been retained may be dropped when the file is replaced.
+- The health probe reads `PREFERHOSTINGURLS` only from `ASPNETCORE_PREFERHOSTINGURLS` (and the other sources it documents), not from every effective configuration source, so it may probe a different listener than the host selects. A listener whose DNS name resolves to another host inside a container can also be mistaken for local health.
+- A stored console entry with both `id` and `Id` keys is matched by its first exact-case `id`, not by the deserializer's last-wins rule, so saving a console with that id may replace or keep the wrong malformed entry.
+- A pool alias of exactly 100 characters before the wildcard is accepted now but rejected by older builds on rollback, which withhold that pool.
+- A pool sync that overlaps a console rename can report a download as queued after the rename removed its queue.
 
 ## Planned MCP agent runtime
 

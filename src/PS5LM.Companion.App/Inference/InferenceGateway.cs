@@ -46,6 +46,8 @@ internal sealed class GatewayTransformer : HttpTransformer
         proxyRequest.Headers.Remove("Authorization");
         proxyRequest.Headers.Remove("x-api-key");
         proxyRequest.Headers.Remove("Cookie");
+        proxyRequest.Headers.Remove("Proxy-Authorization");
+        proxyRequest.Headers.Remove(InferenceGateway.SessionHeader);
         proxyRequest.Headers.Host = null;
     }
 }
@@ -128,7 +130,7 @@ internal static class InferenceGateway
         {
             var (status, type) = admission.Failure switch
             {
-                AdmissionFailure.UnknownModel => (StatusCodes.Status404NotFound, "model_not_found"),
+                AdmissionFailure.UnknownModel => (StatusCodes.Status404NotFound, IsAnthropic(context.Request.Path) ? "not_found_error" : "model_not_found"),
                 AdmissionFailure.QueueFull => (StatusCodes.Status429TooManyRequests, "rate_limit_error"),
                 _ => (StatusCodes.Status503ServiceUnavailable, "overloaded_error"),
             };
@@ -313,19 +315,38 @@ internal static class InferenceGateway
         {
             return new(null, StatusCodes.Status400BadRequest, "invalid_request_error", "The request body is not valid JSON.");
         }
-        catch (Exception ex) when (ex is IOException or BadHttpRequestException && !cancellationToken.IsCancellationRequested)
+        catch (BadHttpRequestException ex) when (!cancellationToken.IsCancellationRequested)
         {
+            // Only the body limit is "too large"; a malformed or stalled request keeps the status Kestrel chose (400, 408, ...).
+            return ex.StatusCode == StatusCodes.Status413PayloadTooLarge
+                ? new(null, StatusCodes.Status413PayloadTooLarge, "invalid_request_error", "The request body is too large.")
+                : new(null, ex.StatusCode, "invalid_request_error", ex.StatusCode == StatusCodes.Status408RequestTimeout ? "The request body was not received in time." : "The request is malformed.");
+        }
+        catch (IOException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Buffering past the limit surfaces as an IOException.
             return new(null, StatusCodes.Status413PayloadTooLarge, "invalid_request_error", "The request body is too large.");
         }
     }
 
     /// <summary>Errors in the shape each API family expects, so SDKs can parse them.</summary>
-    private static Task WriteError(HttpContext context, int status, string type, string message)
+    internal static async Task WriteError(HttpContext context, int status, string type, string message, string? code = null)
     {
         context.Response.StatusCode = status;
-        object body = context.Request.Path.StartsWithSegments("/v1/messages", StringComparison.Ordinal)
+        object body = IsAnthropic(context.Request.Path)
             ? new { type = "error", error = new { type, message } }
-            : new { error = new { message, type, code = type } };
-        return context.Response.WriteAsJsonAsync(body, context.RequestAborted);
+            : new { error = new { message, type, code = code ?? type } };
+        try
+        {
+            await context.Response.WriteAsJsonAsync(body, context.RequestAborted);
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            // The client left before the error could be written.
+        }
     }
+
+    /// <summary>The Anthropic Messages routes, which expect <c>{"type":"error","error":{...}}</c>. Routing ignores case, so this does too.</summary>
+    internal static bool IsAnthropic(PathString path) =>
+        path.StartsWithSegments("/v1/messages", StringComparison.OrdinalIgnoreCase);
 }

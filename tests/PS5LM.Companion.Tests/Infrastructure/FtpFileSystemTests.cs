@@ -121,6 +121,46 @@ public sealed class FtpFileSystemTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_capped_download_buffer_stops_the_transfer_at_the_limit()
+    {
+        using var transfer = new CancellationTokenSource();
+        using var buffer = new FtpFileSystem.CappedStream(10, transfer);
+
+        await buffer.WriteAsync(new byte[6]);
+        Assert.False(buffer.Exceeded);
+        await buffer.WriteAsync(new byte[6]);
+
+        Assert.True(buffer.Exceeded);
+        Assert.True(transfer.IsCancellationRequested);
+        Assert.Equal(6, buffer.Length);
+    }
+
+    [Fact]
+    public async Task Listing_times_are_utc_and_a_folder_can_be_moved_without_a_parent_path()
+    {
+        Directory.CreateDirectory(_server.Local("/data/PS5LM/models"));
+        await File.WriteAllBytesAsync(_server.Local("/data/PS5LM/models/a.gguf"), new byte[3]);
+        File.SetLastWriteTimeUtc(_server.Local("/data/PS5LM/models/a.gguf"), new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc));
+
+        var entry = Assert.Single(await _fs.ListAsync("/data/PS5LM/models", CancellationToken.None));
+        Assert.Equal(TimeSpan.Zero, entry.Modified!.Value.Offset);
+        Assert.Equal(new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc), entry.Modified.Value.UtcDateTime);
+
+        Directory.CreateDirectory(_server.Local("/oldname"));
+        await _fs.MoveDirectoryAsync("oldname", "newname", CancellationToken.None);
+        Assert.True(Directory.Exists(_server.Local("/newname")));
+    }
+
+    [Fact]
+    public async Task Using_a_disposed_file_system_stops_instead_of_crashing()
+    {
+        var disposed = new FtpFileSystem(new PS5Options { Host = "127.0.0.1", FtpPort = _server.Port }, NullLogger<FtpFileSystem>.Instance);
+        disposed.Dispose();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => disposed.DirectoryExistsAsync("/data", CancellationToken.None));
+    }
+
+    [Fact]
     public async Task A_stopped_server_is_reported_as_an_unreachable_console()
     {
         var dead = new FtpFileSystem(new PS5Options { Host = "127.0.0.1", FtpPort = 1 }, NullLogger<FtpFileSystem>.Instance);

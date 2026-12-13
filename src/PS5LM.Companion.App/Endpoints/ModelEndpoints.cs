@@ -25,7 +25,7 @@ public sealed class GetModelsEndpoint(IConsoleRegistry registry) : EndpointWitho
             return;
         }
 
-        await Send.ResultAsync(await ApiResults.GuardAsync(async () =>
+        await Send.ResultAsync(await ApiResults.GuardAsync(Logger, HttpContext, async () =>
     {
         var installation = console.Status.LastInstallation;
         if (installation?.StateRoot is null)
@@ -59,7 +59,7 @@ public sealed class LoadModelEndpoint(IConsoleRegistry registry) : Endpoint<Load
             return;
         }
 
-        await Send.ResultAsync(await ApiResults.GuardAsync(async () => ApiResults.From(await console.Control.LoadAsync(req.Path, ct))));
+        await Send.ResultAsync(await ApiResults.GuardAsync(Logger, HttpContext, async () => ApiResults.From(await console.Control.LoadAsync(req.Path, ct))));
     }
 }
 
@@ -80,7 +80,7 @@ public sealed class UnloadModelEndpoint(IConsoleRegistry registry) : EndpointWit
             return;
         }
 
-        await Send.ResultAsync(await ApiResults.GuardAsync(async () => ApiResults.From(await console.Control.UnloadAsync(ct))));
+        await Send.ResultAsync(await ApiResults.GuardAsync(Logger, HttpContext, async () => ApiResults.From(await console.Control.UnloadAsync(ct))));
     }
 }
 
@@ -103,6 +103,6 @@ public sealed class DeleteModelEndpoint(IConsoleRegistry registry, ModelDeletion
             return;
         }
 
-        await Send.ResultAsync(await ApiResults.GuardAsync(async () => ApiResults.From(await deletion.DeleteAsync(console, req.Path, ct))));
+        await Send.ResultAsync(await ApiResults.GuardAsync(Logger, HttpContext, async () => ApiResults.From(await deletion.DeleteAsync(console, req.Path, ct))));
     }
 }

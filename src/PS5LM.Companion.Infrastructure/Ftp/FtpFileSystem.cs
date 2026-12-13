@@ -32,6 +32,9 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
     /// <summary>Waiting this long behind another operation is worth a log line.</summary>
     private static readonly TimeSpan SlowGateWait = TimeSpan.FromSeconds(1);
 
+    /// <summary>How long undoing or tidying up after a move may take, independent of the caller's token.</summary>
+    private static readonly TimeSpan RecoveryTimeout = TimeSpan.FromSeconds(15);
+
     private readonly LaneSlot _control = new();
     private readonly LaneSlot _bulk = new();
 
@@ -62,7 +65,7 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
                         i.FullName,
                         i.Type == FtpObjectType.Directory,
                         i.Size < 0 ? 0 : i.Size,
-                        i.Modified == default ? null : new DateTimeOffset(i.Modified, TimeSpan.Zero)))
+                        ToUtc(i.Modified)))
                     .ToList();
             },
             cancellationToken);
@@ -76,14 +79,14 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
                     return null;
                 }
 
+                // A size below zero means the server did not say; the download itself is capped below.
                 if (file.Size > maxBytes)
                 {
                     return null;
                 }
 
-                using var stream = new MemoryStream();
-                return await ReadIntoAsync(client, stream, path, cancellationToken)
-                    ? Encoding.UTF8.GetString(stream.ToArray())
+                return await ReadBoundedAsync(client, path, maxBytes, cancellationToken) is { } bytes
+                    ? Encoding.UTF8.GetString(bytes)
                     : null;
             },
             cancellationToken);
@@ -97,10 +100,33 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
                     return null;
                 }
 
-                using var stream = new MemoryStream();
-                return await ReadIntoAsync(client, stream, path, cancellationToken) ? stream.ToArray() : null;
+                return await ReadBoundedAsync(client, path, maxBytes, cancellationToken);
             },
             cancellationToken);
+
+    /// <summary>
+    /// Downloads into memory and stops at <paramref name="maxBytes"/>, whatever size the listing claimed. A file that
+    /// grew since it was listed, or one listed without a size, cannot fill the process memory.
+    /// </summary>
+    private async Task<byte[]?> ReadBoundedAsync(AsyncFtpClient client, string path, int maxBytes, CancellationToken cancellationToken)
+    {
+        using var overflow = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var stream = new CappedStream(maxBytes, overflow);
+        try
+        {
+            if (!await ReadIntoAsync(client, stream, path, overflow.Token))
+            {
+                return null;
+            }
+        }
+        catch (Exception) when (stream.Exceeded && !cancellationToken.IsCancellationRequested)
+        {
+            // The cap cancelled the transfer.
+            return null;
+        }
+
+        return stream.Exceeded ? null : stream.ToArray();
+    }
 
     // FluentFTP reports a refused RETR (ftpsrv answers 550 Invalid argument at times) as false, not as an exception, so
     // without this line a failed read leaves no trace.
@@ -198,10 +224,13 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
                         throw;
                     }
 
+                    // Restoring must not hang on a console that stopped answering, and must not depend on the caller's
+                    // cancellation either: it gets its own budget.
+                    using var recovery = new CancellationTokenSource(RecoveryTimeout);
                     Exception? restoreError = null;
                     try
                     {
-                        await client.Rename(backup, to, CancellationToken.None);
+                        await client.Rename(backup, to, recovery.Token);
                     }
                     catch (Exception ex)
                     {
@@ -215,7 +244,7 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
 
                     // A rename that never reported success may have left the destination where it was. Confirming that
                     // keeps the original failure, including cancellation, instead of wrapping it.
-                    if (!parked && await DestinationUnmovedAsync(client, to, backup))
+                    if (!parked && await DestinationUnmovedAsync(client, to, backup, recovery.Token))
                     {
                         throw;
                     }
@@ -233,9 +262,10 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
                     // The move already succeeded. A leftover backup is harmless clutter and must not fail it.
                     try
                     {
-                        await client.DeleteFile(backup, CancellationToken.None);
+                        using var cleanup = new CancellationTokenSource(RecoveryTimeout);
+                        await client.DeleteFile(backup, cleanup.Token);
                     }
-                    catch (Exception ex) when (ex is FtpException or SocketException or TimeoutException or IOException)
+                    catch (Exception ex) when (ex is FtpException or SocketException or TimeoutException or IOException or OperationCanceledException)
                     {
                         logger.LogWarning(ex, "Moved {To} on the console, but could not delete the backup {Backup}", to, backup);
                     }
@@ -250,7 +280,8 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
             async client =>
             {
                 var trimmed = to.TrimEnd('/');
-                var parent = trimmed[..trimmed.LastIndexOf('/')];
+                var split = trimmed.LastIndexOf('/');
+                var parent = split > 0 ? trimmed[..split] : string.Empty;
                 if (parent.Length > 0 && await TryListAsync(client, parent, cancellationToken) is null)
                 {
                     // CreateDirectory walks the path and makes every missing level; ftpsrv answers MKD per level.
@@ -278,7 +309,7 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
     /// <summary>
     /// True when the destination is still listed and the backup name is not. A failed listing is not confirmation.
     /// </summary>
-    private static async Task<bool> DestinationUnmovedAsync(AsyncFtpClient client, string to, string backup)
+    private static async Task<bool> DestinationUnmovedAsync(AsyncFtpClient client, string to, string backup, CancellationToken cancellationToken)
     {
         try
         {
@@ -292,7 +323,7 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
             var parent = split == 0 ? "/" : destination[..split];
             var name = destination[(split + 1)..];
             var backupName = backup[(backup.LastIndexOf('/') + 1)..];
-            var items = await TryListAsync(client, parent, CancellationToken.None);
+            var items = await TryListAsync(client, parent, cancellationToken);
             if (items is null)
             {
                 return false;
@@ -371,6 +402,11 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
         {
             await slot.Gate.WaitAsync(cancellationToken);
         }
+        catch (ObjectDisposedException)
+        {
+            // Disposed while this operation was starting or queued: report it as a stop, not as a crash.
+            throw new OperationCanceledException("The file system was disposed.", cancellationToken);
+        }
         catch (OperationCanceledException)
         {
             // The caller (for example the status refresh budget) gave up while another operation held this lane.
@@ -425,7 +461,14 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
         finally
         {
             slot.Holder = null;
-            slot.Gate.Release();
+            try
+            {
+                slot.Gate.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Dispose ran while this operation was in flight.
+            }
         }
     }
 
@@ -439,13 +482,87 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
     {
         public SemaphoreSlim Gate { get; } = new(1, 1);
 
-        public Holder? Holder;
+        public volatile Holder? Holder;
     }
 
     private sealed record Holder(string Name, long Started);
 
+    /// <summary>A listing time as UTC. FluentFTP is configured to report UTC, but a Local or Unspecified kind must not throw or shift.</summary>
+    private static DateTimeOffset? ToUtc(DateTime value) => value == default
+        ? null
+        : value.Kind switch
+        {
+            DateTimeKind.Utc => new DateTimeOffset(value),
+            DateTimeKind.Local => new DateTimeOffset(value.ToUniversalTime()),
+            _ => new DateTimeOffset(DateTime.SpecifyKind(value, DateTimeKind.Utc)),
+        };
+
+    /// <summary>A memory buffer that refuses to grow past a limit and cancels the transfer feeding it.</summary>
+    internal sealed class CappedStream(long limit, CancellationTokenSource transfer) : MemoryStream
+    {
+        public bool Exceeded { get; private set; }
+
+        // MemoryStream's span overloads are built on the array overload, so only that one is called on the base.
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            if (Accept(count))
+            {
+                base.Write(buffer, offset, count);
+            }
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            if (Accept(buffer.Length))
+            {
+                var copy = buffer.ToArray();
+                base.Write(copy, 0, copy.Length);
+            }
+        }
+
+        public override void WriteByte(byte value)
+        {
+            if (Accept(1))
+            {
+                base.WriteByte(value);
+            }
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Write(buffer.Span);
+            return ValueTask.CompletedTask;
+        }
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            Write(buffer, offset, count);
+            return Task.CompletedTask;
+        }
+
+        private bool Accept(int count)
+        {
+            if (Exceeded)
+            {
+                return false;
+            }
+
+            if (Position + count > limit)
+            {
+                Exceeded = true;
+                transfer.Cancel();
+                return false;
+            }
+
+            return true;
+        }
+    }
+
     private static FtpConfig CreateConfig(int readTimeoutMs) => new()
     {
+        TimeConversion = FtpDate.UTC,
+        ServerTimeZone = TimeZoneInfo.Utc,
+        ClientTimeZone = TimeZoneInfo.Utc,
         ConnectTimeout = (int)ConnectTimeout.TotalMilliseconds,
         DataConnectionConnectTimeout = (int)ConnectTimeout.TotalMilliseconds,
         ReadTimeout = readTimeoutMs,

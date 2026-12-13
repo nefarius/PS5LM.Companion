@@ -20,6 +20,9 @@ public enum PoolEditStatus
 public sealed record InferencePool(string Alias, string Model, IReadOnlyList<string> Consoles, InferencePoolOrigin Origin, IReadOnlyList<string>? AlternateNames = null)
 {
     public IReadOnlyList<string> Names => AlternateNames ?? [];
+
+    /// <summary>Identifies the pool across renames; an alias that is reused later belongs to a different pool.</summary>
+    public Guid Key { get; init; } = Guid.NewGuid();
 }
 
 public sealed record PoolEditResult(PoolEditStatus Status, string? Message, InferencePool? Pool = null)
@@ -43,6 +46,13 @@ public interface IInferencePoolSource
     IReadOnlyList<InferencePool> All { get; }
 
     event Action? Changed;
+
+    /// <summary>Raised before <see cref="Changed"/> when a pool moves to another alias (old, new), so state keyed by alias can follow it.</summary>
+    event Action<string, string>? AliasChanged
+    {
+        add { }
+        remove { }
+    }
 
     InferencePool? Find(string? alias);
 
@@ -121,11 +131,11 @@ public static partial class InferencePoolRules
     }
 
     public static List<string> NormalizeNames(IReadOnlyList<string>? names) =>
-        (names ?? []).Select(n => n.Trim()).Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        (names ?? []).Select(n => n?.Trim() ?? "").Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._\-]{0,99}$")]
     private static partial Regex Alias();
 
-    [GeneratedRegex(@"^(\*|[A-Za-z0-9][A-Za-z0-9._:/\-]{0,98}\*?)$")]
+    [GeneratedRegex(@"^(\*|[A-Za-z0-9][A-Za-z0-9._:/\-]{0,99}\*?)$")]
     private static partial Regex AlternateName();
 }

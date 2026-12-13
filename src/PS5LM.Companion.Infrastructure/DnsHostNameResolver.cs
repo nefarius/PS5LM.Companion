@@ -22,10 +22,14 @@ public sealed class DnsHostNameResolver : IHostNameResolver
 
     public async Task<string?> ResolveAsync(string host, CancellationToken cancellationToken)
     {
-        if (!IPAddress.TryParse(host, out var address))
+        if (!IPAddress.TryParse(host, out var parsed))
         {
             return null;
         }
+
+        // ::ffff:10.0.0.8 is the IPv4 address 10.0.0.8 as a dual-stack socket reports it.
+        var address = Canonical(parsed);
+        host = address.ToString();
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(LookupTimeout);
@@ -40,7 +44,7 @@ public sealed class DnsHostNameResolver : IHostNameResolver
             }
 
             var resolved = await Dns.GetHostAddressesAsync(name, timeout.Token);
-            return resolved.Any(candidate => candidate.Equals(address)) ? name : null;
+            return resolved.Any(candidate => Canonical(candidate).Equals(address)) ? name : null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
@@ -52,7 +56,7 @@ public sealed class DnsHostNameResolver : IHostNameResolver
     {
         if (IPAddress.TryParse(host, out var literal))
         {
-            return [literal];
+            return [Canonical(literal)];
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -67,6 +71,8 @@ public sealed class DnsHostNameResolver : IHostNameResolver
             return [];
         }
     }
+
+    private static IPAddress Canonical(IPAddress address) => address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
 
     /// <summary>Drops an empty name, a trailing root dot, and a name that is just the address.</summary>
     internal static string? Normalise(string? hostName, string address)

@@ -150,6 +150,7 @@ else
     private readonly HashSet<string> _running = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _syncing = new(StringComparer.OrdinalIgnoreCase);
     private Timer? _timer;
+    private readonly CancellationTokenSource _disposed = new();
 
     protected override void OnInitialized()
     {
@@ -218,7 +219,11 @@ else
             PoolSyncResult result;
             try
             {
-                result = await PoolSync.SyncAsync(alias, model, CancellationToken.None);
+                result = await PoolSync.SyncAsync(alias, model, _disposed.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
             }
             catch (Exception ex) when (ex is HubUnavailableException or Core.Abstractions.ConsoleUnreachableException)
             {
@@ -282,7 +287,7 @@ else
 
         try
         {
-            var (start, run) = await SelfTest.RunAsync(alias, kind, CancellationToken.None);
+            var (start, run) = await SelfTest.RunAsync(alias, kind, _disposed.Token);
             switch (start)
             {
                 case SelfTestStart.AlreadyRunning:
@@ -296,10 +301,17 @@ else
                     break;
             }
         }
+        catch (OperationCanceledException)
+        {
+            // The page was left while the test was running.
+        }
         finally
         {
             _running.Remove(alias);
-            _pools = Router.Snapshot();
+            if (!_disposed.IsCancellationRequested)
+            {
+                _pools = Router.Snapshot();
+            }
         }
     }
 
@@ -318,5 +330,6 @@ else
     {
         Pools.Changed -= OnPoolsChanged;
         _timer?.Dispose();
+        _disposed.Cancel();
     }
 }

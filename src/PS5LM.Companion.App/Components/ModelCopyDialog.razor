@@ -1,4 +1,5 @@
 @using PS5LM.Companion.Core.Abstractions
+@implements IDisposable
 @inject IConsoleRegistry Registry
 @inject TransferService Transfers
 @inject ISnackbar Snackbar
@@ -93,6 +94,7 @@
 </MudDialog>
 
 @code {
+    private readonly CancellationTokenSource _disposed = new();
     private readonly HashSet<string> _selected = new(StringComparer.Ordinal);
     private readonly List<string> _outcomes = [];
     private IReadOnlyList<ModelFile> _models = [];
@@ -148,7 +150,7 @@
                 return;
             }
 
-            _models = await source.Models.ListAsync(installation, source.Store.Current.LoadedModel, CancellationToken.None);
+            _models = await source.Models.ListAsync(installation, source.Store.Current.LoadedModel, _disposed.Token);
             foreach (var path in SelectedPaths ?? [])
             {
                 if (_models.Any(model => model.AppPath.Equals(path, StringComparison.Ordinal)))
@@ -170,7 +172,7 @@
                     }
                     else
                     {
-                        var roots = await console.Models.UploadTargetsAsync(found, CancellationToken.None);
+                        var roots = await console.Models.UploadTargetsAsync(found, _disposed.Token);
                         choice.Roots.AddRange(roots.Select(root => root.Name));
                         choice.Root = choice.Roots.FirstOrDefault();
                         choice.Reachable = choice.Roots.Count > 0;
@@ -191,11 +193,17 @@
         {
             _error = ex.Message;
         }
+        catch (OperationCanceledException)
+        {
+            // The dialog was closed while the lists were loading.
+        }
         finally
         {
             _loading = false;
         }
     }
+
+    public void Dispose() => _disposed.Cancel();
 
     private void ToggleModel(string path, bool on)
     {

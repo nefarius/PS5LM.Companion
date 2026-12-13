@@ -380,6 +380,49 @@ public sealed class LatestReleaseCheckerTests
     }
 
     [Fact]
+    public async Task A_failed_lookup_is_retried_after_a_short_window_not_a_full_cache_lifetime()
+    {
+        var time = Clock();
+        var handler = new RecordingHandler(_ => throw new HttpRequestException("offline"));
+        using var checker = Create(handler, "1.0.0", time, TimeSpan.FromHours(1));
+
+        await checker.GetStatusAsync();
+        time.Advance(TimeSpan.FromMinutes(1));
+        await checker.GetStatusAsync();
+        Assert.Equal(1, handler.Calls);
+
+        time.Advance(LatestReleaseChecker.DefaultFailureRetry);
+        await checker.GetStatusAsync();
+
+        Assert.Equal(2, handler.Calls);
+    }
+
+    [Fact]
+    public async Task A_factory_client_is_created_for_every_fetch_and_disposed_after_it()
+    {
+        var handler = new RecordingHandler(ReleaseJson("v2.0.0", ReleasePage));
+        var factory = new CountingFactory(handler);
+        using var checker = new LatestReleaseChecker(factory, new FixedVersion("1.0.0"));
+
+        await checker.RefreshAsync();
+        await checker.RefreshAsync();
+
+        Assert.Equal(2, factory.Created);
+        Assert.Equal(2, handler.Calls);
+    }
+
+    private sealed class CountingFactory(HttpMessageHandler handler) : IHttpClientFactory
+    {
+        public int Created { get; private set; }
+
+        public HttpClient CreateClient(string name)
+        {
+            Created++;
+            return new HttpClient(handler, disposeHandler: false);
+        }
+    }
+
+    [Fact]
     public void Construction_rejects_a_non_positive_cache_lifetime()
     {
         var handler = new RecordingHandler("{}");

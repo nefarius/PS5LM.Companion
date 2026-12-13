@@ -130,6 +130,17 @@ public sealed class PayloadManagerClientTests
     }
 
     [Fact]
+    public async Task A_launch_that_never_reached_the_manager_reports_the_transport_error()
+    {
+        var handler = new RoutingHandler(_ => throw new HttpRequestException("connection refused by test"));
+
+        var result = await Client(handler).LaunchAsync("repo/elfldr@1234abcd", CancellationToken.None);
+
+        Assert.False(result.Accepted);
+        Assert.Contains("connection refused by test", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_failed_launch_keeps_the_manager_status_and_body()
     {
         var handler = new RoutingHandler(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError)

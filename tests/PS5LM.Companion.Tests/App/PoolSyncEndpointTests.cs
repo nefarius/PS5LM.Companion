@@ -62,6 +62,25 @@ public sealed class PoolSyncEndpointTests
     }
 
     [Fact]
+    public async Task Takes_the_source_of_the_exact_file_name_over_an_earlier_case_variant_from_another_repository()
+    {
+        await using var factory = Create("office", "lab");
+        factory.Connectors["office"].FileSystem
+            .AddFile($"{Models}/tiny-Q4.gguf", new byte[3])
+            .AddFile("/data/PS5LM/downloads.json", """
+                [{"repo":"other/TINY-GGUF","file":"TINY-Q4.gguf","sha256":"","bytes":3,"state":"done","save_as":""},
+                 {"repo":"acme/tiny-GGUF","file":"tiny-Q4.gguf","sha256":"","bytes":3,"state":"done","save_as":""}]
+                """);
+        using var client = factory.CreateClient();
+        await WaitForStatusAsync(factory);
+
+        using var response = await client.PostAsync("/api/inference/pools/chat/sync", null);
+        var body = await BodyAsync(response);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("acme/tiny-GGUF", body.GetProperty("source").GetProperty("repo").GetString());
+    }
+    [Fact]
     public async Task Succeeds_without_a_source_when_every_console_has_the_model()
     {
         await using var factory = Create("office", "lab");
@@ -172,6 +191,21 @@ public sealed class PoolSyncEndpointTests
         Assert.False(models["other-BF16.gguf"].GetProperty("isPoolModel").GetBoolean());
         Assert.True(models["tiny-Q4.gguf"].GetProperty("hasSource").GetBoolean());
         Assert.False(models["other-BF16.gguf"].GetProperty("hasSource").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Listing_names_the_consoles_that_could_not_be_read()
+    {
+        await using var factory = Create("office", "lab");
+        factory.Connectors["office"].FileSystem.AddFile($"{Models}/tiny-Q4.gguf", new byte[3]);
+        using var client = factory.CreateClient();
+        await WaitForStatusAsync(factory);
+        factory.Connectors["lab"].FileSystem.Unreachable = true;
+
+        using var response = await client.GetAsync("/api/inference/pools/chat/models");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("lab", Assert.Single(response.Headers.GetValues("X-PS5LM-Unreachable")));
     }
 
     [Fact]
