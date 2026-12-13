@@ -37,8 +37,8 @@ public sealed class HealthProbeTests
     [InlineData("http://localhost:8080", "http://+:7000", "http://localhost:8080")]
     [InlineData("http://localhost:8080", null, "http://localhost:8080")]
     [InlineData(null, "http://+:7000", "http://+:7000")]
-    [InlineData("", "http://+:7000", "http://+:7000")]
-    [InlineData("  ", "http://+:7000", "http://+:7000")]
+    [InlineData("", "http://+:7000", "")]
+    [InlineData("  ", "http://+:7000", "  ")]
     [InlineData(null, null, null)]
     public void The_urls_setting_wins_over_aspnetcore_urls(string? urls, string? aspNetCoreUrls, string? expected) =>
         Assert.Equal(expected, HealthProbe.PreferredUrls(urls, aspNetCoreUrls));
@@ -46,10 +46,19 @@ public sealed class HealthProbeTests
     [Theory]
     [InlineData("http://+:1", "http://+:2", "http://+:3", "http://+:1")]
     [InlineData(null, "http://+:2", "http://+:3", "http://+:2")]
-    [InlineData("", "  ", "http://+:3", "http://+:3")]
+    [InlineData("", "http://+:2", "http://+:3", "")]
+    [InlineData(null, "  ", "http://+:3", "  ")]
     [InlineData(null, null, null, null)]
     public void Dotnet_urls_sits_between_urls_and_aspnetcore_urls(string? urls, string? dotnetUrls, string? aspNetCoreUrls, string? expected) =>
         Assert.Equal(expected, HealthProbe.PreferredUrls(urls, dotnetUrls, aspNetCoreUrls));
+
+    [Fact]
+    public void An_explicitly_empty_urls_setting_falls_back_to_the_port_list_like_the_host_does() =>
+        Assert.Equal(
+            "http://localhost:8080",
+            HealthProbe.ResolveBaseUrl(
+                HealthProbe.PreferredUrls("", "http://localhost:9000", "http://localhost:8080"),
+                HealthProbe.PreferredHttpPorts("8080")));
 
     [Fact]
     public void Dotnet_urls_beats_a_port_list_like_the_host_does() =>
