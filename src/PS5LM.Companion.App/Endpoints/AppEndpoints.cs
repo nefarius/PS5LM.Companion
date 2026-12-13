@@ -52,7 +52,7 @@ public sealed class LaunchAppEndpoint(IConsoleRegistry registry) : EndpointWitho
             return;
         }
 
-        await Send.ResultAsync(await ApiResults.GuardAsync(async () => ApiResults.From(await console.Apps.LaunchAsync(variant, ct))));
+        await Send.ResultAsync(await ApiResults.GuardAsync(Logger, HttpContext, async () => ApiResults.From(await console.Apps.LaunchAsync(variant, ct))));
     }
 }
 
@@ -81,6 +81,6 @@ public sealed class CloseAppEndpoint(IConsoleRegistry registry) : EndpointWithou
             return;
         }
 
-        await Send.ResultAsync(await ApiResults.GuardAsync(async () => ApiResults.From(await console.Closer.CloseAsync(variant, ct))));
+        await Send.ResultAsync(await ApiResults.GuardAsync(Logger, HttpContext, async () => ApiResults.From(await console.Closer.CloseAsync(variant, ct))));
     }
 }

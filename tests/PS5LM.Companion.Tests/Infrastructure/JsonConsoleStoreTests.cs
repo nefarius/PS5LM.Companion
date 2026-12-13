@@ -58,4 +58,30 @@ public sealed class JsonConsoleStoreTests
         var preserved = Assert.Single(Directory.GetFiles(directory, "consoles.json.*.unreadable"));
         Assert.Contains("{ this is not json", File.ReadAllText(preserved), StringComparison.Ordinal);
     }
-}
+
+    [Fact]
+    public void A_failed_save_is_logged_and_still_propagates()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "ps5lm-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "consoles.json");
+        Directory.CreateDirectory(path);
+        var logger = new ListLogger<JsonConsoleStore>();
+        var store = new JsonConsoleStore(path, logger);
+
+        Assert.ThrowsAny<Exception>(() => store.Save([new("den", new PS5Options { Host = "10.0.0.8" })]));
+
+        Assert.Contains(logger.Messages, m => m.Contains(path, StringComparison.Ordinal));
+    }
+
+    private sealed class ListLogger<T> : Microsoft.Extensions.Logging.ILogger<T>
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Messages.Add(formatter(state, exception));
+    }}

@@ -46,7 +46,7 @@ public sealed class CreateTransferEndpoint(IConsoleRegistry registry, TransferSe
             return;
         }
 
-        await Send.ResultAsync(await ApiResults.GuardAsync(async () =>
+        await Send.ResultAsync(await ApiResults.GuardAsync(Logger, HttpContext, async () =>
         {
             var (result, transfer) = await transfers.EnqueueAsync(new TransferRequest(console.Id, req.Repo, req.FileName, req.TargetRoot), ct);
             return result.Succeeded && transfer is not null
