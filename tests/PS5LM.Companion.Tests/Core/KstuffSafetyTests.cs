@@ -383,6 +383,28 @@ public sealed class KstuffSafetyTests
         Assert.Contains(report.Lines, line => line.Component == "OnionHEN" && line.Message.Contains("does not bundle kstuff", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task An_unverified_onionhen_elf_still_warns_when_autoload_omits_kstuff_lite()
+    {
+        using var harness = await PreparedUpdateConsoleAsync();
+        var onion = harness.Stored.Single(item => item.FileName == "onionhen.elf");
+        harness.Files.Unreadable.Add(onion.Path!);
+        harness.Autoload = harness.Autoload with
+        {
+            List = harness.Autoload.List
+                .Replace("local/kstuff-lite,!8000,", string.Empty, StringComparison.Ordinal)
+                .Replace(",local/kstuff-lite,!8000", string.Empty, StringComparison.Ordinal),
+        };
+
+        var report = await Update(harness, SafetyCommand.Update).RunAsync(CancellationToken.None);
+
+        Assert.Contains(
+            report.Lines,
+            line => line.Component == "OnionHEN"
+                && line.Message.Contains("Could not verify the stored OnionHEN ELF", StringComparison.Ordinal)
+                && line.Message.Contains("does not bundle kstuff", StringComparison.Ordinal));
+    }
+
     private static async Task<SetupHarness> PreparedUpdateConsoleAsync(string? onionHenVersion = null)
     {
         var harness = onionHenVersion is null ? await ConsoleAsync(ConsoleState.Prepared, update: true) : await ConsoleAsync(ConsoleState.Prepared, update: true, onionHenVersion);

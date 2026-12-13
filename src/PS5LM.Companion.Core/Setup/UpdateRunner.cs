@@ -830,7 +830,8 @@ public sealed class UpdateRunner
             _options.FtpPort,
             cancellationToken,
             uploaded.Any(payload => payload.Id.Equals(BootSettings.OnionHenPayloadId, StringComparison.OrdinalIgnoreCase)));
-        if (mode != OnionHenKstuffMode.ExternalRequired)
+        var unverifiedElf = mode == OnionHenKstuffMode.Unverified;
+        if (!ShouldWarnKstuffAutoloadForOnionHen(mode, _manifest))
         {
             return;
         }
@@ -847,9 +848,18 @@ public sealed class UpdateRunner
         var message = kstuffStored
             ? "OnionHEN v1.0 or newer does not bundle kstuff. kstuff-lite is not enabled in the autoload list ahead of OnionHEN. Run update --settings (or Fix settings on the dashboard) before rebooting."
             : "OnionHEN v1.0 or newer does not bundle kstuff. kstuff-lite is not stored. Run setup to install it before rebooting.";
+        if (unverifiedElf)
+        {
+            message = "Could not verify the stored OnionHEN ELF. If it is v1.0 or newer, " + char.ToLowerInvariant(message[0]) + message[1..];
+        }
         Add("OnionHEN", SetupStatus.Warn, message);
         _settingWarnings.Add(message);
     }
+
+    internal static bool ShouldWarnKstuffAutoloadForOnionHen(OnionHenKstuffMode mode, SetupManifest manifest) =>
+        mode == OnionHenKstuffMode.ExternalRequired
+        || (mode == OnionHenKstuffMode.Unverified
+            && BootSettings.ClassifyManifest(manifest) == OnionHenKstuffMode.ExternalRequired);
 
     private static bool KstuffPrecedesOnionHen(string? list)
     {
