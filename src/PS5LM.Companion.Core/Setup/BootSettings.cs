@@ -219,24 +219,23 @@ public static class BootSettings
 
         if (mode == OnionHenKstuffMode.Unverified)
         {
-            if (await services.Probe.PortOpenAsync(ftpPort, cancellationToken))
+            // A readable config.ini means a build that creates one: fall through and switch bundled kstuff off.
+            // That is harmless for a v1 build (the key is ignored) and removes the double-kstuff panic risk
+            // for a v0.9.x build while kstuff-lite stays in autoload.
+            if (!await services.Probe.PortOpenAsync(ftpPort, cancellationToken)
+                || await services.Files.ReadTextAsync(OnionConfigPath, MaxTextBytes, cancellationToken) is null)
             {
-                var config = await services.Files.ReadTextAsync(OnionConfigPath, MaxTextBytes, cancellationToken);
-                if (config is null)
-                {
-                    report(
-                        "OnionHEN kstuff",
-                        SetupStatus.Warn,
-                        "The stored OnionHEN build could not be verified and config.ini is missing, so kstuff-lite was kept out of autoload for the next boot. Verify the stored OnionHEN ELF before rebooting; a build that still bundles kstuff alongside kstuff-lite can panic.");
-                    return KstuffAutoload.Exclude;
-                }
+                report(
+                    "OnionHEN kstuff",
+                    SetupStatus.Warn,
+                    "Could not read the stored OnionHEN ELF, so its kstuff model is unverified, and config.ini could not be read. Autoload was not rewritten; verify the stored build before rebooting.");
+                return KstuffAutoload.Preserve;
             }
 
             report(
                 "OnionHEN kstuff",
                 SetupStatus.Warn,
-                "Could not read the stored OnionHEN ELF, so its kstuff model is unverified. Autoload was not rewritten; verify the stored build before rebooting.");
-            return KstuffAutoload.Preserve;
+                "The stored OnionHEN build could not be verified; bundled kstuff is switched off in config.ini to avoid loading kstuff twice.");
         }
 
         if (!await services.Probe.PortOpenAsync(ftpPort, cancellationToken))

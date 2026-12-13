@@ -147,7 +147,29 @@ public sealed class BootSettingsTests
     }
 
     [Fact]
-    public async Task An_unverified_onionhen_without_config_excludes_kstuff_lite_from_autoload()
+    public async Task An_unverified_onionhen_with_readable_config_switches_bundled_kstuff_off_and_keeps_kstuff_lite()
+    {
+        using var harness = await PreparedAsync();
+        var onion = harness.Stored.Single(item => item.FileName == "onionhen.elf");
+        harness.Stored.Remove(onion);
+        harness.Stored.Add(onion with { Slot = "local/onionhen", Path = null });
+        harness.Files.AddFile(ConfigPath, "[kstuff]\nautoload = true\n");
+
+        var decision = await BootSettings.ApplyKstuffAsync(
+            harness.Manifest,
+            Resolved(harness),
+            Services(harness),
+            2121,
+            new OnionConfigSession(),
+            (_, _, _) => { },
+            CancellationToken.None);
+
+        Assert.Equal(KstuffAutoload.Include, decision);
+        Assert.Contains("autoload = false", harness.Files.Text(ConfigPath), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_unverified_onionhen_without_config_preserves_autoload()
     {
         using var harness = await PreparedAsync();
         var onion = harness.Stored.Single(item => item.FileName == "onionhen.elf");
@@ -164,7 +186,7 @@ public sealed class BootSettingsTests
             (_, _, _) => { },
             CancellationToken.None);
 
-        Assert.Equal(KstuffAutoload.Exclude, decision);
+        Assert.Equal(KstuffAutoload.Preserve, decision);
     }
 
     [Fact]
