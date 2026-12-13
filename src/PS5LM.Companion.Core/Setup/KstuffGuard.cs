@@ -91,18 +91,8 @@ public static class KstuffGuard
                 return "OnionHEN was not launched: the stored OnionHEN build could not be verified and no kstuff is running. Load kstuff-lite first.";
             }
 
-            var storedOnionWhenKstuffRuns = FindStoredOnion(manifest, inventory);
-            if (storedOnionWhenKstuffRuns is not null
-                && BootSettings.ClassifyManifest(manifest) == OnionHenKstuffMode.BundledConfigurable
-                && BootSettings.SlotSuggestsBundledConfigurable(storedOnionWhenKstuffRuns.Slot)
-                && await services.Probe.PortOpenAsync(ftpPort, cancellationToken)
-                && await BundledConfirmedOffAsync(services, ftpPort, cancellationToken))
-            {
-                // A pinned v0.9.x with [kstuff] autoload=false in config.ini: external kstuff is already running.
-                return null;
-            }
-
-            // A config key is not evidence for builds older than 0.9.0, and not for unversioned slots on v1 pins.
+            // A config key is not evidence about the stored ELF while it is unverified: builds older than 0.9.0
+            // ignore `autoload = false` and bundle their own kstuff.
             return "OnionHEN was not launched: the stored OnionHEN build could not be verified over FTP while kstuff is running. Restore read access so update can verify or replace the ELF before loading OnionHEN.";
         }
 

@@ -111,7 +111,7 @@ public sealed class KstuffSafetyTests
     }
 
     [Fact]
-    public async Task The_guard_allows_unverified_v090_relaunch_when_bundled_kstuff_is_off_in_config()
+    public async Task The_guard_refuses_unverified_relaunch_when_kstuff_runs_even_with_bundled_off_in_config()
     {
         using var harness = SetupHarness.Fresh().PinOnionHen("v0.9.0");
         var path = BootSettings.PayloadStorageRoot + "onionhen.elf";
@@ -130,7 +130,8 @@ public sealed class KstuffSafetyTests
             2121,
             CancellationToken.None);
 
-        Assert.Null(refusal);
+        Assert.NotNull(refusal);
+        Assert.Contains("could not be verified", refusal, StringComparison.Ordinal);
     }
 
     [Fact]
