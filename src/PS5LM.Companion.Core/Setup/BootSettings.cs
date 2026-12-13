@@ -659,6 +659,9 @@ public static class BootSettings
         return onionConfig is not null;
     }
 
+    internal static bool SlotSuggestsBundledConfigurable(string? slot) =>
+        TrySlotVersion(slot, out var version) && ClassifyOnionHen(version) == OnionHenKstuffMode.BundledConfigurable;
+
     private static bool ListHasPayload(string? list, string payloadId) =>
         (list ?? string.Empty)
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)

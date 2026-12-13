@@ -75,9 +75,18 @@ public static class KstuffGuard
 
         if (onionMode == OnionHenKstuffMode.Unverified)
         {
-            // The stored build is unknown: without a running kstuff a v1.x build would start bare, so load kstuff-lite first.
             if (!kstuffRunning)
             {
+                var storedOnion = FindStoredOnion(manifest, inventory);
+                if (storedOnion is not null
+                    && BootSettings.SlotSuggestsBundledConfigurable(storedOnion.Slot)
+                    && await services.Probe.PortOpenAsync(ftpPort, cancellationToken)
+                    && await services.Files.ReadTextAsync(BootSettings.OnionConfigPath, 4 * 1024 * 1024, cancellationToken) is null)
+                {
+                    // Payload Manager can still load the ELF when FTP cannot hash it: let v0.9.x create config.ini alone.
+                    return null;
+                }
+
                 return "OnionHEN was not launched: the stored OnionHEN build could not be verified and no kstuff is running. Load kstuff-lite first.";
             }
 
