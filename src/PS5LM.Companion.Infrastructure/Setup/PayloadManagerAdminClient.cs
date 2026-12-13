@@ -29,7 +29,7 @@ public sealed class PayloadManagerAdminClient(HttpClient http) : IPayloadManager
             }
 
             var text = (await response.Content.ReadAsStringAsync(cancellationToken)).Trim();
-            return PayloadManagerVersion.TryParse(text, out _) ? text : null;
+            return PayloadManagerVersion.NormalizedPrefix(text);
         }
         catch (Exception ex) when (IsTransportFailure(ex, cancellationToken))
         {

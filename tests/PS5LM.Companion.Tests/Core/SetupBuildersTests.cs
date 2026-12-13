@@ -84,6 +84,13 @@ public sealed class SetupBuildersTests
         Assert.Contains("App id", ex.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("0.6.3 extra", "0.6.3")]
+    [InlineData("v0.6.4\n", "0.6.4")]
+    [InlineData("0.6.3-beta", "0.6.3")]
+    public void Normalized_prefix_keeps_only_the_parsed_version(string text, string expected) =>
+        Assert.Equal(expected, PayloadManagerVersion.NormalizedPrefix(text));
+
     [Fact]
     public void Payload_manager_versions_with_and_without_a_patch_compare_equal()
     {

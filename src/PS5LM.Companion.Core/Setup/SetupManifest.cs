@@ -231,4 +231,22 @@ public static class PayloadManagerVersion
         version = new Version(parsed.Major, parsed.Minor, Math.Max(parsed.Build, 0), Math.Max(parsed.Revision, 0));
         return true;
     }
+
+    /// <summary>The dotted numeric version accepted by <see cref="TryParse"/>, without a leading <c>v</c> or trailing text.</summary>
+    public static string? NormalizedPrefix(string? text)
+    {
+        if (!TryParse(text, out _))
+        {
+            return null;
+        }
+
+        var trimmed = text!.Trim().TrimStart('v', 'V');
+        var end = 0;
+        while (end < trimmed.Length && (char.IsAsciiDigit(trimmed[end]) || trimmed[end] == '.'))
+        {
+            end++;
+        }
+
+        return trimmed[..end];
+    }
 }

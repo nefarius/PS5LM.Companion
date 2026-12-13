@@ -44,6 +44,22 @@ public sealed class PayloadManagerClientTests
     }
 
     [Fact]
+    public async Task The_version_snapshot_keeps_only_the_parsed_prefix()
+    {
+        var handler = new RoutingHandler(path => path switch
+        {
+            "/list_payloads" => Json("""{"items":[]}"""),
+            "/version" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("0.6.3 not part of the version") },
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+        });
+
+        var snapshot = await Client(handler).ReadAsync(CancellationToken.None);
+
+        Assert.True(snapshot.Available);
+        Assert.Equal("0.6.3", snapshot.ManagerVersion);
+    }
+
+    [Fact]
     public async Task The_process_list_feeds_running_names_and_a_failed_list_leaves_them_unknown()
     {
         string Respond(string path, bool processes) => path switch
