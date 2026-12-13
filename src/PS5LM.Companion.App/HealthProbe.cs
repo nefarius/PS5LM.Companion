@@ -88,15 +88,16 @@ internal static class HealthProbe
 
     /// <summary>
     /// The address the container's own listener answers on: the first of <c>URLS</c> (else <c>ASPNETCORE_URLS</c>), else the first of the
-    /// <c>HTTP_PORTS</c> list, else port 8080. Wildcard hosts (<c>+</c>, <c>*</c>, <c>0.0.0.0</c>, <c>[::]</c>) become <c>localhost</c>; other DNS names become <c>localhost</c> for HTTP only, so an HTTPS probe still matches its certificate.
+    /// <c>HTTP_PORTS</c> list, else Kestrel's default (port 5000) when neither names an address, else port 8080 for an unusable port list. Wildcard hosts (<c>+</c>, <c>*</c>, <c>0.0.0.0</c>, <c>[::]</c>) become <c>localhost</c>; other DNS names become <c>localhost</c> for HTTP only, so an HTTPS probe still matches its certificate.
     /// </summary>
     internal static string ResolveBaseUrl(string? urls, string? httpPorts)
     {
         var entry = (urls ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
         if (entry is null)
         {
-            // An explicitly empty port list leaves Kestrel without any configured endpoint: it uses its own default.
-            if (httpPorts is not null && string.IsNullOrWhiteSpace(httpPorts))
+            // No URL and no port at all (unset or empty) leaves Kestrel without any configured endpoint: it uses its own
+            // default. The container image always sets HTTP_PORTS, so this only applies outside it.
+            if (string.IsNullOrWhiteSpace(httpPorts))
             {
                 return KestrelDefaultUrl;
             }

@@ -5,10 +5,11 @@ namespace PS5LM.Companion.Tests.App;
 public sealed class HealthProbeTests
 {
     [Theory]
-    [InlineData(null, null, "http://localhost:8080")]
+    [InlineData(null, null, "http://localhost:5000")]
+    [InlineData("", null, "http://localhost:5000")]
     [InlineData("", "", "http://localhost:5000")]
     [InlineData(null, "  ", "http://localhost:5000")]
-    [InlineData("  ", null, "http://localhost:8080")]
+    [InlineData("  ", null, "http://localhost:5000")]
     [InlineData(null, "9000", "http://localhost:9000")]
     [InlineData(null, "9000;9001", "http://localhost:9000")]
     [InlineData(null, "nonsense", "http://localhost:8080")]
