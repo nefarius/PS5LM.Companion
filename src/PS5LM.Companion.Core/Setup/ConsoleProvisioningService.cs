@@ -121,12 +121,12 @@ public sealed class ConsoleProvisioningService : IDisposable
     /// Holds a console for a short write of its own (boot settings) so no job is admitted for it meanwhile.
     /// Null while a job or another reservation owns the console. Dispose to release.
     /// </summary>
-    public IDisposable? TryReserve(string consoleId)
+    public IDisposable? TryReserve(ConsoleRuntime expected)
     {
         lock (_gate)
         {
-            var console = _registry.Find(consoleId);
-            if (_disposed || console is null || HasActiveFor(consoleId))
+            var console = _registry.Find(expected.Id);
+            if (_disposed || console is null || !ReferenceEquals(console, expected) || HasActiveFor(expected.Id))
             {
                 return null;
             }
@@ -267,6 +267,13 @@ public sealed class ConsoleProvisioningService : IDisposable
             {
                 return new ProvisioningStartResult(ProvisioningStartStatus.Conflict, $"A console with the host '{host}' is already managed. Use update instead.");
             }
+        }
+
+        // A console that is already managed may have work in progress; a fresh target has none to check.
+        var managed = _registry.All.FirstOrDefault(console => string.Equals(console.Host.Trim(), host, StringComparison.OrdinalIgnoreCase));
+        if (managed is not null && BootSettings.IsBusy(managed.Store.Current, _transfers.HasActive(managed.Id)))
+        {
+            return new ProvisioningStartResult(ProvisioningStartStatus.Conflict, $"{managed.Name} has a transfer or model load running. Wait for it to finish before setting it up again.");
         }
 
         var job = new JobState(ProvisioningKind.Setup, $"Set up {host}", _time, [new ProvisioningTargetResult(host, host, consoleId)]);

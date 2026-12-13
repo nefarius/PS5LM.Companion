@@ -214,11 +214,11 @@ public sealed class ConsoleProvisioningServiceTests
             Consoles = { ["den"] = new PS5Options { Host = "ps5.test" } },
         });
 
-        var reservation = f.Service.TryReserve("den");
+        var reservation = f.Service.TryReserve(f.Registry.Find("den")!);
 
         Assert.NotNull(reservation);
         Assert.True(f.Service.HasActiveFor("den"));
-        Assert.Null(f.Service.TryReserve("den"));
+        Assert.Null(f.Service.TryReserve(f.Registry.Find("den")!));
         Assert.Equal(ProvisioningStartStatus.Conflict, f.Service.StartUpdate("den", new ConsoleUpdateRequest { CheckOnly = true }).Status);
 
         reservation.Dispose();
