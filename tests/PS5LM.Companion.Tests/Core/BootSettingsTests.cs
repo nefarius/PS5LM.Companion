@@ -324,6 +324,8 @@ public sealed class BootSettingsTests
     {
         using var harness = await PreparedAsync();
         var onion = harness.Stored.Single(item => item.FileName == "onionhen.elf");
+        harness.Stored.Remove(onion);
+        harness.Stored.Add(onion with { Slot = "repo/onionhen@v0.9.0" });
         harness.Files.Unreadable.Add(onion.Path!);
         await harness.Files.DeleteAsync(ConfigPath, CancellationToken.None);
         var before = new AutoloadConfig(false, "local/mine,!1000,local/kstuff-lite", 1, true);
@@ -507,6 +509,17 @@ public sealed class BootSettingsTests
         Assert.Equal(
             OnionHenKstuffMode.ExternalRequired,
             BootSettings.ClassifyStoredOnionHenFromSignals(beta2, pinSha, "repo/onionhen@v0.9.0", manifest, hasStoredOnion: true));
+    }
+
+    [Fact]
+    public void An_unreadable_stored_elf_stays_unverified_even_with_a_v090_slot()
+    {
+        var manifest = SetupManifest.LoadEmbedded();
+        var pinSha = manifest.Payloads.Single(payload => payload.Id == "onionhen").Sha256;
+
+        Assert.Equal(
+            OnionHenKstuffMode.Unverified,
+            BootSettings.ClassifyStoredOnionHenFromSignals(null, pinSha, "repo/onionhen@v0.9.0", manifest, hasStoredOnion: true));
     }
 
     [Fact]

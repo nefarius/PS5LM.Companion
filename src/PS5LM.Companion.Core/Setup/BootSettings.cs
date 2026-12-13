@@ -312,6 +312,11 @@ public static class BootSettings
             return OnionHenKstuffMode.ExternalRequired;
         }
 
+        if (storedSha256 is null && hasStoredOnion)
+        {
+            return OnionHenKstuffMode.Unverified;
+        }
+
         if (!string.IsNullOrEmpty(slot) && TrySlotVersion(slot, out var slotVersion))
         {
             return ClassifyOnionHen(slotVersion);
@@ -319,7 +324,7 @@ public static class BootSettings
 
         if (storedSha256 is null)
         {
-            return hasStoredOnion ? OnionHenKstuffMode.Unverified : ClassifyManifest(manifest);
+            return ClassifyManifest(manifest);
         }
 
         return hasStoredOnion ? OnionHenKstuffMode.BundledConfigurable : ClassifyManifest(manifest);
