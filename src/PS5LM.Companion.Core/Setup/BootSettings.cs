@@ -217,20 +217,40 @@ public static class BootSettings
             return KstuffAutoload.Include;
         }
 
+        string? unverifiedText = null;
         if (mode == OnionHenKstuffMode.Unverified)
         {
-            report("OnionHEN kstuff", SetupStatus.Warn, "Could not read the stored OnionHEN ELF, so its kstuff model is unverified. Bundled kstuff was left unchanged.");
-            return KstuffAutoload.Preserve;
+            // A readable config.ini means a build that creates one: fall through and switch bundled kstuff off.
+            // That is harmless for a v1 build (the key is ignored) and removes the double-kstuff panic risk
+            // for a v0.9.x build while kstuff-lite stays in autoload. Read once and reuse the text below.
+            if (await services.Probe.PortOpenAsync(ftpPort, cancellationToken))
+            {
+                unverifiedText = await services.Files.ReadTextAsync(OnionConfigPath, MaxTextBytes, cancellationToken);
+            }
+
+            if (unverifiedText is null)
+            {
+                report(
+                    "OnionHEN kstuff",
+                    SetupStatus.Warn,
+                    "Could not read the stored OnionHEN ELF, so its kstuff model is unverified, and config.ini could not be read. Autoload was not rewritten; verify the stored build before rebooting.");
+                return KstuffAutoload.Preserve;
+            }
+
+            report(
+                "OnionHEN kstuff",
+                SetupStatus.Warn,
+                "The stored OnionHEN build could not be verified; bundled kstuff is switched off in config.ini to avoid loading kstuff twice.");
         }
 
-        if (!await services.Probe.PortOpenAsync(ftpPort, cancellationToken))
+        if (unverifiedText is null && !await services.Probe.PortOpenAsync(ftpPort, cancellationToken))
         {
             report("OnionHEN kstuff", SetupStatus.Warn, $"ftpsrv is not answering, so {OnionConfigPath} was not checked. Bundled kstuff is not confirmed off.");
             return KstuffAutoload.Leave;
         }
 
         services.Ui.Info("Checking OnionHEN's bundled kstuff.");
-        var text = await services.Files.ReadTextAsync(OnionConfigPath, MaxTextBytes, cancellationToken);
+        var text = unverifiedText ?? await services.Files.ReadTextAsync(OnionConfigPath, MaxTextBytes, cancellationToken);
         if (text is null)
         {
             report("OnionHEN kstuff", SetupStatus.Warn, $"{OnionConfigPath} does not exist yet, so bundled kstuff is not confirmed off. Boot settings stay pending until OnionHEN has created the file.");
