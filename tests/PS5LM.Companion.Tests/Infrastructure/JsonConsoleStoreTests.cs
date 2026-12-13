@@ -81,6 +81,40 @@ public sealed class JsonConsoleStoreTests
     }
 
     [Fact]
+    public void A_file_whose_root_is_not_an_array_is_preserved_instead_of_overwritten()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "ps5lm-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "consoles.json");
+        File.WriteAllText(path, """{ "id": "den", "options": { "host": "10.0.0.8" } }""");
+        var store = new JsonConsoleStore(path, NullLogger<JsonConsoleStore>.Instance);
+
+        Assert.Empty(store.Load());
+        store.Save([new("attic", new PS5Options { Host = "10.0.0.9" })]);
+
+        var preserved = Assert.Single(Directory.GetFiles(directory, "consoles.json.*.unreadable"));
+        Assert.Contains("10.0.0.8", File.ReadAllText(preserved), StringComparison.Ordinal);
+        Assert.Equal("attic", Assert.Single(store.Load()).Id);
+    }
+
+    [Fact]
+    public void A_valid_console_replaces_a_malformed_entry_with_the_same_id()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "ps5lm-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "consoles.json");
+        File.WriteAllText(path, """[ { "id": "legacy", "options": { "host": 42 } }, { "id": "other", "options": { "host": 7 } } ]""");
+        var store = new JsonConsoleStore(path, NullLogger<JsonConsoleStore>.Instance);
+
+        store.Save([new("legacy", new PS5Options { Host = "10.0.0.8" })]);
+
+        var raw = File.ReadAllText(path);
+        Assert.DoesNotContain("42", raw, StringComparison.Ordinal);
+        Assert.Contains("other", raw, StringComparison.Ordinal);
+        Assert.Equal("legacy", Assert.Single(store.Load()).Id);
+    }
+
+    [Fact]
     public void A_failed_save_is_logged_and_still_propagates()
     {
         var directory = Path.Combine(Path.GetTempPath(), "ps5lm-tests", Guid.NewGuid().ToString("N"));
