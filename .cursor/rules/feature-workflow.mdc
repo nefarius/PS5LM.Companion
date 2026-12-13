@@ -13,4 +13,6 @@ alwaysApply: true
 - Deliver the branch as a pull request (`gh pr create`) with a summary and a test plan.
 - Keep each PR below 100 changed files. Prefer cohesive, independently testable vertical slices; split a
   PR when review gets hard, but do not fragment tightly coupled code just to shrink it.
+- For stacked PRs, base each follow-up PR on its parent branch while open so diffs stay small and under the 100-file limit, then merge in order.
+- Never include `Co-authored-by:` trailers in commit messages; verify `git log` before pushing.
 - Run `dotnet build` and `dotnet test` before pushing; CI must stay green.

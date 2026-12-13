@@ -1,0 +1,27 @@
+---
+description: Durable JSON persistence, fail-closed auth/networking, and ASP.NET Core config parity
+globs:
+  - src/PS5LM.Companion.Infrastructure/Persistence/**/*.cs
+  - src/PS5LM.Companion.App/Security/**/*.cs
+  - src/PS5LM.Companion.App/HealthProbe.cs
+  - src/PS5LM.Companion.App/Endpoints/**/*.cs
+  - tests/PS5LM.Companion.Tests/**/HealthProbe*.cs
+  - tests/PS5LM.Companion.Tests/**/Json*Store*.cs
+  - tests/PS5LM.Companion.Tests/**/ListenAddressGuard*.cs
+alwaysApply: false
+---
+
+# Persistence, security, and configuration safety
+
+- Write JSON stores exclusively through `AtomicFile` (unique temp file in the target directory, flushed to disk, then atomically replaced).
+- Log persistence and API write failures server-side, and return generic `500` responses externally without leaking exception details (`ApiResults.GuardAsync`).
+- Never silently drop user data on read or validation errors:
+  - Preserve unreadable or non-array JSON files (move aside with a warning) before a subsequent `Save` can overwrite them.
+  - Deserialise console entries per-item so one malformed entry does not hide valid siblings; retain raw malformed/unvalidated entries on `Save` unless a newly saved console takes the same ID.
+  - Match retained entry IDs case-insensitively through `JsonDocument` (not `JsonObject` enumeration, which throws `ArgumentException` on duplicate property names in .NET 10).
+- Fail closed on auth and networking:
+  - A blank or whitespace `Companion:AccessToken` must fail startup on every listener (loopback included) and must not be silently overridden by `Companion:AllowAnonymous=true`.
+  - Keep antiforgery protection on mutating and logout endpoints.
+  - Validate hosts, URLs, and CIDRs with `System.Net.IPNetwork`, and skip link-local scan targets.
+- When mirroring ASP.NET Core listener settings (`URLS`, `DOTNET_URLS`, `ASPNETCORE_URLS`, `HTTP_PORTS`, `ASPNETCORE_HTTP_PORTS`), distinguish unset (`null`) from explicitly empty (`""`) and follow host precedence.
+- Local loopback health probes must set `UseProxy = false` on `SocketsHttpHandler` and keep the configured host for `Host`/SNI/TLS validation while connecting over loopback.

@@ -1,0 +1,15 @@
+---
+description: Blazor Server disposal/concurrency safety, literal CLI markup, and library reuse
+globs:
+  - src/PS5LM.Companion.App/Components/**/*.razor
+  - src/PS5LM.Companion.App/Components/**/*.cs
+  - src/PS5LM.Companion.App/Setup/**/*.cs
+alwaysApply: false
+---
+
+# Blazor Server and CLI UI
+
+- Guard every async Blazor page and dialog against disposal: link component-lifetime `CancellationTokenSource` instances, cancel and dispose them in `Dispose`/`DisposeAsync`, and catch `ObjectDisposedException` around `InvokeAsync(StateHasChanged)`.
+- Use epoch/generation counters for async busy flags and console-selection switches so an earlier request completing late cannot clear an active spinner or overwrite a newer console's view.
+- Render remote, user-supplied, or exception text literally in Spectre.Console (`Markup.Escape` or literal write methods) so `[brackets]` in model names or error messages never throw markup parse errors.
+- Prefer .NET BCL primitives and already-pinned dependencies (`System.Net.ServerSentEvents`, `System.Net.IPNetwork`, `Spectre.Console.Cli`, `Refit` in `Infrastructure`) over hand-rolled parsers or HTTP wrappers, while keeping `Core` free of third-party dependencies.
