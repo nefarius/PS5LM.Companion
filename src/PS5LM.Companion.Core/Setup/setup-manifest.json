@@ -32,7 +32,7 @@
       "name": "ftpsrv",
       "version": "v0.22-nefarius.1",
       "url": "https://github.com/nefarius/ftpsrv/releases/download/v0.22-nefarius.1/ftpsrv-ps5.elf",
-      "sha256": "38aa0d4fabf6ed2bf71b7ba43a933dc0c01b1e1729f574669b0d707c4eb76242",
+      "sha256": "d59996d53298f4805e6cda068228897df90f31a4c2b6ced0a0461a457a42b8a4",
       "ready": { "port": 2121, "processes": ["ftpsrv.elf"] },
       "readyTimeoutSeconds": 20,
       "selfReplacing": true,
