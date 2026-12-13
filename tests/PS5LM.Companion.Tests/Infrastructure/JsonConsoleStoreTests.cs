@@ -114,6 +114,26 @@ public sealed class JsonConsoleStoreTests
         Assert.Equal("legacy", Assert.Single(store.Load()).Id);
     }
 
+    [Theory]
+    [InlineData("Id")]
+    [InlineData("ID")]
+    [InlineData("id")]
+    public void A_malformed_entry_is_matched_by_its_id_in_any_letter_case(string idProperty)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "ps5lm-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "consoles.json");
+        File.WriteAllText(path, "[ { \"" + idProperty + "\": \"legacy\", \"options\": { \"host\": 42 } }, { \"" + idProperty + "\": \"other\", \"options\": { \"host\": 7 } } ]");
+        var store = new JsonConsoleStore(path, NullLogger<JsonConsoleStore>.Instance);
+
+        store.Save([new("legacy", new PS5Options { Host = "10.0.0.8" })]);
+
+        var raw = File.ReadAllText(path);
+        Assert.DoesNotContain("42", raw, StringComparison.Ordinal);
+        Assert.Contains("other", raw, StringComparison.Ordinal);
+        Assert.Equal("legacy", Assert.Single(store.Load()).Id);
+    }
+
     [Fact]
     public void A_failed_save_is_logged_and_still_propagates()
     {
