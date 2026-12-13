@@ -93,7 +93,7 @@ Configuration (environment variables use `__` for nesting). Each console is a se
 is a stable slug (lowercase letters, digits and hyphens, at most 40 characters); it appears in API routes and keys the
 download cache, so do not rename it casually. Consoles can also be added in the dashboard under Manage consoles.
 Entries from configuration stay read-only and are marked "from configuration". Consoles added in the dashboard are
-stored in `data/consoles.json` and apply without a restart. A stored console whose id is also in configuration is ignored.
+stored in `data/consoles.json` and apply without a restart. A stored console whose id is also in configuration is ignored. A stored entry that fails validation (a host the current rules reject, say) is skipped with a warning naming it, and stays untouched in the file when other consoles are saved; fix or remove it by hand.
 
 | Key | Default | Purpose |
 |---|---|---|

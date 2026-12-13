@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 using Microsoft.Extensions.Logging;
@@ -73,7 +74,18 @@ public sealed partial class JsonConsoleStore(string path, ILogger<JsonConsoleSto
             Directory.CreateDirectory(directory);
             try
             {
-                AtomicFile.WriteAllText(path, JsonSerializer.Serialize(consoles, Json));
+                var array = new JsonArray();
+                foreach (var console in consoles)
+                {
+                    array.Add(JsonSerializer.SerializeToNode(console, Json));
+                }
+
+                foreach (var raw in RejectedEntries(consoles))
+                {
+                    array.Add(raw);
+                }
+
+                AtomicFile.WriteAllText(path, array.ToJsonString(Json));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -81,6 +93,61 @@ public sealed partial class JsonConsoleStore(string path, ILogger<JsonConsoleSto
                 throw;
             }
         }
+    }
+
+    /// <summary>
+    /// Entries in the current file that <see cref="Load"/> skips (a host that fails the current validation, say) and
+    /// that the saved list does not replace. They are written back untouched so an edit never drops a console
+    /// the user once added; fixing or deleting them is a manual edit of the file.
+    /// </summary>
+    private List<JsonNode> RejectedEntries(IReadOnlyList<StoredConsole> saved)
+    {
+        var kept = new List<JsonNode>();
+        if (!File.Exists(path))
+        {
+            return kept;
+        }
+
+        JsonArray? existing;
+        try
+        {
+            existing = JsonNode.Parse(File.ReadAllText(path)) as JsonArray;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return kept;
+        }
+
+        var savedIds = saved.Select(console => console.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var node in existing ?? [])
+        {
+            if (node is null)
+            {
+                continue;
+            }
+
+            Entry? entry;
+            try
+            {
+                entry = node.Deserialize<Entry>(Json);
+            }
+            catch (JsonException)
+            {
+                entry = null;
+            }
+
+            var id = entry?.Id?.Trim().ToLowerInvariant() ?? "";
+            var valid = entry?.Options is not null && ConsoleSettings.Errors(id, entry.Options).Count == 0;
+            if (valid || (id.Length > 0 && savedIds.Contains(id)))
+            {
+                continue;
+            }
+
+            LogKeptRejected(id.Length == 0 ? "(missing id)" : id, path);
+            kept.Add(node.DeepClone());
+        }
+
+        return kept;
     }
 
     /// <summary>Moves a corrupt file aside. A failure here still leaves <see cref="Load"/> with an empty list.</summary>
@@ -113,6 +180,9 @@ public sealed partial class JsonConsoleStore(string path, ILogger<JsonConsoleSto
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Stored console {ConsoleId} was skipped: {Reason}")]
     private partial void LogSkipped(string consoleId, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Stored console {ConsoleId} fails validation and stays unchanged in {Path}; fix or remove it by hand")]
+    private partial void LogKeptRejected(string consoleId, string path);
 
     private sealed record Entry(string? Id, PS5Options? Options);
 }
