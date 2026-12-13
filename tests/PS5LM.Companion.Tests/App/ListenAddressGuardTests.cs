@@ -44,6 +44,16 @@ public sealed class ListenAddressGuardTests
             ListenAddressGuard.EnsureSafe("http://0.0.0.0:8080", new CompanionOptions { AccessToken = token, AllowAnonymous = true }));
     }
 
+    [Fact]
+    public void The_blank_token_message_does_not_offer_anonymous_mode_as_the_only_fix()
+    {
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            ListenAddressGuard.EnsureSafe("http://0.0.0.0:8080", new CompanionOptions { AccessToken = " ", AllowAnonymous = true }));
+
+        Assert.Contains("remove", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("does not override a blank token", ex.Message, StringComparison.Ordinal);
+    }
+
     private static IConfiguration Config(params (string Key, string Value)[] values) =>
         new ConfigurationBuilder().AddInMemoryCollection(values.ToDictionary(v => v.Key, v => (string?)v.Value)).Build();
 

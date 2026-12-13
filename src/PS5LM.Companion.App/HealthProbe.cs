@@ -10,7 +10,10 @@ internal static class HealthProbe
 
     public static async Task<int> RunAsync()
     {
-        var urls = PreferredUrls(Environment.GetEnvironmentVariable("URLS"), Environment.GetEnvironmentVariable("ASPNETCORE_URLS"));
+        var urls = PreferredUrls(
+            Environment.GetEnvironmentVariable("URLS"),
+            Environment.GetEnvironmentVariable("DOTNET_URLS"),
+            Environment.GetEnvironmentVariable("ASPNETCORE_URLS"));
         var first = ResolveBaseUrl(
             SelectUrls(
                 ConfiguredEndpointUrls(EnvironmentVariables()),
@@ -29,8 +32,8 @@ internal static class HealthProbe
         try
         {
             // The request keeps the configured authority (Host header, TLS server name, certificate check); only the
-            // connection goes to this container.
-            using var handler = new SocketsHttpHandler { ConnectCallback = ConnectAsync };
+            // connection goes to this container, never through a proxy from HTTP_PROXY.
+            using var handler = new SocketsHttpHandler { UseProxy = false, ConnectCallback = ConnectAsync };
             using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(4) };
             using var response = await client.GetAsync(new Uri(new Uri(first), "/health"));
             return response.IsSuccessStatusCode ? 0 : 1;
@@ -65,9 +68,12 @@ internal static class HealthProbe
         }
     }
 
-    /// <summary>The host reads <c>URLS</c> as configuration and gives it precedence over <c>ASPNETCORE_URLS</c>.</summary>
-    internal static string? PreferredUrls(string? urls, string? aspNetCoreUrls) =>
-        string.IsNullOrWhiteSpace(urls) ? aspNetCoreUrls : urls;
+    /// <summary>
+    /// The host reads <c>URLS</c> as configuration and gives it precedence over <c>DOTNET_URLS</c>, which is loaded after
+    /// (so wins over) <c>ASPNETCORE_URLS</c>. Pass the values in that order.
+    /// </summary>
+    internal static string? PreferredUrls(params string?[] inPriorityOrder) =>
+        inPriorityOrder.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
 
     /// <summary>
     /// Kestrel listens on its configured endpoints instead of the hosting URLs, unless <c>preferHostingUrls</c>
