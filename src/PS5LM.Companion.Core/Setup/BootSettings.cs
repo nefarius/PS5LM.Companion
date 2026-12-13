@@ -226,6 +226,17 @@ public static class BootSettings
 
         if (mode == OnionHenKstuffMode.Unverified)
         {
+            if (await services.Probe.PortOpenAsync(ftpPort, cancellationToken)
+                && SlotSuggestsBundledConfigurable(onion.Slot)
+                && await services.Files.ReadTextAsync(OnionConfigPath, MaxTextBytes, cancellationToken) is null)
+            {
+                report(
+                    "OnionHEN kstuff",
+                    SetupStatus.Warn,
+                    "Could not read the stored OnionHEN ELF, but the inventory slot names v0.9.x and config.ini is missing. kstuff-lite was removed from the autoload list so the next boot does not load external and bundled kstuffs; verify or replace the ELF before relying on external kstuff.");
+                return KstuffAutoload.Exclude;
+            }
+
             // A readable config.ini is not evidence about the stored ELF: a v1 build needs the external kstuff-lite,
             // and a config left by another installation says nothing about this build. Switching bundled kstuff off
             // before Payload Manager commits the external list could leave the console with no kstuff at all.
@@ -639,13 +650,26 @@ public static class BootSettings
         }
 
         var onion = resolved.FirstOrDefault(item => item.Payload.Id.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase)).Stored;
-        if (onion is null || mode != OnionHenKstuffMode.BundledConfigurable || !ftpOpen)
+        if (onion is null || !ftpOpen)
+        {
+            return true;
+        }
+
+        if (mode == OnionHenKstuffMode.Unverified)
+        {
+            return !SlotSuggestsBundledConfigurable(onion.Slot) || onionConfig is not null;
+        }
+
+        if (mode != OnionHenKstuffMode.BundledConfigurable)
         {
             return true;
         }
 
         return onionConfig is not null;
     }
+
+    internal static bool SlotSuggestsBundledConfigurable(string? slot) =>
+        TrySlotVersion(slot, out var version) && ClassifyOnionHen(version) == OnionHenKstuffMode.BundledConfigurable;
 
     private static bool ListHasPayload(string? list, string payloadId) =>
         (list ?? string.Empty)

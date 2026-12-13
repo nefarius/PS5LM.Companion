@@ -320,17 +320,18 @@ public sealed class BootSettingsTests
     }
 
     [Fact]
-    public async Task An_unreadable_onionhen_elf_does_not_enable_or_rewrite_autoload()
+    public async Task An_unreadable_v090_slot_removes_kstuff_lite_when_config_is_missing()
     {
-        using var harness = await PreparedAsync();
+        using var harness = await PreparedAsync("v0.9.0");
         var onion = harness.Stored.Single(item => item.FileName == "onionhen.elf");
         harness.Stored.Remove(onion);
         harness.Stored.Add(onion with { Slot = "repo/onionhen@v0.9.0" });
         harness.Files.Unreadable.Add(onion.Path!);
         await harness.Files.DeleteAsync(ConfigPath, CancellationToken.None);
-        var before = new AutoloadConfig(false, "local/mine,!1000,local/kstuff-lite", 1, true);
-        harness.Autoload = before;
-        var backup = harness.Files.Text(ConfigPath + ".bak");
+        harness.Autoload = new AutoloadConfig(true, "local/mine,!1000,local/kstuff-lite,!8000,local/onionhen,!25000", 1, true);
+
+        var outcome = await Check(harness);
+        Assert.Contains(outcome.Drift, item => item.Id == "autoload-kstuff");
 
         var lines = new List<string>();
         var decision = await BootSettings.ApplyKstuffAsync(
@@ -341,23 +342,53 @@ public sealed class BootSettingsTests
             new OnionConfigSession(),
             (_, _, message) => lines.Add(message),
             CancellationToken.None);
-        var autoload = new List<(string Component, SetupStatus Status, string Message)>();
         await BootSettings.ApplyAsync(
             harness.Manifest,
             Resolved(harness),
             Services(harness),
             2121,
             new OnionConfigSession(),
-            (component, status, message) => autoload.Add((component, status, message)),
+            (_, _, _) => { },
+            CancellationToken.None);
+
+        Assert.Equal(KstuffAutoload.Exclude, decision);
+        Assert.Contains(lines, line => line.Contains("inventory slot names v0.9.x", StringComparison.Ordinal));
+        Assert.DoesNotContain("local/kstuff-lite", harness.Autoload.List, StringComparison.Ordinal);
+        Assert.Null(harness.Files.Text(ConfigPath));
+        Assert.True(string.IsNullOrEmpty(harness.Files.Text("/data/OnionHEN/no_kstuff")));
+    }
+
+    [Fact]
+    public async Task An_unreadable_unversioned_slot_still_preserves_autoload()
+    {
+        using var harness = await PreparedAsync();
+        var onion = harness.Stored.Single(item => item.FileName == "onionhen.elf");
+        harness.Stored.Remove(onion);
+        harness.Stored.Add(onion with { Slot = "local/onionhen" });
+        harness.Files.Unreadable.Add(onion.Path!);
+        await harness.Files.DeleteAsync(ConfigPath, CancellationToken.None);
+        var before = new AutoloadConfig(false, "local/mine,!1000,local/kstuff-lite", 1, true);
+        harness.Autoload = before;
+
+        var decision = await BootSettings.ApplyKstuffAsync(
+            harness.Manifest,
+            Resolved(harness),
+            Services(harness),
+            2121,
+            new OnionConfigSession(),
+            (_, _, _) => { },
+            CancellationToken.None);
+        await BootSettings.ApplyAsync(
+            harness.Manifest,
+            Resolved(harness),
+            Services(harness),
+            2121,
+            new OnionConfigSession(),
+            (_, _, _) => { },
             CancellationToken.None);
 
         Assert.Equal(KstuffAutoload.Preserve, decision);
-        Assert.Contains(lines, line => line.Contains("unverified", StringComparison.Ordinal));
-        Assert.Contains(autoload, line => line.Component == "Autoload" && line.Status == SetupStatus.Warn && line.Message.Contains("left unchanged", StringComparison.Ordinal));
         Assert.Equal(before, harness.Autoload);
-        Assert.Null(harness.Files.Text(ConfigPath));
-        Assert.Null(harness.Files.Text("/data/OnionHEN/no_kstuff"));
-        Assert.Equal(backup, harness.Files.Text(ConfigPath + ".bak"));
     }
 
     [Fact]
