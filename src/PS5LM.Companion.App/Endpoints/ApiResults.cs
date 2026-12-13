@@ -42,8 +42,8 @@ internal static class ApiResults
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // A settings or data file could not be written.
-            return Error($"Could not save the change: {ex.Message}", StatusCodes.Status500InternalServerError);
+            // A settings or data file could not be written. The exception text names host paths, so it stays out of the response.
+            return Error("Could not save the change. Check the companion's data folder permissions and free space.", StatusCodes.Status500InternalServerError);
         }
     }
 }

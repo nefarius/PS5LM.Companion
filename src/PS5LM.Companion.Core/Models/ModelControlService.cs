@@ -80,7 +80,8 @@ public sealed class ModelControlService(
                 return new OperationResult(OperationOutcome.Conflict, "A previous command has not been picked up yet.");
             }
 
-            if (model.Loaded)
+            // The catalog snapshot predates the wait: a close or unload that held the gate may have unloaded the model since.
+            if (ModelNames.IsSameModel(store.Current.LoadedModel, model.FileName, model.AppPath))
             {
                 return new OperationResult(OperationOutcome.NoChange, "That model is already loaded.");
             }

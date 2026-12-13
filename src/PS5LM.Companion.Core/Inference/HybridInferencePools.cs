@@ -13,6 +13,10 @@ public sealed class HybridInferencePools : IInferencePoolSource
     private readonly Action<string>? _warn;
     private readonly List<StoredInferencePool> _hidden = [];
     private readonly Lock _gate = new();
+
+    // Serialises whole edits, notifications included, so subscribers see renames in the order they were committed.
+    // The router takes its own gate and may then read the pools, so it must never be called while _gate is held.
+    private readonly Lock _editOrder = new();
     private State _state;
 
     public HybridInferencePools(InferenceOptions options, IConsoleRegistry consoles, IInferencePoolStore? store = null, Action<string>? warn = null)
@@ -133,6 +137,14 @@ public sealed class HybridInferencePools : IInferencePoolSource
     }
 
     private PoolEditResult Edit(string alias, string model, IReadOnlyList<string> consoles, bool replacing, string? newAlias, IReadOnlyList<string>? alternateNames)
+    {
+        lock (_editOrder)
+        {
+            return EditCore(alias, model, consoles, replacing, newAlias, alternateNames);
+        }
+    }
+
+    private PoolEditResult EditCore(string alias, string model, IReadOnlyList<string> consoles, bool replacing, string? newAlias, IReadOnlyList<string>? alternateNames)
     {
         var key = alias?.Trim().ToLowerInvariant() ?? "";
         var target = newAlias is null ? key : newAlias.Trim().ToLowerInvariant();
