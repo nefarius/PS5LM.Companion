@@ -309,6 +309,12 @@ public sealed class ConsoleProvisioningService : IDisposable
 
             foreach (var console in consoles)
             {
+                // An edit or removal may have replaced the runtime since it was looked up.
+                if (!ReferenceEquals(_registry.Find(console.Id), console))
+                {
+                    return new ProvisioningStartResult(ProvisioningStartStatus.Conflict, $"The console '{console.Name}' changed while the update started. Try again.");
+                }
+
                 if (_activeConsoles.Contains(console) || _activeHosts.ContainsKey(console.Host.Trim()))
                 {
                     return new ProvisioningStartResult(ProvisioningStartStatus.Conflict, $"A job is already running for {console.Name}.");
