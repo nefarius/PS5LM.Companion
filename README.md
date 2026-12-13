@@ -321,6 +321,7 @@ Known limitations (edge cases around editing consoles and pools while requests a
   only member it was. Re-add the console and re-create the pool if that happens.
 - A pool sync that is running when its target console is replaced finishes against the console it started with, not the
   replacement. The next sync of that pool uses the replacement.
+- A stored console that fails to load (a setting of the wrong type, say) stays untouched in the console file, and other consoles keep loading and saving beside it. An older build that reads the whole file at once rejects such a mixed file and loads no stored consoles, so before rolling back, fix or remove the entry the logs report as kept.
 
 ## Planned MCP agent runtime
 
