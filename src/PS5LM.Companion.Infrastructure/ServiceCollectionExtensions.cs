@@ -60,7 +60,11 @@ public static class ServiceCollectionExtensions
         services.AddHttpClient(ConsoleConnectorFactory.ArtifactClient, client => client.Timeout = TimeSpan.FromMinutes(30));
 
         // Web-started setup and update runs: no resilience pipeline, so Payload Manager uploads can take as long as the CLI allows.
-        services.AddHttpClient(SetupSessionFactory.PayloadManagerClient, client => client.Timeout = TimeSpan.FromMinutes(10));
+        services.AddHttpClient(SetupSessionFactory.PayloadManagerClient, client =>
+        {
+            client.Timeout = TimeSpan.FromMinutes(10);
+            client.MaxResponseContentBufferSize = 16 * 1024 * 1024;
+        });
         services.AddHttpClient(SetupSessionFactory.ProbeClient, client => client.Timeout = TimeSpan.FromSeconds(5));
         services.AddSingleton<IArtifactStore>(sp =>
         {

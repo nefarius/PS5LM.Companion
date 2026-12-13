@@ -99,6 +99,24 @@ public sealed class ConsoleProvisioningService : IDisposable
         }
     }
 
+    /// <summary>
+    /// Runs a change of a console (edit, rename, removal) under the same gate that admits jobs, so a job cannot
+    /// start between the check and the commit. Returns false without running it while a job owns the console.
+    /// </summary>
+    public bool TryMutate(string consoleId, Action mutation)
+    {
+        lock (_gate)
+        {
+            if (HasActiveFor(consoleId))
+            {
+                return false;
+            }
+
+            mutation();
+            return true;
+        }
+    }
+
     public bool HasActiveForHost(string host)
     {
         lock (_gate)
@@ -322,10 +340,11 @@ public sealed class ConsoleProvisioningService : IDisposable
         _jobs.Add(job);
     }
 
-    private void Finished(JobState job)
+    private void Finished(JobState job, ProvisioningState outcome)
     {
         lock (_gate)
         {
+            job.Complete(outcome);
             foreach (var console in job.Consoles)
             {
                 _activeConsoles.Remove(console);
@@ -637,6 +656,16 @@ public sealed class ConsoleProvisioningService : IDisposable
             }
         }
 
+        /// <summary>Publishes the terminal state. The service calls it under its gate, together with releasing the reservations.</summary>
+        public void Complete(ProvisioningState outcome)
+        {
+            lock (_lock)
+            {
+                _state = outcome;
+                _finishedAt = _time.GetUtcNow();
+            }
+        }
+
         public void UpdateTarget(int index, Func<ProvisioningTargetResult, ProvisioningTargetResult> update)
         {
             lock (_lock)
@@ -645,7 +674,7 @@ public sealed class ConsoleProvisioningService : IDisposable
             }
         }
 
-        public void Run(CancellationToken shutdown, Func<CancellationToken, Task> body, Action<JobState> finished)
+        public void Run(CancellationToken shutdown, Func<CancellationToken, Task> body, Action<JobState, ProvisioningState> finished)
         {
             var linked = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token, shutdown);
             _ = Task.Run(async () =>
@@ -673,14 +702,8 @@ public sealed class ConsoleProvisioningService : IDisposable
                 }
                 finally
                 {
-                    lock (_lock)
-                    {
-                        _state = outcome;
-                        _finishedAt = _time.GetUtcNow();
-                    }
-
                     linked.Dispose();
-                    finished(this);
+                    finished(this, outcome);
                 }
             }, CancellationToken.None);
         }

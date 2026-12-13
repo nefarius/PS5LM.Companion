@@ -95,15 +95,9 @@ public sealed class ConsoleProvisioningServiceTests
         var job = await f.FinishedAsync(result.JobId!);
         var target = Assert.Single(job.Targets);
         Assert.Equal(1, f.Sessions.Created);
-        if (target.ExitCode == 0)
-        {
-            Assert.Equal("living-room", target.RegisteredConsoleId);
-            Assert.NotNull(f.Registry.Find("living-room"));
-        }
-        else
-        {
-            Assert.Null(f.Registry.Find("living-room"));
-        }
+        Assert.Equal(0, target.ExitCode);
+        Assert.Equal("living-room", target.RegisteredConsoleId);
+        Assert.NotNull(f.Registry.Find("living-room"));
     }
 
     [Fact]

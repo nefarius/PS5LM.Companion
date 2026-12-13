@@ -76,7 +76,7 @@
         foreach (var console in targets)
         {
             var updates = console.Store.Current.Updates;
-            if (ConsoleId is not null || updates is { Outdated.Count: > 0 } || updates is { Settings.Count: > 0 })
+            if (ConsoleId is not null || (!Provisioning.HasActiveFor(console.Id) && (updates is { Outdated.Count: > 0 } || updates is { Settings.Count: > 0 })))
             {
                 _selected.Add(console.Id);
             }

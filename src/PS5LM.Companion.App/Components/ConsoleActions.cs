@@ -91,7 +91,14 @@ internal static class ConsoleActions
             return;
         }
 
-        var result = registry.Remove(console.Id);
+        ConsoleEditResult? result = null;
+        if (provisioning is not null && !provisioning.TryMutate(console.Id, () => result = registry.Remove(console.Id)))
+        {
+            snackbar.Add("A setup or update started on this console. Wait for it to finish before removing it.", Severity.Error);
+            return;
+        }
+
+        result ??= registry.Remove(console.Id);
         snackbar.Add(
             result.Succeeded ? $"{console.Name} was removed." : result.Message ?? "Could not remove the console.",
             result.Succeeded ? Severity.Success : Severity.Error);
