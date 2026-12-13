@@ -20,6 +20,9 @@ public enum PoolEditStatus
 public sealed record InferencePool(string Alias, string Model, IReadOnlyList<string> Consoles, InferencePoolOrigin Origin, IReadOnlyList<string>? AlternateNames = null)
 {
     public IReadOnlyList<string> Names => AlternateNames ?? [];
+
+    /// <summary>Identifies the pool across renames; an alias that is reused later belongs to a different pool.</summary>
+    public Guid Key { get; init; } = Guid.NewGuid();
 }
 
 public sealed record PoolEditResult(PoolEditStatus Status, string? Message, InferencePool? Pool = null)

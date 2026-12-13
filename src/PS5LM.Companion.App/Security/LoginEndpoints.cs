@@ -50,8 +50,23 @@ internal static class LoginEndpoints
             return Results.Redirect("/");
         });
 
-        app.MapPost(AccessTokenMiddleware.LogoutPath, (HttpContext context) =>
+        app.MapPost(AccessTokenMiddleware.LogoutPath, async (HttpContext context, IAntiforgery antiforgery) =>
         {
+            // A cross-site form post must not be able to sign the user out.
+            if (!context.Request.HasFormContentType)
+            {
+                return Results.Content("The sign-out form must be posted as a form.", "text/plain", statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            try
+            {
+                await antiforgery.ValidateRequestAsync(context);
+            }
+            catch (AntiforgeryValidationException)
+            {
+                return Results.Content("The sign-out request is not valid. Reload the page and try again.", "text/plain", statusCode: StatusCodes.Status400BadRequest);
+            }
+
             context.Response.Cookies.Delete(
                 AccessTokenMiddleware.CookieName,
                 new CookieOptions { HttpOnly = true, SameSite = SameSiteMode.Strict, Secure = context.Request.IsHttps });

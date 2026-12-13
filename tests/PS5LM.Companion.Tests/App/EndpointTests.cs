@@ -105,11 +105,16 @@ public sealed class EndpointTests
 
         using var accepted = await LoginHelper.SignInAsync(client, "secret");
         using var signedIn = await client.GetAsync(StatusUrl);
-        using var logout = await client.PostAsync("/logout", null);
+        using var forgedLogout = await client.PostAsync("/logout", new FormUrlEncodedContent([new("x", "y")]));
+        using var stillSignedIn = await client.GetAsync(StatusUrl);
+        using var logout = await client.PostAsync("/logout", new FormUrlEncodedContent([await LoginHelper.AntiforgeryFieldAsync(client)]));
         using var afterLogout = await client.GetAsync(StatusUrl);
 
         Assert.Equal(HttpStatusCode.Redirect, accepted.StatusCode);
         Assert.Equal(HttpStatusCode.OK, signedIn.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, forgedLogout.StatusCode);
+        Assert.False(forgedLogout.Headers.Contains("Set-Cookie"));
+        Assert.Equal(HttpStatusCode.OK, stillSignedIn.StatusCode);
         Assert.Equal(HttpStatusCode.Redirect, logout.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, afterLogout.StatusCode);
     }

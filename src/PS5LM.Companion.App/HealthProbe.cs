@@ -9,7 +9,7 @@ internal static class HealthProbe
     {
         var first = ResolveBaseUrl(
             Environment.GetEnvironmentVariable("ASPNETCORE_URLS"),
-            Environment.GetEnvironmentVariable("ASPNETCORE_HTTP_PORTS") ?? Environment.GetEnvironmentVariable("HTTP_PORTS"));
+            PreferredHttpPorts(Environment.GetEnvironmentVariable("HTTP_PORTS"), Environment.GetEnvironmentVariable("ASPNETCORE_HTTP_PORTS")));
 
         try
         {
@@ -22,6 +22,10 @@ internal static class HealthProbe
             return 1;
         }
     }
+
+    /// <summary>Kestrel gives the unprefixed <c>HTTP_PORTS</c> priority over <c>ASPNETCORE_HTTP_PORTS</c>.</summary>
+    internal static string? PreferredHttpPorts(string? unprefixed, string? prefixed) =>
+        string.IsNullOrWhiteSpace(unprefixed) ? prefixed : unprefixed;
 
     /// <summary>
     /// The address the container's own listener answers on: the first of <c>ASPNETCORE_URLS</c>, else the first of the
