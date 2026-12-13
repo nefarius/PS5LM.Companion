@@ -17,7 +17,9 @@ public sealed class HealthProbeTests
     [InlineData("http://0.0.0.0:8083", null, "http://localhost:8083")]
     [InlineData("http://192.168.1.5:8084", null, "http://192.168.1.5:8084")]
     [InlineData("http://dashboard.invalid:8085", null, "http://localhost:8085")]
-    [InlineData("https://companion.lan:8443/", null, "https://localhost:8443")]
+    [InlineData("https://companion.lan:8443/", null, "https://companion.lan:8443/")]
+    [InlineData("https://+:8443", null, "https://localhost:8443")]
+    [InlineData("https://[::]:8443", null, "https://localhost:8443")]
     [InlineData("http://localhost:8086", null, "http://localhost:8086")]
     public void The_probe_address_follows_the_listener_configuration(string? urls, string? ports, string expected) =>
         Assert.Equal(expected, HealthProbe.ResolveBaseUrl(urls, ports));
@@ -31,6 +33,28 @@ public sealed class HealthProbeTests
     [InlineData(null, null, null)]
     public void The_urls_setting_wins_over_aspnetcore_urls(string? urls, string? aspNetCoreUrls, string? expected) =>
         Assert.Equal(expected, HealthProbe.PreferredUrls(urls, aspNetCoreUrls));
+
+    [Theory]
+    [InlineData("http://+:9000", "http://+:8080", true, "http://+:8080")]
+    [InlineData("http://+:9000", "http://+:8080", false, "http://+:9000")]
+    [InlineData("http://+:9000", null, true, "http://+:9000")]
+    [InlineData("http://+:9000", "  ", true, "http://+:9000")]
+    [InlineData(null, "http://+:8080", false, "http://+:8080")]
+    [InlineData(null, null, true, null)]
+    public void Prefer_hosting_urls_decides_between_hosting_urls_and_kestrel_endpoints(
+        string? endpoints, string? hosting, bool prefer, string? expected) =>
+        Assert.Equal(expected, HealthProbe.SelectUrls(endpoints, hosting, prefer));
+
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData(" TRUE ", true)]
+    [InlineData("1", true)]
+    [InlineData("false", false)]
+    [InlineData("0", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void Prefer_hosting_urls_reads_true_and_one(string? value, bool expected) =>
+        Assert.Equal(expected, HealthProbe.IsTrue(value));
 
     [Fact]
     public void The_urls_setting_beats_the_port_lists_when_the_probe_resolves_its_address() =>

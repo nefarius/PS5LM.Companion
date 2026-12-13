@@ -174,7 +174,9 @@ public sealed class PoolSyncService(IInferencePoolSource pools, IConsoleRegistry
     private async Task<ModelSource?> FindSourceAsync(List<(ConsoleRuntime Console, ModelFile File)> holders, CancellationToken cancellationToken)
     {
         // The console's own history first: it records exactly what PS5LM downloaded. A name that matches exactly wins
-        // over one that differs in case (a repository can carry both), and a case-only match counts only when it is unambiguous.
+        // over one that differs in case (a repository can carry both), wherever it is recorded: every holder's console
+        // history, then the companion's transfer history, is searched for an exact name before a case-only match is
+        // considered. A case-only match counts only when all such candidates name one repository and file.
         var caseOnly = new List<ModelSource>();
         foreach (var (console, file) in holders)
         {
@@ -199,23 +201,45 @@ public sealed class PoolSyncService(IInferencePoolSource pools, IConsoleRegistry
             }
         }
 
-        if (caseOnly.Select(s => (s.Repo, s.FileName)).Distinct().Count() == 1)
-        {
-            return caseOnly[0];
-        }
+        return SourceAcrossHolders(transfers.Snapshot(), holders.Select(h => h.File).ToList(), caseOnly);
+    }
 
-        // Then the downloads this companion made itself.
-        var history = transfers.Snapshot();
-        foreach (var (_, file) in holders)
+    /// <summary>
+    /// Falls back to the downloads this companion made itself: an exact file name for any holder first, then a case-only
+    /// match, which counts only when <paramref name="caseOnlyFromConsoles"/> and the transfers name one repository and file.
+    /// </summary>
+    internal static ModelSource? SourceAcrossHolders(IReadOnlyCollection<Transfer> history, IReadOnlyList<ModelFile> holderFiles, List<ModelSource> caseOnlyFromConsoles)
+    {
+        foreach (var file in holderFiles)
         {
-            if (SourceFromTransfers(history, file) is { } done)
+            if (ExactTransfer(history, file) is { } done)
             {
                 return done;
             }
         }
 
-        return null;
+        var caseOnly = new List<ModelSource>(caseOnlyFromConsoles);
+        foreach (var file in holderFiles)
+        {
+            caseOnly.AddRange(TransferCandidates(history, file).Select(t => new ModelSource(t.Repo, t.FileName, t.Sha256, t.SizeBytes)));
+        }
+
+        return caseOnly.Select(s => (s.Repo, s.FileName)).Distinct().Count() == 1 ? caseOnly[0] : null;
     }
+
+    private static ModelSource? ExactTransfer(IEnumerable<Transfer> transfers, ModelFile file) =>
+        TransferCandidates(transfers, file).FirstOrDefault(t => string.Equals(t.FileName, file.FileName, StringComparison.Ordinal)) is { } done
+            ? new ModelSource(done.Repo, done.FileName, done.Sha256, done.SizeBytes)
+            : null;
+
+    private static List<Transfer> TransferCandidates(IEnumerable<Transfer> transfers, ModelFile file) =>
+        transfers
+            .Where(t => t.State == TransferState.Completed
+                && t.SourceKind == TransferSourceKind.Hub
+                && t.FileName.Equals(file.FileName, StringComparison.OrdinalIgnoreCase)
+                && (file.SizeBytes <= 0 || t.SizeBytes <= 0 || t.SizeBytes == file.SizeBytes))
+            .OrderByDescending(t => t.UpdatedAt)
+            .ToList();
 
     /// <summary>
     /// The newest finished hub download of <paramref name="file"/>, and only one of the same size: an older revision under
@@ -224,13 +248,7 @@ public sealed class PoolSyncService(IInferencePoolSource pools, IConsoleRegistry
     /// </summary>
     internal static ModelSource? SourceFromTransfers(IEnumerable<Transfer> transfers, ModelFile file)
     {
-        var candidates = transfers
-            .Where(t => t.State == TransferState.Completed
-                && t.SourceKind == TransferSourceKind.Hub
-                && t.FileName.Equals(file.FileName, StringComparison.OrdinalIgnoreCase)
-                && (file.SizeBytes <= 0 || t.SizeBytes <= 0 || t.SizeBytes == file.SizeBytes))
-            .OrderByDescending(t => t.UpdatedAt)
-            .ToList();
+        var candidates = TransferCandidates(transfers, file);
         var done = candidates.FirstOrDefault(t => string.Equals(t.FileName, file.FileName, StringComparison.Ordinal))
             ?? (candidates.Select(t => (t.Repo, t.FileName)).Distinct().Count() == 1 ? candidates[0] : null);
         return done is null ? null : new ModelSource(done.Repo, done.FileName, done.Sha256, done.SizeBytes);

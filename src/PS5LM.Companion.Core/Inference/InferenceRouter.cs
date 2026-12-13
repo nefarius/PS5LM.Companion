@@ -332,7 +332,7 @@ public sealed class InferenceRouter
         var picked = affine ?? free
             .OrderBy(c => ActiveOf(c))
             .ThenBy(c => IsGenerating(c) ? 1 : 0)
-            .ThenBy(c => _slots.TryGetValue(c, out var slot) ? slot.LastAssigned : 0)
+            .ThenBy(c => SlotOf(c)?.LastAssigned ?? 0)
             .First();
 
         if (!tracked)
@@ -340,7 +340,7 @@ public sealed class InferenceRouter
             return (picked, AffinityOutcome.None);
         }
 
-        Remember(entryKey!, picked.Id, poolKey);
+        Remember(entryKey!, picked, poolKey);
         return (picked, affine is not null ? AffinityOutcome.Hit : previous is not null ? AffinityOutcome.Moved : AffinityOutcome.New);
     }
 
@@ -353,10 +353,10 @@ public sealed class InferenceRouter
         var status = console.Store.Current;
         var observedAt = status.Telemetry?.SampledAt ?? status.UpdatedAt;
         return status.Lifecycle == CompanionLifecycle.Generating
-               && (!_slots.TryGetValue(console, out var slot) || slot.LastReleased is not { } released || observedAt > released);
+               && (SlotOf(console) is not { LastReleased: { } released } || observedAt > released);
     }
 
-    private void Remember(string entryKey, string consoleId, Guid? poolKey)
+    private void Remember(string entryKey, ConsoleRuntime console, Guid? poolKey)
     {
         var now = _time.GetUtcNow();
         if (!_affinity.ContainsKey(entryKey) && _affinity.Count >= MaxAffinityEntries)
@@ -373,15 +373,41 @@ public sealed class InferenceRouter
             }
         }
 
-        _affinity[entryKey] = new Affinity(consoleId, now, poolKey);
+        _affinity[entryKey] = new Affinity(console.Id, now, poolKey, console, ++_sequence);
     }
 
-    /// <summary>One conversation's last console, with the identity of the pool that chose it (an alias can be reused by another pool).</summary>
-    private readonly record struct Affinity(string ConsoleId, DateTimeOffset LastUsed, Guid? PoolKey);
+    /// <summary>
+    /// One conversation's last console, with the identity of the pool that chose it (an alias can be reused by another
+    /// pool), the runtime that earned it (a replacement or removal only touches entries of its own runtime) and an
+    /// assignment sequence that orders entries recorded at the same instant.
+    /// </summary>
+    private readonly record struct Affinity(string ConsoleId, DateTimeOffset LastUsed, Guid? PoolKey, ConsoleRuntime? Runtime, long Sequence);
+
+    /// <summary>
+    /// The accounting of <paramref name="console"/>. A replacement is visible through the registry before its notice
+    /// reaches this router, so it takes over its predecessor's slot here, before it can be admitted to: the console's
+    /// concurrency limit holds across the replacement.
+    /// </summary>
+    private ConsoleSlot? SlotOf(ConsoleRuntime console)
+    {
+        if (_slots.TryGetValue(console, out var slot))
+        {
+            return slot;
+        }
+
+        if (console.Predecessor is { } previous && _slots.Remove(previous, out slot))
+        {
+            _slots[console] = slot;
+            return slot;
+        }
+
+        return null;
+    }
 
     private InferenceLease Take(ConsoleRuntime console)
     {
-        if (!_slots.TryGetValue(console, out var slot))
+        var slot = SlotOf(console);
+        if (slot is null)
         {
             slot = new ConsoleSlot();
             _slots[console] = slot;
@@ -392,7 +418,7 @@ public sealed class InferenceRouter
         return new InferenceLease(this, console, slot);
     }
 
-    private int ActiveOf(ConsoleRuntime console) => _slots.TryGetValue(console, out var slot) ? slot.Active : 0;
+    private int ActiveOf(ConsoleRuntime console) => SlotOf(console)?.Active ?? 0;
 
     /// <summary>Admits waiting requests, oldest first, while a free replica exists. Runs under the lock.</summary>
     private void Dispatch()
@@ -458,7 +484,7 @@ public sealed class InferenceRouter
             {
                 // Only the removed runtime's accounting goes: a replacement that reused the id has a slot of its own.
                 _slots.Remove(removed);
-                foreach (var key in _affinity.Where(pair => string.Equals(pair.Value.ConsoleId, removed.Id, StringComparison.OrdinalIgnoreCase)).Select(pair => pair.Key).ToList())
+                foreach (var key in _affinity.Where(pair => ReferenceEquals(pair.Value.Runtime, removed)).Select(pair => pair.Key).ToList())
                 {
                     _affinity.Remove(key);
                 }
@@ -479,15 +505,14 @@ public sealed class InferenceRouter
         var to = change.Current.Id;
         lock (_gate)
         {
-            if (change.IsRename)
+            // Conversations the old runtime served now belong to its replacement, under the new id after a rename. Entries
+            // the replacement earned itself before this notice are already its own and stay as they are.
+            foreach (var key in _affinity.Keys.ToList())
             {
-                foreach (var key in _affinity.Keys.ToList())
+                var entry = _affinity[key];
+                if (ReferenceEquals(entry.Runtime, change.Previous))
                 {
-                    var entry = _affinity[key];
-                    if (string.Equals(entry.ConsoleId, from, StringComparison.OrdinalIgnoreCase))
-                    {
-                        _affinity[key] = entry with { ConsoleId = to };
-                    }
+                    _affinity[key] = entry with { ConsoleId = to, Runtime = change.Current };
                 }
             }
 
@@ -519,10 +544,13 @@ public sealed class InferenceRouter
             // A deleted pool takes its conversations' affinity with it. A renamed one was moved by OnPoolAliasChanged.
             if (_affinity.Count > 0 && _pools is not null)
             {
+                // Keyed by pool identity where known: a pool that was only renamed (its notice may still be on the way) is alive.
+                var live = _pools.All.Select(pool => pool.Key).ToHashSet();
                 foreach (var key in _affinity.Keys.ToList())
                 {
                     var alias = key[..key.IndexOf('\n')];
-                    if (_pools.Find(alias) is null)
+                    var gone = _affinity[key].PoolKey is { } poolKey ? !live.Contains(poolKey) : _pools.Find(alias) is null;
+                    if (gone)
                     {
                         _affinity.Remove(key);
                     }
@@ -550,7 +578,15 @@ public sealed class InferenceRouter
                 }
 
                 _affinity.Remove(key);
-                _affinity[to + "\n" + key[prefix.Length..]] = entry;
+                var destination = to + "\n" + key[prefix.Length..];
+
+                // A request that reached the renamed pool before this notice recorded a more recent assignment: keep it.
+                if (_affinity.TryGetValue(destination, out var newer) && newer.PoolKey == entry.PoolKey && newer.Sequence > entry.Sequence)
+                {
+                    continue;
+                }
+
+                _affinity[destination] = entry;
             }
 
             foreach (var waiter in _waiters.Where(w => string.Equals(w.Alias, from, StringComparison.OrdinalIgnoreCase) && (renamed is null || w.PoolKey is null || w.PoolKey == renamed)))

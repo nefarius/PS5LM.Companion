@@ -1,5 +1,6 @@
 using PS5LM.Companion.Core.Domain;
 using PS5LM.Companion.Core.Inference;
+using PS5LM.Companion.Core.Models;
 using PS5LM.Companion.Core.Transfers;
 
 namespace PS5LM.Companion.Tests.Core;
@@ -32,6 +33,40 @@ public sealed class PoolSyncSourceTests
         var source = PoolSyncService.SourceFromTransfers(history, Held("tiny-Q4.gguf", 3));
 
         Assert.Equal(("acme/tiny-GGUF", "TINY-Q4.gguf"), (source!.Repo, source.FileName));
+    }
+
+    [Fact]
+    public void An_exact_match_for_a_later_holder_beats_a_case_only_match_for_the_first()
+    {
+        var history = new[] { Done("other/TINY-GGUF", "TINY-Q4.gguf", 3, ageMinutes: 1), Done("acme/tiny-GGUF", "tiny-Q4.gguf", 4, ageMinutes: 60) };
+        var holders = new[] { Held("tiny-Q4.gguf", 3), Held("tiny-Q4.gguf", 4) };
+
+        var source = PoolSyncService.SourceAcrossHolders(history, holders, []);
+
+        Assert.Equal(("acme/tiny-GGUF", "tiny-Q4.gguf"), (source!.Repo, source.FileName));
+    }
+
+    [Fact]
+    public void A_case_only_console_record_does_not_hide_an_exact_transfer()
+    {
+        var history = new[] { Done("acme/tiny-GGUF", "tiny-Q4.gguf", 3, ageMinutes: 5) };
+        var consoleCaseOnly = new List<ModelSource> { new("other/repo", "TINY-Q4.gguf", null, 3) };
+
+        var source = PoolSyncService.SourceAcrossHolders(history, [Held("tiny-Q4.gguf", 3)], consoleCaseOnly);
+
+        Assert.Equal(("acme/tiny-GGUF", "tiny-Q4.gguf"), (source!.Repo, source.FileName));
+    }
+
+    [Fact]
+    public void Case_only_matches_across_holders_count_only_when_they_agree()
+    {
+        var agreeing = new[] { Done("acme/tiny-GGUF", "TINY-Q4.gguf", 3, ageMinutes: 5), Done("acme/tiny-GGUF", "TINY-Q4.gguf", 4, ageMinutes: 9) };
+        var conflicting = new[] { Done("acme/tiny-GGUF", "TINY-Q4.gguf", 3, ageMinutes: 5), Done("other/tiny-GGUF", "Tiny-Q4.gguf", 4, ageMinutes: 9) };
+        var holders = new[] { Held("tiny-Q4.gguf", 3), Held("tiny-Q4.gguf", 4) };
+
+        Assert.NotNull(PoolSyncService.SourceAcrossHolders(agreeing, holders, []));
+        Assert.Null(PoolSyncService.SourceAcrossHolders(conflicting, holders, []));
+        Assert.Null(PoolSyncService.SourceAcrossHolders(agreeing, holders, [new("third/repo", "tiny-q4.gguf", null, 3)]));
     }
 
     [Fact]
