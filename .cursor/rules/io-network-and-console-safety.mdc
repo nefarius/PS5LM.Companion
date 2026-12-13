@@ -4,6 +4,7 @@ globs:
   - src/PS5LM.Companion.Infrastructure/**/*.cs
   - src/PS5LM.Companion.Core/Setup/**/*.cs
   - src/PS5LM.Companion.Core/Transfers/**/*.cs
+  - src/PS5LM.Companion.App/Setup/**/*.cs
   - tests/PS5LM.Companion.Tests/Core/BootSettings*.cs
   - tests/PS5LM.Companion.Tests/Core/Kstuff*.cs
   - tests/PS5LM.Companion.Tests/Infrastructure/**/*.cs

@@ -2,6 +2,7 @@
 description: Durable JSON persistence, fail-closed auth/networking, and ASP.NET Core config parity
 globs:
   - src/PS5LM.Companion.Infrastructure/Persistence/**/*.cs
+  - src/PS5LM.Companion.App/Program.cs
   - src/PS5LM.Companion.App/Security/**/*.cs
   - src/PS5LM.Companion.App/HealthProbe.cs
   - src/PS5LM.Companion.App/Endpoints/**/*.cs
