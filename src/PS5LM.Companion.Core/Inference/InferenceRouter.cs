@@ -326,7 +326,9 @@ public sealed class InferenceRouter
         string? previous = null;
         if (tracked)
         {
-            entryKey = $"{alias}\n{key}";
+            // A pool is identified by its key where it has one, so a rename (committed before its notice arrives) keeps
+            // its conversations; a static pool has no key and no rename, and is identified by its alias.
+            entryKey = $"{(poolKey is { } stable ? stable.ToString("N") : alias)}\n{key}";
             if (_affinity.TryGetValue(entryKey, out var entry))
             {
                 if (_time.GetUtcNow() - entry.LastUsed <= TimeSpan.FromMinutes(_options.AffinityMinutes)
@@ -415,7 +417,19 @@ public sealed class InferenceRouter
         }
 
         // A console removed and added again under the same id inherits the requests still streaming from its
-        // predecessor, so the per-console limit holds across the removal.
+        // predecessor, so the per-console limit holds across the removal. The registry publishes the successor before
+        // the removal notice reaches this router, so the predecessor's slot may still be live: adopt it here, or the
+        // successor could be admitted past the limit.
+        var removed = _slots.Keys.FirstOrDefault(other =>
+            !ReferenceEquals(other, console)
+            && other.Id.Equals(console.Id, StringComparison.OrdinalIgnoreCase)
+            && !ReferenceEquals(_registry.Find(other.Id), other));
+        if (removed is not null && _slots.Remove(removed, out slot))
+        {
+            _slots[console] = slot;
+            return slot;
+        }
+
         if (_retired.Remove(console.Id, out slot))
         {
             slot.Retired = false;
@@ -556,7 +570,14 @@ public sealed class InferenceRouter
 
             // Leases taken before the replacement keep their slot, so it moves with the console. The new runtime may
             // already have been admitted to (the registry publishes it before this notice): keep both sets of leases.
-            if (_slots.Remove(change.Previous, out var slot))
+            // A console re-added under the id of a removed one and renamed before the router ever looked at it has no slot
+            // yet; the removed console's draining leases wait under the old id and move on with it.
+            if (!_slots.Remove(change.Previous, out var slot) && _retired.Remove(from, out slot))
+            {
+                slot.Retired = false;
+            }
+
+            if (slot is not null)
             {
                 if (_slots.TryGetValue(change.Current, out var existing))
                 {
@@ -603,30 +624,9 @@ public sealed class InferenceRouter
     {
         lock (_gate)
         {
-            // Only the requests and conversations of the pool that was renamed follow it. A pool created under the old
-            // alias since is another pool, and what it earned stays under that alias.
+            // Conversations are keyed by pool identity (see Pick), so they stay with a renamed pool by themselves. Only
+            // requests still queued under the old alias follow the rename, and only those of the pool that was renamed.
             var renamed = _pools?.Find(to)?.Key;
-            var prefix = from + "\n";
-            foreach (var key in _affinity.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList())
-            {
-                var entry = _affinity[key];
-                if (renamed is not null && entry.PoolKey is not null && entry.PoolKey != renamed)
-                {
-                    continue;
-                }
-
-                _affinity.Remove(key);
-                var destination = to + "\n" + key[prefix.Length..];
-
-                // A request that reached the renamed pool before this notice recorded a more recent assignment: keep it.
-                if (_affinity.TryGetValue(destination, out var newer) && newer.PoolKey == entry.PoolKey && newer.Sequence > entry.Sequence)
-                {
-                    continue;
-                }
-
-                _affinity[destination] = entry;
-            }
-
             foreach (var waiter in _waiters.Where(w => string.Equals(w.Alias, from, StringComparison.OrdinalIgnoreCase) && (renamed is null || w.PoolKey is null || w.PoolKey == renamed)))
             {
                 waiter.Alias = to;
