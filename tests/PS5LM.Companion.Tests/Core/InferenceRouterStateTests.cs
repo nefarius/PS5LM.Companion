@@ -68,19 +68,25 @@ public sealed class InferenceRouterStateTests
     [Fact]
     public async Task A_new_arrival_does_not_jump_ahead_of_a_queued_request()
     {
-        var (router, _, _, _) = Create("den");
+        var (router, registry, _, _) = Create("den", "spare");
+        registry.Find("spare")!.Store.Publish(CompanionStatus.Initial with { Lifecycle = CompanionLifecycle.Loading });
         var held = (await router.AcquireAsync("chat", CancellationToken.None)).Lease!;
         var first = router.AcquireAsync("chat", CancellationToken.None);
         await Task.Delay(50);
+
+        // A replica becomes available without any lease being released: the arrival must hand it to the queued request first.
+        Serve(registry, "spare");
         var second = router.AcquireAsync("chat", CancellationToken.None);
         await Task.Delay(50);
 
-        held.Release();
-
         var firstLease = (await first.WaitAsync(TimeSpan.FromSeconds(5))).Lease!;
+        Assert.Equal("spare", firstLease.Console.Id);
         Assert.False(second.IsCompleted);
+        held.Release();
+        var secondLease = (await second.WaitAsync(TimeSpan.FromSeconds(5))).Lease!;
+        Assert.Equal("den", secondLease.Console.Id);
         firstLease.Release();
-        (await second.WaitAsync(TimeSpan.FromSeconds(5))).Lease!.Release();
+        secondLease.Release();
     }
 
     [Fact]
@@ -163,7 +169,7 @@ public sealed class InferenceRouterStateTests
     }
 
     [Fact]
-    public async Task A_lease_of_a_removed_console_does_not_free_a_slot_of_the_console_that_reuses_its_id()
+    public async Task A_lease_of_a_removed_console_keeps_its_slot_occupied_for_the_console_that_reuses_its_id()
     {
         var (router, registry, pools, _) = Create("den", "spare");
         var old = (await router.AcquireAsync("chat", CancellationToken.None, onlyConsole: "den")).Lease!;
@@ -172,12 +178,19 @@ public sealed class InferenceRouterStateTests
         Assert.True(registry.Add("den", new PS5Options { Host = "10.0.0.9" }).Succeeded);
         Serve(registry, "den");
         Assert.True(pools.Update("chat", Model, ["den", "spare"]).Succeeded);
-        var fresh = (await router.AcquireAsync("chat", CancellationToken.None, onlyConsole: "den")).Lease!;
+        var waiting = router.AcquireAsync("chat", CancellationToken.None, onlyConsole: "den");
+        await Task.Delay(50);
+
+        // The new console shares the limit with the stream still running on its predecessor.
+        Assert.False(waiting.IsCompleted);
+        Assert.Equal(1, Assert.Single(router.Snapshot()).Replicas.Single(r => r.ConsoleId == "den").ActiveRequests);
 
         old.Release();
+        var fresh = (await waiting.WaitAsync(TimeSpan.FromSeconds(5))).Lease!;
 
         Assert.Equal(1, Assert.Single(router.Snapshot()).Replicas.Single(r => r.ConsoleId == "den").ActiveRequests);
         fresh.Release();
+        Assert.Equal(0, Assert.Single(router.Snapshot()).Replicas.Single(r => r.ConsoleId == "den").ActiveRequests);
     }
 
     [Fact]
@@ -510,6 +523,86 @@ public sealed class InferenceRouterStateTests
         Assert.Equal(AffinityOutcome.Hit, stillThere.Affinity);
         Assert.Equal(AffinityOutcome.New, moved.Affinity);
     }
+    [Fact]
+    public async Task A_conversation_keeps_its_console_across_a_pool_rename_that_precedes_its_notice()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 10, 29, 12, 0, 0, TimeSpan.Zero));
+        var registry = new ConsoleRegistry(new ConsolesOptions(), new FakeConnectorFactory(), time);
+        foreach (var id in new[] { "den", "spare" })
+        {
+            Assert.True(registry.Add(id, new PS5Options { Host = "10.0.0.8" }).Succeeded);
+            Serve(registry, id);
+        }
+
+        var original = new InferencePool("chat", Model, ["den", "spare"], InferencePoolOrigin.User);
+        var pools = new FakePools(original);
+        var router = new InferenceRouter(registry, new InferenceOptions { QueueTimeoutSeconds = 5 }, pools, time);
+        var first = await router.AcquireAsync("chat", CancellationToken.None, affinityKey: "session");
+        first.Lease!.Release();
+
+        // Both consoles are free; the rename is committed but its notice has not been raised yet.
+        pools.Set(original with { Alias = "talk" });
+        var next = await router.AcquireAsync("talk", CancellationToken.None, affinityKey: "session");
+        next.Lease!.Release();
+
+        Assert.Equal(AffinityOutcome.Hit, next.Affinity);
+        Assert.Equal(first.Lease.Console.Id, next.Lease.Console.Id);
+    }
+
+    [Fact]
+    public async Task A_console_that_reuses_an_id_is_held_to_the_limit_before_the_removal_notice_arrives()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 10, 29, 12, 0, 0, TimeSpan.Zero));
+        var registry = new ConsoleRegistry(new ConsolesOptions(), new FakeConnectorFactory(), time);
+        Assert.True(registry.Add("den", new PS5Options { Host = "10.0.0.8" }).Succeeded);
+        Serve(registry, "den");
+        InferenceRouter? router = null;
+        Task<InferenceAdmission>? replacement = null;
+        registry.Changed += change =>
+        {
+            if (replacement is null && change.Kind == ConsoleChangeKind.Removed)
+            {
+                Assert.True(registry.Add("den", new PS5Options { Host = "10.0.0.9" }).Succeeded);
+                Serve(registry, "den");
+                replacement = router!.AcquireAsync("chat", CancellationToken.None, onlyConsole: "den");
+            }
+        };
+        var pools = new HybridInferencePools(new InferenceOptions(), registry);
+        Assert.True(pools.Add("chat", Model, ["den"]).Succeeded);
+        router = new InferenceRouter(registry, new InferenceOptions { QueueTimeoutSeconds = 5 }, pools, time);
+        var held = (await router.AcquireAsync("chat", CancellationToken.None)).Lease!;
+
+        Assert.True(registry.Remove("den").Succeeded);
+
+        Assert.NotNull(replacement);
+        await Task.Delay(50);
+        Assert.False(replacement.IsCompleted);
+        held.Release();
+        var admitted = (await replacement.WaitAsync(TimeSpan.FromSeconds(5))).Lease;
+        Assert.NotNull(admitted);
+        Assert.Equal(1, Assert.Single(router.Snapshot()).Replicas.Single(r => r.ConsoleId == "den").ActiveRequests);
+        admitted.Release();
+    }
+
+    [Fact]
+    public async Task A_re_added_console_renamed_before_any_lookup_keeps_the_requests_of_the_removed_one()
+    {
+        var (router, registry, pools, _) = Create("den", "spare");
+        var held = (await router.AcquireAsync("chat", CancellationToken.None, onlyConsole: "den")).Lease!;
+
+        Assert.True(registry.Remove("den").Succeeded);
+        Assert.True(registry.Add("den", new PS5Options { Host = "10.0.0.9" }).Succeeded);
+        Assert.True(registry.Update("den", new PS5Options { Host = "10.0.0.9" }, "lounge").Succeeded);
+        Serve(registry, "lounge");
+        Assert.True(pools.Add("solo", Model, ["lounge"]).Succeeded);
+
+        var waiting = router.AcquireAsync("solo", CancellationToken.None);
+        await Task.Delay(50);
+        Assert.False(waiting.IsCompleted);
+        held.Release();
+        (await waiting.WaitAsync(TimeSpan.FromSeconds(5))).Lease!.Release();
+    }
+
     private sealed class FakePools(params InferencePool[] pools) : IInferencePoolSource
     {
         private IReadOnlyList<InferencePool> _pools = pools;
@@ -537,4 +630,36 @@ public sealed class InferenceRouterStateTests
         public PoolEditResult Update(string alias, string model, IReadOnlyList<string> consoles, string? newAlias = null, IReadOnlyList<string>? alternateNames = null) => throw new NotSupportedException();
 
         public PoolEditResult Remove(string alias) => throw new NotSupportedException();
-    }}
+    }
+
+    [Fact]
+    public async Task A_console_added_again_under_the_same_id_inherits_the_requests_still_streaming()
+    {
+        var (router, registry, pools, _) = Create("den", "spare");
+        var held = (await router.AcquireAsync("chat", CancellationToken.None, onlyConsole: "den")).Lease!;
+
+        Assert.True(registry.Remove("den").Succeeded);
+        Assert.True(registry.Add("den", new PS5Options { Host = "10.0.0.9" }).Succeeded);
+        Serve(registry, "den");
+        Assert.True(pools.Add("solo", Model, ["den"]).Succeeded);
+
+        Assert.Equal(1, router.Snapshot().Single(p => p.Alias == "solo").Replicas.Single().ActiveRequests);
+        held.Release();
+        Assert.Equal(0, router.Snapshot().Single(p => p.Alias == "solo").Replicas.Single().ActiveRequests);
+    }
+
+    [Fact]
+    public async Task A_drained_removal_leaves_nothing_for_a_later_console_with_the_same_id()
+    {
+        var (router, registry, pools, _) = Create("den", "spare");
+        var held = (await router.AcquireAsync("chat", CancellationToken.None, onlyConsole: "den")).Lease!;
+        Assert.True(registry.Remove("den").Succeeded);
+        held.Release();
+
+        Assert.True(registry.Add("den", new PS5Options { Host = "10.0.0.9" }).Succeeded);
+        Serve(registry, "den");
+        Assert.True(pools.Add("solo", Model, ["den"]).Succeeded);
+
+        Assert.Equal(0, router.Snapshot().Single(p => p.Alias == "solo").Replicas.Single().ActiveRequests);
+    }
+}

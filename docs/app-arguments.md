@@ -1,7 +1,9 @@
 # Tuning the app's llama-server arguments
 
-Status: notes for a possible future companion feature. Nothing here is implemented: the companion does not edit
-the apps' files, and `docs/control-v1-proposal.md` is the route for any such change. The measurements below come from
+Status: notes for a possible future companion feature. The companion already edits only `auto_load` and
+`default_model` in `settings.json` (see `docs/auto-load.md`) and writes load, unload and quit command files over FTP;
+other app files remain untouched and `docs/control-v1-proposal.md` is still the route for a richer control API. The
+measurements below come from
 one console and one model, so treat them as an illustration, not a benchmark.
 
 ## Why this matters

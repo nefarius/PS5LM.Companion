@@ -64,6 +64,7 @@ In repository **Settings → Pages → Build and deployment → Source**, select
 deploying them and publishes changes under `website/` on `master`. It also supports
 manual runs from `master`. The production environment is `github-pages`.
 
-The workflow uses GitHub's Jekyll build and Pages artifact/deployment actions; no
+The workflow builds with the pinned Jekyll container, then uploads the output through the Pages
+artifact and deployment actions; it does not invoke the Pages Jekyll build action. No
 personal token, `gh-pages` branch, or committed build output is needed. Existing
 project CI still builds and tests the companion independently.

@@ -1,5 +1,5 @@
-# Build stage
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+# Build stage (SDK on the build host; runtime stage targets each publish platform)
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 ARG MINVERVERSIONOVERRIDE
 RUN if [ -z "$MINVERVERSIONOVERRIDE" ]; then \
       echo "MINVERVERSIONOVERRIDE is required. Calculate it before docker build: dotnet tool restore && dotnet minver --tag-prefix v" >&2; \
