@@ -313,6 +313,18 @@ Behaviour:
   (the PS5LM in-app download list; renamed copies are skipped), then the companion's own completed transfers. It then queues the
   same Hugging Face download on each pool console that lacks the file; progress shows on that console's Downloads page.
 
+Known limitations (edge cases around editing consoles and pools while requests are in flight):
+
+- Console and pool edits are delivered to the router in commit order, and a renamed or replaced console takes over its
+  predecessor's request count before it can be chosen. A conversation's console and pool are tracked by identity, and the
+  most recent assignment wins when a pool is renamed. These guard the common races but not every interleaving of a
+  console edit with a pool edit made by another operator at the same instant; the effect is at worst one request on a
+  console without the conversation's prompt cache, or one over-admission that ends when its lease is released.
+- A pool saved in `data/inference-pools.json` that references a console which is not registered at startup is withheld
+  until that console exists. Removing a member console updates the pools the gateway holds, but a withheld entry is only
+  rewritten by the next pool edit, and if saving the pool file fails after a console removal the stored pool still names
+  the removed console until the next successful pool save. Re-save the pool in the dashboard to repair it.
+
 ## Planned MCP agent runtime
 
 The [MCP agent runtime implementation plan](docs/mcp-agent-runtime-plan.md) describes
