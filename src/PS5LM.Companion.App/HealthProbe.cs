@@ -8,6 +8,9 @@ internal static class HealthProbe
 {
     private const string DefaultUrl = "http://localhost:8080";
 
+    /// <summary>What Kestrel listens on when no URL or port is configured at all.</summary>
+    private const string KestrelDefaultUrl = "http://localhost:5000";
+
     public static async Task<int> RunAsync()
     {
         var urls = PreferredUrls(
@@ -88,10 +91,11 @@ internal static class HealthProbe
 
     /// <summary>
     /// Kestrel gives the unprefixed <c>HTTP_PORTS</c> priority over <c>DOTNET_HTTP_PORTS</c>, which takes priority over
-    /// <c>ASPNETCORE_HTTP_PORTS</c>. Pass the values in that order.
+    /// <c>ASPNETCORE_HTTP_PORTS</c>. Pass the values in that order. A variable that is set but empty still wins, as it does
+    /// in the host's configuration: it means no ports from any source.
     /// </summary>
     internal static string? PreferredHttpPorts(params string?[] inPriorityOrder) =>
-        inPriorityOrder.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+        inPriorityOrder.FirstOrDefault(value => value is not null);
 
     /// <summary>
     /// The <c>Url</c> of every endpoint set through <c>Kestrel__Endpoints__{name}__Url</c>, in name order, joined by <c>;</c>.
@@ -126,6 +130,12 @@ internal static class HealthProbe
         var entry = (urls ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
         if (entry is null)
         {
+            // An explicitly empty port list leaves Kestrel without any configured endpoint: it uses its own default.
+            if (httpPorts is not null && string.IsNullOrWhiteSpace(httpPorts))
+            {
+                return KestrelDefaultUrl;
+            }
+
             var port = (httpPorts ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
             return port is not null && int.TryParse(port, out var number) && number is > 0 and <= 65535
                 ? $"http://localhost:{number}"

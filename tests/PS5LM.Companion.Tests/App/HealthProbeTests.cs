@@ -6,7 +6,8 @@ public sealed class HealthProbeTests
 {
     [Theory]
     [InlineData(null, null, "http://localhost:8080")]
-    [InlineData("", "", "http://localhost:8080")]
+    [InlineData("", "", "http://localhost:5000")]
+    [InlineData(null, "  ", "http://localhost:5000")]
     [InlineData("  ", null, "http://localhost:8080")]
     [InlineData(null, "9000", "http://localhost:9000")]
     [InlineData(null, "9000;9001", "http://localhost:9000")]
@@ -61,6 +62,15 @@ public sealed class HealthProbeTests
                 HealthProbe.PreferredHttpPorts("8080")));
 
     [Fact]
+    public void An_explicitly_empty_port_list_leaves_kestrels_default_address()
+    {
+        var urls = HealthProbe.PreferredUrls("", "http://localhost:5000", null);
+        var ports = HealthProbe.PreferredHttpPorts("", null, "9000");
+
+        Assert.Equal("http://localhost:5000", HealthProbe.ResolveBaseUrl(urls, ports));
+    }
+
+    [Fact]
     public void Dotnet_urls_beats_a_port_list_like_the_host_does() =>
         Assert.Equal(
             "http://localhost:8080",
@@ -97,7 +107,7 @@ public sealed class HealthProbeTests
     [Theory]
     [InlineData("8080", "9000", "8080")]
     [InlineData(null, "9000", "9000")]
-    [InlineData("", "9000", "9000")]
+    [InlineData("", "9000", "")]
     [InlineData("8080", null, "8080")]
     [InlineData(null, null, null)]
     public void The_unprefixed_http_ports_win_over_the_aspnetcore_prefixed_ones(string? unprefixed, string? prefixed, string? expected) =>
@@ -106,7 +116,8 @@ public sealed class HealthProbeTests
     [Theory]
     [InlineData("8080", "8081", "9000", "8080")]
     [InlineData(null, "8081", "9000", "8081")]
-    [InlineData("", "  ", "9000", "9000")]
+    [InlineData("", "  ", "9000", "")]
+    [InlineData(null, "  ", "9000", "  ")]
     [InlineData(null, null, null, null)]
     public void The_dotnet_prefixed_http_ports_sit_between_the_other_two(string? unprefixed, string? dotnet, string? aspNetCore, string? expected) =>
         Assert.Equal(expected, HealthProbe.PreferredHttpPorts(unprefixed, dotnet, aspNetCore));
