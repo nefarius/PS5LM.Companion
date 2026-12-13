@@ -70,10 +70,11 @@ internal static class HealthProbe
 
     /// <summary>
     /// The host reads <c>URLS</c> as configuration and gives it precedence over <c>DOTNET_URLS</c>, which is loaded after
-    /// (so wins over) <c>ASPNETCORE_URLS</c>. Pass the values in that order.
+    /// (so wins over) <c>ASPNETCORE_URLS</c>. Pass the values in that order. A variable that is set but empty still wins, as
+    /// it does in the host's configuration: the result is then empty and <see cref="ResolveBaseUrl"/> falls back to the port list.
     /// </summary>
     internal static string? PreferredUrls(params string?[] inPriorityOrder) =>
-        inPriorityOrder.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+        inPriorityOrder.FirstOrDefault(value => value is not null);
 
     /// <summary>
     /// Kestrel listens on its configured endpoints instead of the hosting URLs, unless <c>preferHostingUrls</c>
