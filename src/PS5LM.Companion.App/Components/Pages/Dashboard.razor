@@ -611,6 +611,12 @@ else
             return;
         }
 
+        if (Provisioning.HasActiveFor(console.Id))
+        {
+            Snackbar.Add("A setup or update is running on this console.", Severity.Warning);
+            return;
+        }
+
         if (BootSettings.IsBusy(console.Store.Current, Transfers.HasActive(console.Id)))
         {
             Snackbar.Add(BootSettings.BusyMessage, Severity.Warning);
@@ -625,6 +631,12 @@ else
                     "Fix settings")
                 || !ReferenceEquals(console, Target))
             {
+                return;
+            }
+
+            if (Provisioning.HasActiveFor(console.Id))
+            {
+                Snackbar.Add("A setup or update is running on this console.", Severity.Warning);
                 return;
             }
 

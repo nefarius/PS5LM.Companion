@@ -112,7 +112,7 @@ public sealed record ConsoleUpdateRequest
 
 public sealed record FleetUpdateRequest
 {
-    /// <summary>Consoles to update. Empty means every console in the registry.</summary>
+    /// <summary>Consoles to update. Required: at least one console id.</summary>
     public IReadOnlyList<string> ConsoleIds { get; init; } = [];
 
     public ConsoleUpdateRequest Options { get; init; } = new();

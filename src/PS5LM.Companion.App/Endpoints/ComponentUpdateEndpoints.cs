@@ -55,7 +55,7 @@ public sealed class CheckComponentUpdatesEndpoint(IConsoleRegistry registry) : E
     }
 }
 
-public sealed class ApplyBootSettingsEndpoint(IConsoleRegistry registry, TransferService transfers) : EndpointWithoutRequest<ComponentUpdateStatus>
+public sealed class ApplyBootSettingsEndpoint(IConsoleRegistry registry, TransferService transfers, PS5LM.Companion.Core.Setup.ConsoleProvisioningService provisioning) : EndpointWithoutRequest<ComponentUpdateStatus>
 {
     public override void Configure()
     {
@@ -75,6 +75,12 @@ public sealed class ApplyBootSettingsEndpoint(IConsoleRegistry registry, Transfe
         if (console.Updates is null)
         {
             await Send.ResultAsync(ApiResults.Error("The pinned setup manifest is not available, so boot settings cannot be changed.", StatusCodes.Status503ServiceUnavailable));
+            return;
+        }
+
+        if (provisioning.HasActiveFor(console.Id))
+        {
+            await Send.ResultAsync(ApiResults.Error("A setup or update is running on this console. Wait for it to finish before changing boot settings.", StatusCodes.Status409Conflict));
             return;
         }
 

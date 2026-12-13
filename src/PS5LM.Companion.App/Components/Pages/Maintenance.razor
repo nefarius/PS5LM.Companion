@@ -220,7 +220,7 @@ else
             return;
         }
 
-        if (!await Confirm.AskAsync(Dialogs, "Cancel this job", "Stop the run? What it already changed on the console stays as it is, and the next run can pick up from there.", "Cancel job"))
+        if (!await Confirm.AskAsync(Dialogs, "Cancel this job", "Stop the run? What it already changed on the console stays as it is. Run the update again and check the console afterwards: a payload that was uploaded before the stop may not have been started or restarted.", "Cancel job"))
         {
             return;
         }

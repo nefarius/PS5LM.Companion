@@ -175,6 +175,11 @@ public sealed class ConsoleProvisioningService : IDisposable
             return Invalid(string.Join(" ", errors));
         }
 
+        if (SplitDevice(options) is { } split)
+        {
+            return Invalid(split);
+        }
+
         var manifest = Manifest;
         if (manifest is null)
         {
@@ -245,27 +250,20 @@ public sealed class ConsoleProvisioningService : IDisposable
 
     public ProvisioningStartResult StartFleetUpdate(FleetUpdateRequest request)
     {
-        var consoles = new List<ConsoleRuntime>();
         if (request.ConsoleIds.Count == 0)
         {
-            consoles.AddRange(_registry.All);
+            return Invalid("Choose the consoles to update.");
         }
-        else
+
+        var consoles = new List<ConsoleRuntime>();
+        foreach (var id in request.ConsoleIds.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            foreach (var id in request.ConsoleIds.Distinct(StringComparer.OrdinalIgnoreCase))
+            if (_registry.Find(id) is not { } console)
             {
-                if (_registry.Find(id) is not { } console)
-                {
-                    return new ProvisioningStartResult(ProvisioningStartStatus.NotFound, $"The console '{id}' is not configured.");
-                }
-
-                consoles.Add(console);
+                return new ProvisioningStartResult(ProvisioningStartStatus.NotFound, $"The console '{id}' is not configured.");
             }
-        }
 
-        if (consoles.Count == 0)
-        {
-            return Invalid("No consoles are configured.");
+            consoles.Add(console);
         }
 
         return StartUpdateCore(consoles, request.Options, ProvisioningKind.FleetUpdate, $"Update {consoles.Count} consoles");
@@ -299,6 +297,14 @@ public sealed class ConsoleProvisioningService : IDisposable
             return new ProvisioningStartResult(ProvisioningStartStatus.Conflict, "A transfer or model load is running. Wait for it to finish before updating.");
         }
 
+        foreach (var console in consoles)
+        {
+            if (SplitDevice(console.Options) is { } split)
+            {
+                return Invalid($"{console.Name}: {split}");
+            }
+        }
+
         var job = new JobState(kind, title, _time, consoles.Select(console => new ProvisioningTargetResult(console.Name, console.Host, console.Id)).ToList());
         lock (_gate)
         {
@@ -327,6 +333,23 @@ public sealed class ConsoleProvisioningService : IDisposable
         job.Run(_shutdown.Token, token => RunUpdatesAsync(job, consoles, request, appId, manifest, token), Finished);
         Raise();
         return new ProvisioningStartResult(ProvisioningStartStatus.Started, null, job.Id);
+    }
+
+    /// <summary>
+    /// The runners check FTP on the host and act through Payload Manager. A Payload Manager address on another
+    /// host would split one run across two devices, so the web jobs refuse it.
+    /// </summary>
+    private static string? SplitDevice(PS5Options options)
+    {
+        if (string.IsNullOrWhiteSpace(options.PayloadManagerUrl))
+        {
+            return null;
+        }
+
+        return Uri.TryCreate(options.PayloadManagerUrl.Trim(), UriKind.Absolute, out var uri)
+            && string.Equals(uri.Host, options.Host.Trim(), StringComparison.OrdinalIgnoreCase)
+            ? null
+            : "The Payload Manager address points at a different host than the console. Use the CLI for that setup, or clear the address.";
     }
 
     private void Register(JobState job, IEnumerable<ConsoleRuntime> consoles, IEnumerable<string> hosts)

@@ -172,9 +172,36 @@ public sealed class ConsoleProvisioningServiceTests
     [Fact]
     public void Fleet_update_without_consoles_is_invalid()
     {
-        using var f = new Fixture();
+        using var f = new Fixture(new ConsolesOptions
+        {
+            Consoles = { ["den"] = new PS5Options { Host = "ps5.test" } },
+        });
 
         var result = f.Service.StartFleetUpdate(new FleetUpdateRequest { ConsoleIds = [], Options = new ConsoleUpdateRequest() });
+
+        Assert.Equal(ProvisioningStartStatus.Invalid, result.Status);
+    }
+
+    [Fact]
+    public void Setup_refuses_a_payload_manager_address_on_another_host()
+    {
+        using var f = new Fixture();
+
+        var result = f.Service.StartSetup(new ConsoleSetupRequest { Host = "ps5.test", AppId = "ps5lmplus", PayloadManagerUrl = "http://other.test:8084" });
+
+        Assert.Equal(ProvisioningStartStatus.Invalid, result.Status);
+        Assert.Equal(0, f.Sessions.Created);
+    }
+
+    [Fact]
+    public void Update_refuses_a_console_whose_payload_manager_is_on_another_host()
+    {
+        using var f = new Fixture(new ConsolesOptions
+        {
+            Consoles = { ["den"] = new PS5Options { Host = "ps5.test", PayloadManagerUrl = "http://other.test:8084" } },
+        });
+
+        var result = f.Service.StartUpdate("den", new ConsoleUpdateRequest { CheckOnly = true });
 
         Assert.Equal(ProvisioningStartStatus.Invalid, result.Status);
     }
