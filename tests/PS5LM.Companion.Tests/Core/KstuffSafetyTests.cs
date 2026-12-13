@@ -53,7 +53,7 @@ public sealed class KstuffSafetyTests
     [Fact]
     public async Task An_onionhen_elf_that_cannot_be_read_is_unverified_and_not_launched_without_kstuff()
     {
-        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta2");
+        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta7");
         var onion = new ManagedPayload("local/onionhen", null, "onionhen.elf", BootSettings.PayloadStorageRoot + "onionhen.elf");
         harness.Ports.Remove(2121);
 
@@ -68,7 +68,7 @@ public sealed class KstuffSafetyTests
     [Fact]
     public async Task The_guard_refuses_an_unverified_onionhen_without_a_running_kstuff()
     {
-        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta2");
+        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta7");
         harness.Stored.Add(new ManagedPayload("local/onionhen", null, "onionhen.elf", null));
         harness.Processes.Remove("kstuff.elf");
         harness.Processes.Remove("kstuff-lite.elf");
@@ -90,7 +90,7 @@ public sealed class KstuffSafetyTests
     [Fact]
     public async Task The_guard_refuses_an_unverified_onionhen_while_kstuff_runs_even_when_autoload_is_false()
     {
-        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta2");
+        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta7");
         harness.Stored.Add(new ManagedPayload("local/onionhen", null, "onionhen.elf", null));
         harness.Processes.Add("kstuff-lite.elf");
         harness.KstuffCount = 1;
@@ -167,7 +167,7 @@ public sealed class KstuffSafetyTests
         using var harness = await PreparedUpdateConsoleAsync("v0.9.0");
         harness.Files.AddFile("/data/OnionHEN/config.ini", "[app_jailbreak]\nexact_title_ids = PPSA00001\n[kstuff]\nautoload=true\n");
         harness.Processes.Remove("kstuff.elf");
-        harness.PinOnionHen("v1.0.0-beta2");
+        harness.PinOnionHen("v1.0.0-beta7");
         Stale(harness, "onionhen.elf");
         Stale(harness, "kstuff-lite.elf");
 

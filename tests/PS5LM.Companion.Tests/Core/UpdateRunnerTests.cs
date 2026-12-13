@@ -960,7 +960,7 @@ public sealed class UpdateRunnerTests
         {
             List = harness.Autoload.List.Replace("local/kstuff-lite,!8000,", string.Empty, StringComparison.Ordinal),
         };
-        harness.PinOnionHen("v1.0.0-beta2");
+        harness.PinOnionHen("v1.0.0-beta7");
         Stale(harness, "onionhen.elf");
         harness.Events.Clear();
 
@@ -982,7 +982,7 @@ public sealed class UpdateRunnerTests
         {
             List = harness.Autoload.List.Replace("local/kstuff-lite,!8000,", string.Empty, StringComparison.Ordinal),
         };
-        harness.PinOnionHen("v1.0.0-beta2");
+        harness.PinOnionHen("v1.0.0-beta7");
         Stale(harness, "onionhen.elf");
         harness.Events.Clear();
 
@@ -1004,7 +1004,7 @@ public sealed class UpdateRunnerTests
         {
             List = harness.Autoload.List.Replace("local/kstuff-lite,!8000,", string.Empty, StringComparison.Ordinal),
         };
-        harness.PinOnionHen("v1.0.0-beta2");
+        harness.PinOnionHen("v1.0.0-beta7");
         Stale(harness, "onionhen.elf");
         harness.Events.Clear();
 
@@ -1022,7 +1022,7 @@ public sealed class UpdateRunnerTests
         {
             List = harness.Autoload.List.Replace("local/kstuff-lite,!8000,", string.Empty, StringComparison.Ordinal),
         };
-        harness.PinOnionHen("v1.0.0-beta2");
+        harness.PinOnionHen("v1.0.0-beta7");
         Stale(harness, "onionhen.elf");
         harness.Events.Clear();
         await Runner(harness).RunAsync(CancellationToken.None);

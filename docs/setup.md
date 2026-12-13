@@ -107,10 +107,10 @@ chain is about a minute.
 | elfldr | 6 s | The new elfldr kills the old one (1 s per attempt) and retries a failed bind of port 9021 every 3 s (`socksrv.c` in ps5-payload-dev/elfldr v0.28). The Y2JB autoloader asks for 4 s after a replacement elfldr. Payload Manager's 5 s `ECONNREFUSED` retry can still run out while that bind retry is in progress, and 3 s was already short enough for kstuff-lite to hit a closed port and be skipped. |
 | kstuff-lite | 8 s | Kernel patching. ShadowMountPlus needs kstuff already active, and OnionHEN gives its own copy up to 15 s before it gives up. |
 | ftpsrv, VoidShell | 3 s | Light services. They do not touch ShellUI, and they are up before OnionHEN, so FTP and the shell still answer if OnionHEN freezes the home screen. The OnionHEN log is `/data/OnionHEN/OnionHEN.log`. |
-| OnionHEN | 25 s | Startup is sequential: private loader on 9020 (up to 10 s), a fixed 3 s sleep, util (up to 15 s), kstuff on v0.9.x only, daemon (up to 20 s), then the ShellUI injection (`launch_pipeline.c` in aydencharles/onionHEN). v1.0.0-beta2 does not bundle kstuff and returns -2 unless kstuff is already loaded. A log on [onionHEN#119](https://github.com/aydencharles/onionHEN/issues/119) shows about 13 s from "Activating toolbox" to a ShellUI crash. The owner of [onionHEN#92](https://github.com/aydencharles/onionHEN/issues/92) asks for a delay before OnionHEN and no controller input while it loads. ShadowMountPlus, which starts scanning disks immediately, waits until that window has passed. |
+| OnionHEN | 25 s | Startup is sequential: private loader on 9020 (up to 10 s), util (up to 15 s), kstuff on v0.9.x only, daemon (up to 20 s), then the ShellUI injection (`launch_pipeline.c` in aydencharles/onionHEN). v1.0.0-beta4 removed the fixed 3 s startup sleep. v1.0.0-beta7 does not bundle kstuff; since v1.0.0-beta5 it waits up to 30 s for kstuff and then stops. A log on [onionHEN#119](https://github.com/aydencharles/onionHEN/issues/119) shows about 13 s from "Activating toolbox" to a ShellUI crash. The owner of [onionHEN#92](https://github.com/aydencharles/onionHEN/issues/92) asks for a delay before OnionHEN and no controller input while it loads. ShadowMountPlus, which starts scanning disks immediately, waits until that window has passed, so this pause stays at 25 s. |
 | ShadowMountPlus | 5 s | Its first scan and mounts are disk-heavy, so they come after OnionHEN has injected. |
 
-That is the boot order for a console on the current pin. OnionHEN v1.0.0-beta2 needs kstuff-lite already running, so a first
+That is the boot order for a console on the current pin. OnionHEN v1.0.0-beta7 needs kstuff-lite already running, so a first
 setup sends kstuff-lite before VoidShell and OnionHEN. A console still on OnionHEN v0.9.0 whose `config.ini` does not exist
 yet sends OnionHEN before VoidShell, and does not send kstuff-lite, because the bundled copy is the one kstuff for that boot.
 The list above is what the following boot uses, once the bundled copy has been switched off.
@@ -125,7 +125,7 @@ otherwise it is treated as v0.9.x so an un-updated console still gets the bundle
 stored ELF needs no download. When that ELF cannot be read and the slot names no revision, the model is unverified:
 bundled kstuff is left as it is, and autoload is not enabled or rewritten.
 
-One kstuff only. OnionHEN v1.0.0-beta2 does not bundle kstuff and requires the pinned kstuff-lite to be loaded first. OnionHEN
+One kstuff only. OnionHEN v1.0.0-beta7 does not bundle kstuff and requires the pinned kstuff-lite to be loaded first. OnionHEN
 v0.9.0 bundles kstuff-lite 1.11, the same build this manifest pins, and loads it unless `[kstuff] autoload` is false or
 `/mnt/usb0/no_kstuff` exists. A `/data/OnionHEN/no_kstuff` file on its own does nothing; the Toolbox writes it when it
 flips the config key, which is why setup writes both on v0.9.x. A second kstuff is a reported cause of kernel panics

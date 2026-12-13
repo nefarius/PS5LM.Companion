@@ -158,7 +158,7 @@ docker run -it --rm --pull always -v ps5lm-companion:/data containinger/ps5lm-co
   update --host 192.168.1.50 --restart
 ```
 
-`--check` reports what is out of date and changes nothing. `--restart` stops a running VoidShell and launches the uploaded build, replaces a running `ftpsrv` on port 2121, and relaunches ShadowMountPlus so the new copy replaces the running one. Add `--apps` to update an installed PS5LM or PS5LM Plus app, and `--variant ps5lm` or `--variant ps5lmplus` to limit that to one title. `--settings` rewrites the autoload order, pauses, countdown and OnionHEN bundled-kstuff switch (v0.9.x only; v1.x does not bundle kstuff); repeat `--host` or pass `--all-consoles` to do that for a fleet. The new boot configuration takes effect at the next boot. OnionHEN v1.0.0-beta2 needs kstuff-lite in that list before it.
+`--check` reports what is out of date and changes nothing. `--restart` stops a running VoidShell and launches the uploaded build, replaces a running `ftpsrv` on port 2121, and relaunches ShadowMountPlus so the new copy replaces the running one. Add `--apps` to update an installed PS5LM or PS5LM Plus app, and `--variant ps5lm` or `--variant ps5lmplus` to limit that to one title. `--settings` rewrites the autoload order, pauses, countdown and OnionHEN bundled-kstuff switch (v0.9.x only; v1.x does not bundle kstuff); repeat `--host` or pass `--all-consoles` to do that for a fleet. The new boot configuration takes effect at the next boot. OnionHEN v1.0.0-beta7 needs kstuff-lite in that list before it.
 
 ## Dashboard
 

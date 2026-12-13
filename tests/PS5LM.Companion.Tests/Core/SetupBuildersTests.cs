@@ -17,7 +17,7 @@ public sealed class SetupBuildersTests
         Assert.Equal(6000, manifest.Payloads.Single(p => p.Id == "elfldr").DelayAfterMs);
         Assert.Equal(8000, manifest.Payloads.Single(p => p.Id == "kstuff-lite").DelayAfterMs);
         Assert.Equal(25000, manifest.Payloads.Single(p => p.Id == "onionhen").DelayAfterMs);
-        Assert.Equal("v1.0.0-beta2", manifest.Payloads.Single(p => p.Id == "onionhen").Version);
+        Assert.Equal("v1.0.0-beta7", manifest.Payloads.Single(p => p.Id == "onionhen").Version);
         Assert.Equal(5000, manifest.Payloads.Single(p => p.Id == "shadowmountplus").DelayAfterMs);
         Assert.Equal(
             "local/elfldr,!6000,local/kstuff-lite,!8000,local/ftpsrv,!3000,local/voidshell,!3000,local/onionhen,!25000,local/shadowmountplus,!5000,local/ps5-web-file-manager",
@@ -180,6 +180,18 @@ public sealed class SetupBuildersTests
     {
         Assert.Equal("[app_jailbreak]\nexact_title_ids=PPSA9\n", OnionHenConfigEditor.AllowTitle("[app_jailbreak]\nexact_title_ids=\n", "PPSA9").Text);
         Assert.Equal(AllowListStatus.AlreadyPresent, OnionHenConfigEditor.AllowTitle("[app_jailbreak]\nexact_title_ids=ppsa9,PPSA1\n", "PPSA9").Status);
+    }
+
+    [Fact]
+    public void Onion_editor_replaces_a_lone_none_allow_list()
+    {
+        var spaced = OnionHenConfigEditor.AllowTitle("[app_jailbreak]\nexact_title_ids = none\n", "PPSA3");
+        var bare = OnionHenConfigEditor.AllowTitle("[app_jailbreak]\nexact_title_ids=NONE ; keep\n", "PPSA3");
+
+        Assert.Equal(AllowListStatus.Added, spaced.Status);
+        Assert.Equal("[app_jailbreak]\nexact_title_ids = PPSA3\n", spaced.Text);
+        Assert.Equal(AllowListStatus.Added, bare.Status);
+        Assert.Equal("[app_jailbreak]\nexact_title_ids=PPSA3 ; keep\n", bare.Text);
     }
 
     [Theory]
