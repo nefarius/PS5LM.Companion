@@ -70,6 +70,7 @@ public sealed class InferenceSelfTest(InferenceRouter router, InferenceUpstream 
     private static readonly TimeSpan CheckTimeout = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan BenchmarkTimeout = TimeSpan.FromMinutes(5);
 
+    private readonly object _gateLock = new();
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _gates = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<(string Alias, SelfTestKind Kind), SelfTestRun> _last = new();
 
@@ -84,9 +85,17 @@ public sealed class InferenceSelfTest(InferenceRouter router, InferenceUpstream 
             return (SelfTestStart.UnknownAlias, null);
         }
 
-        Forget(router.Snapshot());
-        var gate = _gates.GetOrAdd(pool.Alias, _ => new SemaphoreSlim(1, 1));
-        if (!await gate.WaitAsync(0, cancellationToken))
+        // Eviction, lookup and acquisition share one lock, so Forget never drops a gate that a run is about to take.
+        SemaphoreSlim gate;
+        bool acquired;
+        lock (_gateLock)
+        {
+            Forget(router.Snapshot());
+            gate = _gates.GetOrAdd(pool.Alias, _ => new SemaphoreSlim(1, 1));
+            acquired = gate.Wait(0, CancellationToken.None);
+        }
+
+        if (!acquired)
         {
             return (SelfTestStart.AlreadyRunning, null);
         }
@@ -108,7 +117,7 @@ public sealed class InferenceSelfTest(InferenceRouter router, InferenceUpstream 
         }
     }
 
-    /// <summary>Drops the gates and results of pools that were deleted or renamed, so they do not pile up.</summary>
+    /// <summary>Drops the gates and results of pools that were deleted or renamed, so they do not pile up. Call with <c>_gateLock</c> held.</summary>
     private void Forget(IReadOnlyList<PoolSnapshot> pools)
     {
         var aliases = new HashSet<string>(pools.Select(p => p.Alias), StringComparer.OrdinalIgnoreCase);

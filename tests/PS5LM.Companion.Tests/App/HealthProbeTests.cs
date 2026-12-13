@@ -20,6 +20,22 @@ public sealed class HealthProbeTests
         Assert.Equal(expected, HealthProbe.ResolveBaseUrl(urls, ports));
 
     [Theory]
+    [InlineData("http://localhost:8080", "http://+:7000", "http://localhost:8080")]
+    [InlineData("http://localhost:8080", null, "http://localhost:8080")]
+    [InlineData(null, "http://+:7000", "http://+:7000")]
+    [InlineData("", "http://+:7000", "http://+:7000")]
+    [InlineData("  ", "http://+:7000", "http://+:7000")]
+    [InlineData(null, null, null)]
+    public void The_urls_setting_wins_over_aspnetcore_urls(string? urls, string? aspNetCoreUrls, string? expected) =>
+        Assert.Equal(expected, HealthProbe.PreferredUrls(urls, aspNetCoreUrls));
+
+    [Fact]
+    public void The_urls_setting_beats_the_port_lists_when_the_probe_resolves_its_address() =>
+        Assert.Equal(
+            "http://localhost:8080",
+            HealthProbe.ResolveBaseUrl(HealthProbe.PreferredUrls("http://localhost:8080", null), HealthProbe.PreferredHttpPorts(null, "9000")));
+
+    [Theory]
     [InlineData("8080", "9000", "8080")]
     [InlineData(null, "9000", "9000")]
     [InlineData("", "9000", "9000")]

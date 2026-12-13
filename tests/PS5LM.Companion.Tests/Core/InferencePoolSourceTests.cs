@@ -245,6 +245,46 @@ public sealed class InferencePoolSourceTests
     }
 
     [Fact]
+    public async Task Rename_notifications_arrive_in_the_order_the_renames_were_committed()
+    {
+        var pools = Source(new MemoryPoolStore(), [], configured: false);
+        Assert.True(pools.Add("chat", "b.gguf", ["a"]).Succeeded);
+        Assert.True(pools.Add("other", "c.gguf", ["a"]).Succeeded);
+        var seen = new List<(string From, string To)>();
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        pools.AliasChanged += (from, to) =>
+        {
+            lock (seen)
+            {
+                seen.Add((from, to));
+            }
+
+            if (from == "chat")
+            {
+                // The first subscriber is slow: the second rename must not overtake its notification.
+                entered.Set();
+                release.Wait(TimeSpan.FromSeconds(10));
+            }
+        };
+
+        var first = Task.Run(() => pools.Update("chat", "b.gguf", ["a"], "middle"));
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
+        var second = Task.Run(() => pools.Update("other", "c.gguf", ["a"], "chat"));
+        await Task.Delay(200);
+
+        lock (seen)
+        {
+            Assert.Equal([("chat", "middle")], seen);
+        }
+
+        release.Set();
+        Assert.True((await first).Succeeded);
+        Assert.True((await second).Succeeded);
+        Assert.Equal([("chat", "middle"), ("other", "chat")], seen);
+    }
+
+    [Fact]
     public void A_null_alternate_name_is_ignored_and_the_longest_name_is_accepted()
     {
         Assert.Equal(["x"], InferencePoolRules.NormalizeNames(["x", null!]));
