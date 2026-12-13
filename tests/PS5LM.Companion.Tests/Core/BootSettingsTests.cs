@@ -147,6 +147,128 @@ public sealed class BootSettingsTests
     }
 
     [Fact]
+    public async Task An_unverified_onionhen_with_readable_config_edits_nothing_and_preserves_autoload()
+    {
+        using var harness = await PreparedAsync();
+        var onion = harness.Stored.Single(item => item.FileName == "onionhen.elf");
+        harness.Stored.Remove(onion);
+        harness.Stored.Add(onion with { Slot = "local/onionhen", Path = null });
+        harness.Files.AddFile(ConfigPath, "[kstuff]\nautoload = true\n");
+        harness.Files.Writes.Clear();
+        var listBefore = harness.Autoload.List;
+        var messages = new List<string>();
+
+        var decision = await BootSettings.ApplyKstuffAsync(
+            harness.Manifest,
+            Resolved(harness),
+            Services(harness),
+            2121,
+            new OnionConfigSession(),
+            (_, _, message) => messages.Add(message),
+            CancellationToken.None);
+
+        Assert.Equal(KstuffAutoload.Preserve, decision);
+        Assert.Contains("autoload = true", harness.Files.Text(ConfigPath), StringComparison.Ordinal);
+        Assert.Empty(harness.Files.Writes);
+        Assert.Contains(messages, message => message.Contains("unverified", StringComparison.Ordinal));
+
+        await BootSettings.ApplyAsync(
+            harness.Manifest,
+            Resolved(harness),
+            Services(harness),
+            2121,
+            new OnionConfigSession(),
+            (_, _, _) => { },
+            CancellationToken.None);
+
+        Assert.Contains("autoload = true", harness.Files.Text(ConfigPath), StringComparison.Ordinal);
+        Assert.Equal(listBefore, harness.Autoload.List);
+    }
+    [Fact]
+    public async Task An_unverified_onionhen_without_config_preserves_autoload()
+    {
+        using var harness = await PreparedAsync();
+        var onion = harness.Stored.Single(item => item.FileName == "onionhen.elf");
+        harness.Stored.Remove(onion);
+        harness.Stored.Add(onion with { Slot = "local/onionhen", Path = null });
+        await harness.Files.DeleteAsync(ConfigPath, CancellationToken.None);
+
+        var decision = await BootSettings.ApplyKstuffAsync(
+            harness.Manifest,
+            Resolved(harness),
+            Services(harness),
+            2121,
+            new OnionConfigSession(),
+            (_, _, _) => { },
+            CancellationToken.None);
+
+        Assert.Equal(KstuffAutoload.Preserve, decision);
+    }
+
+    [Fact]
+    public async Task An_unverified_onionhen_does_not_even_read_config_ini()
+    {
+        using var harness = await PreparedAsync();
+        var onion = harness.Stored.Single(item => item.FileName == "onionhen.elf");
+        harness.Stored.Remove(onion);
+        harness.Stored.Add(onion with { Slot = "local/onionhen", Path = null });
+        harness.Files.AddFile(ConfigPath, "[kstuff]\nautoload = true\n");
+        harness.Files.ReadCounts.Clear();
+        harness.Files.Writes.Clear();
+
+        var decision = await BootSettings.ApplyKstuffAsync(
+            harness.Manifest,
+            Resolved(harness),
+            Services(harness),
+            2121,
+            new OnionConfigSession(),
+            (_, _, _) => { },
+            CancellationToken.None,
+            OnionHenKstuffMode.Unverified);
+
+        Assert.Equal(KstuffAutoload.Preserve, decision);
+        Assert.False(harness.Files.ReadCounts.ContainsKey(ConfigPath));
+        Assert.Empty(harness.Files.Writes);
+    }
+    [Fact]
+    public async Task An_unverified_onionhen_preserves_autoload_when_ftp_is_closed()
+    {
+        using var harness = await PreparedAsync();
+        harness.Ports.Remove(2121);
+
+        var decision = await BootSettings.ApplyKstuffAsync(
+            harness.Manifest,
+            Resolved(harness),
+            Services(harness),
+            2121,
+            new OnionConfigSession(),
+            (_, _, _) => { },
+            CancellationToken.None,
+            OnionHenKstuffMode.Unverified);
+
+        Assert.Equal(KstuffAutoload.Preserve, decision);
+    }
+
+    [Fact]
+    public async Task An_unverified_onionhen_preserves_autoload_when_config_cannot_be_read()
+    {
+        using var harness = await PreparedAsync();
+        harness.Files.Unreadable.Add(ConfigPath);
+
+        var decision = await BootSettings.ApplyKstuffAsync(
+            harness.Manifest,
+            Resolved(harness),
+            Services(harness),
+            2121,
+            new OnionConfigSession(),
+            (_, _, _) => { },
+            CancellationToken.None,
+            OnionHenKstuffMode.Unverified);
+
+        Assert.Equal(KstuffAutoload.Preserve, decision);
+    }
+
+    [Fact]
     public async Task An_unprepared_console_has_no_findings()
     {
         using var harness = new SetupHarness();

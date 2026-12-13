@@ -180,7 +180,8 @@ public static class BootSettings
     /// no OnionHEN is stored, or the stored OnionHEN is older than 0.9.0 and the key does not apply.
     /// <see cref="KstuffAutoload.Exclude"/> when a stored OnionHEN can load bundled kstuff and <c>config.ini</c> is absent.
     /// <see cref="KstuffAutoload.Leave"/> when FTP is not answering, so a list that already names kstuff-lite is kept.
-    /// <see cref="KstuffAutoload.Preserve"/> when the stored ELF could not be read, so autoload is not written at all.
+    /// <see cref="KstuffAutoload.Preserve"/> when the stored ELF could not be read (unverified build): neither
+    /// <c>config.ini</c> nor the autoload list is touched, whatever <c>config.ini</c> says.
     /// </summary>
     public static async Task<KstuffAutoload> ApplyKstuffAsync(
         SetupManifest manifest,
@@ -219,7 +220,14 @@ public static class BootSettings
 
         if (mode == OnionHenKstuffMode.Unverified)
         {
-            report("OnionHEN kstuff", SetupStatus.Warn, "Could not read the stored OnionHEN ELF, so its kstuff model is unverified. Bundled kstuff was left unchanged.");
+            // A readable config.ini is not evidence about the stored ELF: a v1 build needs the external kstuff-lite,
+            // and a config left by another installation says nothing about this build. Switching bundled kstuff off
+            // before Payload Manager commits the external list could leave the console with no kstuff at all.
+            // Edit neither the switch nor the list until the build is verified.
+            report(
+                "OnionHEN kstuff",
+                SetupStatus.Warn,
+                "Could not read the stored OnionHEN ELF, so its kstuff model is unverified. config.ini and the autoload list were left unchanged; verify the stored build before rebooting.");
             return KstuffAutoload.Preserve;
         }
 
@@ -334,7 +342,7 @@ public static class BootSettings
         || item.FileName.Contains("onion", StringComparison.OrdinalIgnoreCase)
         || AutoloadListBuilder.PayloadId(item.Slot)?.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase) == true;
 
-    /// <summary>True when the stored ELF hashes to the pin, false when it differs or cannot be considered, null when the file could not be read.</summary>
+    /// <summary>True when the stored ELF hashes to the pin, false when it differs or there is no stored ELF, null when the file could not be read (FTP closed, no usable path, read failed).</summary>
     private static async Task<bool?> HashMatchesPinAsync(
         SetupManifest manifest,
         ManagedPayload? onion,
@@ -342,12 +350,16 @@ public static class BootSettings
         int ftpPort,
         CancellationToken cancellationToken)
     {
-        if (onion is null
-            || !await services.Probe.PortOpenAsync(ftpPort, cancellationToken)
-            || onion.Path is not { Length: > 0 } path
-            || !IsPayloadStoragePath(path))
+        if (onion is null)
         {
             return false;
+        }
+
+        if (onion.Path is not { Length: > 0 } path
+            || !IsPayloadStoragePath(path)
+            || !await services.Probe.PortOpenAsync(ftpPort, cancellationToken))
+        {
+            return null;
         }
 
         var remote = await services.Files.ReadBytesAsync(path, MaxOnionHenBytes, cancellationToken);

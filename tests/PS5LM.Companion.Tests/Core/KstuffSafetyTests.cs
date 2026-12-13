@@ -51,6 +51,65 @@ public sealed class KstuffSafetyTests
     }
 
     [Fact]
+    public async Task An_onionhen_elf_that_cannot_be_read_is_unverified_and_not_launched_without_kstuff()
+    {
+        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta2");
+        var onion = new ManagedPayload("local/onionhen", null, "onionhen.elf", BootSettings.PayloadStorageRoot + "onionhen.elf");
+        harness.Ports.Remove(2121);
+
+        var mode = await BootSettings.ResolveOnionHenKstuffModeAsync(harness.Manifest, onion, harness.Services, 2121, CancellationToken.None);
+        var missingPath = await BootSettings.ResolveOnionHenKstuffModeAsync(
+            harness.Manifest, onion with { Path = null }, harness.Services, 2121, CancellationToken.None);
+
+        Assert.Equal(OnionHenKstuffMode.Unverified, mode);
+        Assert.Equal(OnionHenKstuffMode.Unverified, missingPath);
+    }
+
+    [Fact]
+    public async Task The_guard_refuses_an_unverified_onionhen_without_a_running_kstuff()
+    {
+        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta2");
+        harness.Stored.Add(new ManagedPayload("local/onionhen", null, "onionhen.elf", null));
+        harness.Processes.Remove("kstuff.elf");
+        harness.Processes.Remove("kstuff-lite.elf");
+        harness.KstuffCount = 0;
+        harness.Ports.Add(2121);
+        harness.Files.AddFile("/data/OnionHEN/config.ini", "[kstuff]\nautoload = false\n");
+
+        var refusal = await KstuffGuard.RefusalAsync(
+            harness.Manifest.Payloads.Single(payload => payload.Id == BootSettings.OnionHenPayloadId),
+            harness.Manifest,
+            harness.Services,
+            2121,
+            CancellationToken.None);
+
+        Assert.NotNull(refusal);
+        Assert.Contains("could not be verified", refusal, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_guard_refuses_an_unverified_onionhen_while_kstuff_runs_even_when_autoload_is_false()
+    {
+        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta2");
+        harness.Stored.Add(new ManagedPayload("local/onionhen", null, "onionhen.elf", null));
+        harness.Processes.Add("kstuff-lite.elf");
+        harness.KstuffCount = 1;
+        harness.Ports.Add(2121);
+        var payload = harness.Manifest.Payloads.Single(item => item.Id == BootSettings.OnionHenPayloadId);
+
+        harness.Files.AddFile("/data/OnionHEN/config.ini", "[kstuff]\nautoload = true\n");
+        Assert.NotNull(await KstuffGuard.RefusalAsync(payload, harness.Manifest, harness.Services, 2121, CancellationToken.None));
+
+        harness.Files.AddFile("/data/OnionHEN/config.ini", "[app_jailbreak]\nexact_title_ids = PPSA00001\n");
+        Assert.NotNull(await KstuffGuard.RefusalAsync(payload, harness.Manifest, harness.Services, 2121, CancellationToken.None));
+
+        harness.Files.AddFile("/data/OnionHEN/config.ini", "[kstuff]\nautoload = false\n");
+        var refusal = await KstuffGuard.RefusalAsync(payload, harness.Manifest, harness.Services, 2121, CancellationToken.None);
+        Assert.NotNull(refusal);
+        Assert.Contains("could not be verified", refusal, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_config_that_never_appears_keeps_kstuff_lite_out_of_autoload()
     {
         using var harness = SetupHarness.Fresh().PinOnionHen("v0.9.0");

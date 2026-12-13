@@ -38,6 +38,45 @@ public sealed class ModelControlServiceTests
     }
 
     [Fact]
+    public async Task A_pending_quit_command_blocks_load_and_unload()
+    {
+        var fs = ConsoleFixtures.PS5LMInstalled()
+            .AddFile("/data/PS5LM/models/a.gguf", new byte[1])
+            .AddFile("/data/PS5LM/quit", "quit\n");
+        var service = Create(fs);
+
+        var load = await service.LoadAsync("/data/PS5LM/models/a.gguf", CancellationToken.None);
+        var unload = await service.UnloadAsync(CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Conflict, load.Outcome);
+        Assert.Equal(OperationOutcome.Conflict, unload.Outcome);
+        Assert.Null(fs.Text("/data/PS5LM/load"));
+        Assert.Null(fs.Text("/data/PS5LM/unload"));
+    }
+
+    [Fact]
+    public async Task Model_control_and_close_share_one_command_gate()
+    {
+        var fs = ConsoleFixtures.PS5LMInstalled().AddFile("/data/PS5LM/models/a.gguf", new byte[1]);
+        var gate = new ConsoleCommandGate();
+        var status = new CompanionStatusService(new PS5Options { Host = "ps5" }, fs, _llama, new FakeSensorProbe(), new FakePayloadCatalog(), new FakeElfldrProbe(), _tracker, _time);
+        var close = new AppCloseService(fs, status, _store, _tracker, TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(5), gate, _time);
+
+        await gate.Semaphore.WaitAsync();
+        try
+        {
+            var result = await close.CloseAsync(PS5Variant.PS5LM, CancellationToken.None);
+
+            Assert.Equal(OperationOutcome.Conflict, result.Outcome);
+            Assert.Null(fs.Text("/data/PS5LM/quit"));
+        }
+        finally
+        {
+            gate.Semaphore.Release();
+        }
+    }
+
+    [Fact]
     public async Task Sandboxed_PS5LM_Plus_gets_the_command_file_over_ftp_and_the_app_path_inside_it()
     {
         var fs = ConsoleFixtures.PS5LMPlusInstalled(sandboxed: true)
@@ -97,6 +136,29 @@ public sealed class ModelControlServiceTests
 
         Assert.Equal(OperationOutcome.NoChange, result.Outcome);
         Assert.Null(fs.Text("/data/PS5LM/load"));
+    }
+
+    [Fact]
+    public async Task A_load_that_waited_for_the_gate_rechecks_whether_the_model_is_still_loaded()
+    {
+        var fs = ConsoleFixtures.PS5LMInstalled().AddFile("/data/PS5LM/models/a.gguf", new byte[1]);
+        var gate = new ConsoleCommandGate();
+        var status = new CompanionStatusService(new PS5Options { Host = "ps5" }, fs, _llama, new FakeSensorProbe(), new FakePayloadCatalog(), new FakeElfldrProbe(), _tracker, _time);
+        var control = new ModelControlService(fs, new ModelCatalog(fs), status, _store, _tracker, TimeSpan.FromSeconds(600), gate);
+        _store.Publish(CompanionStatus.Initial with { LoadedModel = "a.gguf" });
+
+        await gate.Semaphore.WaitAsync();
+        var load = control.LoadAsync("/data/PS5LM/models/a.gguf", CancellationToken.None);
+        await Task.Delay(200);
+        Assert.False(load.IsCompleted);
+
+        // A close that held the gate unloaded the model before the load got its turn.
+        _store.Publish(CompanionStatus.Initial);
+        gate.Semaphore.Release();
+        var result = await load;
+
+        Assert.Equal(OperationOutcome.Accepted, result.Outcome);
+        Assert.Equal("/data/PS5LM/models/a.gguf\n", fs.Text("/data/PS5LM/load"));
     }
 
     [Fact]

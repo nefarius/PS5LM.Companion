@@ -75,9 +75,14 @@ public static class KstuffGuard
 
         if (onionMode == OnionHenKstuffMode.Unverified)
         {
-            return kstuffRunning && await BundledMayLoadAsync(services, ftpPort, cancellationToken)
-                ? "OnionHEN was not launched: kstuff is already running and OnionHEN's bundled kstuff is not confirmed off. Reboot the console, then run setup again."
-                : null;
+            // The stored build is unknown: without a running kstuff a v1.x build would start bare, so load kstuff-lite first.
+            if (!kstuffRunning)
+            {
+                return "OnionHEN was not launched: the stored OnionHEN build could not be verified and no kstuff is running. Load kstuff-lite first.";
+            }
+
+            // A config key is no evidence: builds older than 0.9.0 ignore `autoload = false` and bundle their own kstuff.
+            return "OnionHEN was not launched: kstuff is already running and the stored OnionHEN build could not be verified, so it may load a second bundled kstuff. Reboot the console, then run setup again.";
         }
 
         if (kstuffRunning && await BundledMayLoadAsync(services, ftpPort, cancellationToken))

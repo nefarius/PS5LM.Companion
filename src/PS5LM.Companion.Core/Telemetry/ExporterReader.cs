@@ -15,7 +15,7 @@ public static class ExporterReader
         var metrics = PrometheusText.Parse(metricsText);
 
         double? power = null;
-        if (metrics.Get("ps5_soc_power_raw_value") is { } raw && raw >= 0)
+        if (metrics.Get("ps5_soc_power_raw_value") is { } raw && double.IsFinite(raw) && raw >= 0 && raw < ulong.MaxValue)
         {
             var milliwatts = (ulong)raw & LowWordMask;
             if (milliwatts is >= MinMilliwatts and <= MaxMilliwatts)
@@ -34,16 +34,24 @@ public static class ExporterReader
 
             var free = metrics.All("ps5_filesystem_avail_bytes")
                 .FirstOrDefault(s => s.Labels.TryGetValue("mountpoint", out var m) && m == mount);
-            drives.Add(new DriveSpace(mount, (long)size.Value, free is null ? 0 : (long)free.Value));
+            if (ToBytes(size.Value) is not { } total)
+            {
+                continue;
+            }
+
+            drives.Add(new DriveSpace(mount, total, free is null ? 0 : ToBytes(free.Value) ?? 0));
         }
 
         return new ConsoleSensors(
             Temperature(metrics, "soc0"),
             Temperature(metrics, "cpu"),
             power,
-            metrics.Get("ps5_fan_duty_ratio") is { } fan && fan >= 0 ? fan : null,
+            metrics.Get("ps5_fan_duty_ratio") is { } fan && double.IsFinite(fan) && fan >= 0 ? fan : null,
             drives);
     }
+
+    private static long? ToBytes(double value) =>
+        double.IsFinite(value) && value >= 0 && value < long.MaxValue ? (long)value : null;
 
     private static double? Temperature(PrometheusText metrics, string sensor) =>
         metrics.Get("ps5_temperature_celsius", "sensor", sensor) is { } t && t is > -100 and < 200 ? t : null;

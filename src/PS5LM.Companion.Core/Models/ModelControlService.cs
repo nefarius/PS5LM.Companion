@@ -43,10 +43,12 @@ public sealed class ModelControlService(
     CompanionStatusService statusService,
     CompanionStatusStore store,
     LoadTracker loadTracker,
-    TimeSpan loadGrace)
+    TimeSpan loadGrace,
+    ConsoleCommandGate? commandGate = null)
 {
-    // The check for a pending command and the write must not interleave between concurrent requests.
-    private readonly SemaphoreSlim _commandGate = new(1, 1);
+    // The check for a pending command and the write must not interleave between concurrent requests,
+    // including a quit written by the close service for the same console.
+    private readonly SemaphoreSlim _commandGate = (commandGate ?? new ConsoleCommandGate()).Semaphore;
 
     public async Task<OperationResult> LoadAsync(string? appPath, CancellationToken cancellationToken)
     {
@@ -78,7 +80,8 @@ public sealed class ModelControlService(
                 return new OperationResult(OperationOutcome.Conflict, "A previous command has not been picked up yet.");
             }
 
-            if (model.Loaded)
+            // The catalog snapshot predates the wait: a close or unload that held the gate may have unloaded the model since.
+            if (ModelNames.IsSameModel(store.Current.LoadedModel, model.FileName, model.AppPath))
             {
                 return new OperationResult(OperationOutcome.NoChange, "That model is already loaded.");
             }
@@ -253,9 +256,8 @@ public sealed class ModelControlService(
             : matches.Any(m => m.AppPath.Equals(model.AppPath, StringComparison.Ordinal));
     }
 
-    private async Task<bool> CommandPendingAsync(StorageRoot root, CancellationToken cancellationToken) =>
-        await fileSystem.FileExistsAsync($"{root.FtpPath}/{VariantProfile.LoadCommandFile}", cancellationToken)
-        || await fileSystem.FileExistsAsync($"{root.FtpPath}/{VariantProfile.UnloadCommandFile}", cancellationToken);
+    private Task<bool> CommandPendingAsync(StorageRoot root, CancellationToken cancellationToken) =>
+        ConsoleCommandGate.IsPendingAsync(fileSystem, root, cancellationToken);
 
     private static OperationResult Unavailable(Installation? installation) =>
         new(OperationOutcome.Unavailable, installation?.Message ?? "The console is not reachable.");

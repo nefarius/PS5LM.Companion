@@ -57,9 +57,9 @@ public static class OnionHenConfigEditor
             var raw = lines[i];
             var line = raw.TrimEnd('\r');
             var trimmed = line.Trim();
-            if (trimmed.StartsWith('[') && trimmed.EndsWith(']'))
+            if (TryHeader(trimmed, out var name))
             {
-                inSection = trimmed[1..^1].Trim().Equals(Section, StringComparison.OrdinalIgnoreCase);
+                inSection = name.Equals(Section, StringComparison.OrdinalIgnoreCase);
                 sawSection |= inSection;
                 continue;
             }
@@ -76,7 +76,7 @@ public static class OnionHenConfigEditor
             }
 
             var value = line[(equals + 1)..];
-            var comment = value.IndexOfAny([';', '#']);
+            var comment = FindComment(value);
             var tail = comment >= 0 ? value[comment..] : string.Empty;
             var body = (comment >= 0 ? value[..comment] : value).Trim();
             if (body.Contains('[', StringComparison.Ordinal) || body.Contains('"', StringComparison.Ordinal))
@@ -84,7 +84,13 @@ public static class OnionHenConfigEditor
                 return new AllowListEdit(AllowListStatus.UnsupportedFormat, config);
             }
 
-            var separator = body.Contains(';', StringComparison.Ordinal) ? ";" : ",";
+            // OnionHEN v1.0.0-beta2 only reads comma-separated lists, so a ';' list is neither confirmed nor rewritten.
+            if (body.Contains(';', StringComparison.Ordinal))
+            {
+                return new AllowListEdit(AllowListStatus.UnsupportedFormat, config);
+            }
+
+            var separator = ",";
             var parts = body.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (parts.Any(part => part.Equals(titleId, StringComparison.OrdinalIgnoreCase)))
             {
@@ -118,7 +124,7 @@ public static class OnionHenConfigEditor
             var raw = lines[i];
             var line = raw.TrimEnd('\r');
             var trimmed = line.Trim();
-            if (trimmed.StartsWith('[') && trimmed.EndsWith(']'))
+            if (TryHeader(trimmed, out var header))
             {
                 if (inSection)
                 {
@@ -126,7 +132,7 @@ public static class OnionHenConfigEditor
                     inSection = false;
                 }
 
-                if (trimmed[1..^1].Trim().Equals(section, StringComparison.OrdinalIgnoreCase))
+                if (header.Equals(section, StringComparison.OrdinalIgnoreCase))
                 {
                     inSection = true;
                     sectionLine = i;
@@ -166,6 +172,19 @@ public static class OnionHenConfigEditor
             insertAt--;
         }
 
+        if (insertAt == lines.Count && lines.Count > 0)
+        {
+            // The file has no trailing newline: terminate the last line in the file's style and end the new line too.
+            if (crlf && !lines[^1].EndsWith('\r'))
+            {
+                lines[^1] += "\r";
+            }
+
+            lines.Add(entry);
+            lines.Add(string.Empty);
+            return new ConfigValueEdit(ConfigValueStatus.Added, string.Join('\n', lines));
+        }
+
         lines.Insert(insertAt, entry);
         return new ConfigValueEdit(ConfigValueStatus.Added, string.Join('\n', lines));
     }
@@ -179,9 +198,9 @@ public static class OnionHenConfigEditor
         {
             var line = raw.TrimEnd('\r');
             var trimmed = line.Trim();
-            if (trimmed.StartsWith('[') && trimmed.EndsWith(']'))
+            if (TryHeader(trimmed, out var name))
             {
-                inSection = trimmed[1..^1].Trim().Equals(section, StringComparison.OrdinalIgnoreCase);
+                inSection = name.Equals(section, StringComparison.OrdinalIgnoreCase);
                 continue;
             }
 
@@ -197,6 +216,48 @@ public static class OnionHenConfigEditor
         return false;
     }
 
+    /// <summary>A section header, optionally followed by a <c>;</c> or <c>#</c> comment.</summary>
+    private static bool TryHeader(string trimmed, out string name)
+    {
+        name = string.Empty;
+        if (!trimmed.StartsWith('['))
+        {
+            return false;
+        }
+
+        var close = trimmed.IndexOf(']', StringComparison.Ordinal);
+        if (close < 0)
+        {
+            return false;
+        }
+
+        var rest = trimmed[(close + 1)..].TrimStart();
+        if (rest.Length > 0 && rest[0] is not (';' or '#'))
+        {
+            return false;
+        }
+
+        name = trimmed[1..close].Trim();
+        return true;
+    }
+
+    /// <summary>
+    /// The start of an inline comment: a <c>;</c> or <c>#</c> at the start of the value or after whitespace.
+    /// A <c>;</c> glued to a token is a list separator (<c>PPSA1;PPSA2</c>).
+    /// </summary>
+    private static int FindComment(string value)
+    {
+        for (var i = 0; i < value.Length; i++)
+        {
+            if (value[i] is ';' or '#' && (i == 0 || char.IsWhiteSpace(value[i - 1])))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
     /// <summary>The value body and any <c>;</c> or <c>#</c> tail of a <paramref name="key"/> line.</summary>
     private static bool TryKey(string line, string key, out int equals, out string body, out string tail)
     {
@@ -209,7 +270,7 @@ public static class OnionHenConfigEditor
         }
 
         var value = line[(equals + 1)..];
-        var comment = value.IndexOfAny([';', '#']);
+        var comment = FindComment(value);
         tail = comment >= 0 ? value[comment..] : string.Empty;
         body = (comment >= 0 ? value[..comment] : value).Trim();
         return true;

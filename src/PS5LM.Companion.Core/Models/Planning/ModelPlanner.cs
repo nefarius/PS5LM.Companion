@@ -79,7 +79,7 @@ public static class ModelPlanner
             : 0;
         var reserve = 0.75 + stateGib + (projectorBytes > 0 ? 0.25 : 0) + (wide ? 0.5 : 0) + ubExtra;
         var weights = (model.FileBytes + projectorBytes) / GiB;
-        var forced = string.IsNullOrEmpty(kvType) || kvType == "auto" ? null : kvType;
+        var forced = string.IsNullOrWhiteSpace(kvType) || kvType.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase) ? null : kvType.Trim().ToLowerInvariant();
 
         foreach (var ctx in Contexts)
         {
@@ -114,14 +114,18 @@ public static class ModelPlanner
             }
         }
 
-        var bare = weights + stateGib + reserve;
+        // The smallest plan the loop tried: a 4k context on the smallest (or the forced) cache type.
+        var floorType = forced ?? KvTypes[^1];
+        var floorSwaTokens = Math.Min(4096, (model.SlidingWindow + usedUbatch + 255) / 256 * 256);
+        var floorKv = ((KvBytesPerToken(model, floorType) * 4096) + (model.SlidingWindowLayers * KvBytesPerLayerToken(model, floorType) * floorSwaTokens)) / GiB;
+        var bare = weights + floorKv + stateGib + reserve;
         return new ModelPlan(
             false,
             0,
             string.Empty,
             bare,
             budgetGib,
-            $"needs {OneDecimal(bare)} GiB with a 4k context; {OneDecimal(budgetGib)} GiB is free",
+            $"needs {OneDecimal(bare)} GiB with a 4k context and its KV cache; {OneDecimal(budgetGib)} GiB is free",
             usedUbatch,
             reserve);
     }
@@ -129,13 +133,15 @@ public static class ModelPlanner
     /// <summary>Bytes of KV cache per token of context for the full-attention layers. Sliding-window layers are separate.</summary>
     public static double KvBytesPerToken(GgufModelInfo model, string type)
     {
-        var fullLayers = (long)model.KeyValueLayers - model.SlidingWindowLayers;
+        var fullLayers = Math.Max(0L, (long)model.KeyValueLayers - model.SlidingWindowLayers);
         return fullLayers * KvBytesPerLayerToken(model, type);
     }
 
     private static double KvBytesPerLayerToken(GgufModelInfo model, string type)
     {
-        var perElement = type == "f16" ? 2.0 : type == "q8_0" ? 34.0 / 32 : 18.0 / 32;
+        var perElement = type.Equals("f16", StringComparison.OrdinalIgnoreCase) ? 2.0
+            : type.Equals("q8_0", StringComparison.OrdinalIgnoreCase) ? 34.0 / 32
+            : 18.0 / 32;
         return model.KeyValueHeads * ((double)model.KeyLength + model.ValueLength) * perElement;
     }
 

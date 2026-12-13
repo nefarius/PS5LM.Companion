@@ -215,10 +215,9 @@ internal sealed class SetupHarness : IDisposable
         KstuffCount = Math.Max(KstuffCount, 1);
     }
 
-    public SetupRunner Runner(SetupOptions options) => new(
-        Manifest,
-        options,
-        new SetupServices(Manager, Artifacts, Files, Probe, Elfldr, VoidShell, new FakeUi(this), TimeProvider.System));
+    public SetupServices Services => new(Manager, Artifacts, Files, Probe, Elfldr, VoidShell, new FakeUi(this), TimeProvider.System);
+
+    public SetupRunner Runner(SetupOptions options) => new(Manifest, options, Services);
 
     public void Dispose()
     {

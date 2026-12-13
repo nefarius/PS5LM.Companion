@@ -13,6 +13,17 @@ internal static class ListenAddressGuard
 
     public static void EnsureSafe(string? urls, CompanionOptions options)
     {
+        // A token that is present but blank is a misconfiguration (an empty environment variable, say),
+        // not a request for anonymous mode: that needs the explicit opt-in.
+        if (options.AccessToken is not null && string.IsNullOrWhiteSpace(options.AccessToken))
+        {
+            throw new InvalidOperationException(
+                "Companion:AccessToken is set but empty or whitespace. Set a real secret, or remove the "
+                + "Companion:AccessToken setting entirely (and set Companion:AllowAnonymous=true to run "
+                + "without authentication on a network listener on purpose). AllowAnonymous alone does not "
+                + "override a blank token.");
+        }
+
         if (!string.IsNullOrEmpty(options.AccessToken) || options.AllowAnonymous || IsLoopbackOnly(urls))
         {
             return;
