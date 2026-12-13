@@ -438,6 +438,10 @@ public sealed class ConsoleProvisioningService : IDisposable
 
     private void Finished(JobState job, ProvisioningState outcome)
     {
+        Log(
+            outcome == ProvisioningState.Failed ? ProvisioningLogLevel.Warning : ProvisioningLogLevel.Information,
+            $"Provisioning job {job.Id} ({job.Kind}) finished with state {outcome}: {job.Title}.");
+
         lock (_gate)
         {
             job.Complete(outcome);
@@ -464,10 +468,6 @@ public sealed class ConsoleProvisioningService : IDisposable
             {
                 _jobs.Remove(old);
             }
-
-            Log(
-                outcome == ProvisioningState.Failed ? ProvisioningLogLevel.Warning : ProvisioningLogLevel.Information,
-                $"Provisioning job {job.Id} ({job.Kind}) finished with state {outcome}: {job.Title}.");
         }
 
         Raise();
@@ -825,9 +825,9 @@ public sealed class ConsoleProvisioningService : IDisposable
                 }
                 catch (Exception ex)
                 {
+                    outcome = ProvisioningState.Failed;
                     Append("The job stopped: " + ex.Message);
                     onUnexpectedError(ex, ex.Message);
-                    outcome = ProvisioningState.Failed;
                 }
                 finally
                 {
