@@ -401,8 +401,8 @@ public sealed class KstuffSafetyTests
         Assert.Contains(
             report.Lines,
             line => line.Component == "OnionHEN"
-                && line.Message.Contains("Could not verify the stored OnionHEN ELF", StringComparison.Ordinal)
-                && line.Message.Contains("does not bundle kstuff", StringComparison.Ordinal));
+                && line.Message.Contains("Could not verify the stored OnionHEN ELF over FTP", StringComparison.Ordinal)
+                && line.Message.Contains("Boot settings are not rewritten", StringComparison.Ordinal));
     }
 
     private static async Task<SetupHarness> PreparedUpdateConsoleAsync(string? onionHenVersion = null)

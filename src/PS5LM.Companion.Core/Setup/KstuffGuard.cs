@@ -82,7 +82,7 @@ public static class KstuffGuard
             }
 
             // A config key is no evidence: builds older than 0.9.0 ignore `autoload = false` and bundle their own kstuff.
-            return "OnionHEN was not launched: kstuff is already running and the stored OnionHEN build could not be verified, so it may load a second bundled kstuff. Reboot the console, then run setup again.";
+            return "OnionHEN was not launched: the stored OnionHEN build could not be verified over FTP while kstuff is running. Restore read access to the ELF or run update to replace it before loading OnionHEN.";
         }
 
         if (kstuffRunning && await BundledMayLoadAsync(services, ftpPort, cancellationToken))

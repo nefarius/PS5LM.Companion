@@ -845,13 +845,13 @@ public sealed class UpdateRunner
         var kstuff = _manifest.Payloads.FirstOrDefault(payload =>
             payload.Id.Equals(BootSettings.KstuffPayloadId, StringComparison.OrdinalIgnoreCase));
         var kstuffStored = kstuff is not null && SetupRunner.FindStored(inventory, kstuff) is not null;
-        var message = kstuffStored
-            ? "OnionHEN v1.0 or newer does not bundle kstuff. kstuff-lite is not enabled in the autoload list ahead of OnionHEN. Run update --settings (or Fix settings on the dashboard) before rebooting."
-            : "OnionHEN v1.0 or newer does not bundle kstuff. kstuff-lite is not stored. Run setup to install it before rebooting.";
-        if (unverifiedElf)
-        {
-            message = "Could not verify the stored OnionHEN ELF. If it is v1.0 or newer, " + char.ToLowerInvariant(message[0]) + message[1..];
-        }
+        var message = unverifiedElf
+            ? kstuffStored
+                ? "Could not verify the stored OnionHEN ELF over FTP. If it is v1.0 or newer, kstuff-lite must appear in the autoload list before OnionHEN. Boot settings are not rewritten while the file is unreadable; restore FTP read access or run update to replace OnionHEN, then run update --settings (or Fix settings on the dashboard) before rebooting."
+                : "Could not verify the stored OnionHEN ELF over FTP. If it is v1.0 or newer, kstuff-lite is required and is not stored. Run setup to install it before rebooting."
+            : kstuffStored
+                ? "OnionHEN v1.0 or newer does not bundle kstuff. kstuff-lite is not enabled in the autoload list ahead of OnionHEN. Run update --settings (or Fix settings on the dashboard) before rebooting."
+                : "OnionHEN v1.0 or newer does not bundle kstuff. kstuff-lite is not stored. Run setup to install it before rebooting.";
         Add("OnionHEN", SetupStatus.Warn, message);
         _settingWarnings.Add(message);
     }
