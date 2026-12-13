@@ -155,7 +155,7 @@ public sealed class KstuffSafetyTests
             CancellationToken.None);
 
         Assert.NotNull(refusal);
-        Assert.Contains("Load kstuff-lite first", refusal, StringComparison.Ordinal);
+        Assert.Contains("could not be verified over FTP", refusal, StringComparison.Ordinal);
     }
 
     [Fact]

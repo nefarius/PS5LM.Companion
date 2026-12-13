@@ -88,7 +88,7 @@ public static class KstuffGuard
                     return null;
                 }
 
-                return "OnionHEN was not launched: the stored OnionHEN build could not be verified and no kstuff is running. Load kstuff-lite first.";
+                return "OnionHEN was not launched: the stored OnionHEN build could not be verified over FTP. Restore read access so the ELF can be verified or replaced before loading OnionHEN.";
             }
 
             // A config key is not evidence about the stored ELF while it is unverified: builds older than 0.9.0
