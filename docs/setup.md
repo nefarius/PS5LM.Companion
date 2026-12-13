@@ -123,7 +123,10 @@ unless this run uploaded the pin or the stored ELF hashes to the pin (an FTP rep
 slot around a v1 file). A `local/onionhen` slot has no revision: the same hash or this-run upload follows the manifest;
 otherwise it is treated as v0.9.x so an un-updated console still gets the bundled-kstuff switch. A SHA-256 compare of the
 stored ELF needs no download. When that ELF cannot be read or verified over FTP, the model is unverified regardless of slot
-revision: bundled kstuff is left as it is, and autoload is not enabled or rewritten.
+revision: bundled kstuff is left as it is, and autoload is not enabled or rewritten. Check does not
+recommend adding kstuff-lite to the autoload list while the build stays unverified. Companion-initiated
+launch may still send OnionHEN with no kstuff running when `config.ini` is missing and the inventory slot
+names v0.9.x (with a v0.9.x manifest pin) or an older build such as `repo/onionhen@v0.0.13`.
 
 One kstuff only. OnionHEN v1.0.0-beta7 does not bundle kstuff and requires the pinned kstuff-lite to be loaded first. OnionHEN
 v0.9.0 bundles kstuff-lite 1.11, the same build this manifest pins, and loads it unless `[kstuff] autoload` is false or

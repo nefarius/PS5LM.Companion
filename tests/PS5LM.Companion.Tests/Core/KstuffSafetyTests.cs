@@ -88,6 +88,29 @@ public sealed class KstuffSafetyTests
     }
 
     [Fact]
+    public async Task The_guard_allows_unverified_legacy_bootstrap_when_config_is_missing()
+    {
+        using var harness = SetupHarness.Fresh().PinOnionHen("v0.9.0");
+        var path = BootSettings.PayloadStorageRoot + "onionhen.elf";
+        harness.Stored.Add(new ManagedPayload("repo/onionhen@v0.0.13", null, "onionhen.elf", path));
+        harness.Files.AddFile(path, [1, 2, 3]);
+        harness.Files.Unreadable.Add(path);
+        harness.Processes.Remove("kstuff.elf");
+        harness.Processes.Remove("kstuff-lite.elf");
+        harness.KstuffCount = 0;
+        harness.Ports.Add(2121);
+
+        var refusal = await KstuffGuard.RefusalAsync(
+            harness.Manifest.Payloads.Single(payload => payload.Id == BootSettings.OnionHenPayloadId),
+            harness.Manifest,
+            harness.Services,
+            2121,
+            CancellationToken.None);
+
+        Assert.Null(refusal);
+    }
+
+    [Fact]
     public async Task The_guard_allows_unverified_v090_bootstrap_when_config_is_missing()
     {
         using var harness = SetupHarness.Fresh().PinOnionHen("v0.9.0");

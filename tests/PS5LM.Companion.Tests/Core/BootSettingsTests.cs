@@ -320,6 +320,27 @@ public sealed class BootSettingsTests
     }
 
     [Fact]
+    public async Task Unverified_onionhen_does_not_flag_missing_kstuff_lite_in_autoload()
+    {
+        using var harness = await PreparedAsync("v0.9.0");
+        var onion = harness.Stored.Single(item => item.FileName == "onionhen.elf");
+        harness.Stored.Remove(onion);
+        harness.Stored.Add(onion with { Slot = "repo/onionhen@v0.9.0" });
+        harness.Files.Unreadable.Add(onion.Path!);
+        await harness.Files.DeleteAsync(ConfigPath, CancellationToken.None);
+        harness.Autoload = harness.Autoload with
+        {
+            List = harness.Autoload.List
+                .Replace("local/kstuff-lite,!8000,", string.Empty, StringComparison.Ordinal)
+                .Replace(",local/kstuff-lite,!8000", string.Empty, StringComparison.Ordinal),
+        };
+
+        var outcome = await Check(harness);
+
+        Assert.DoesNotContain(outcome.Drift, item => item.Id == "autoload-order" && item.Detail.Contains("kstuff-lite", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task An_unreadable_onionhen_elf_preserves_autoload_even_with_a_v090_slot()
     {
         using var harness = await PreparedAsync();

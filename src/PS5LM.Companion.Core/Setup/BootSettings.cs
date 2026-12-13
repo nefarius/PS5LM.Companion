@@ -450,7 +450,7 @@ public static class BootSettings
         var drift = new List<SettingDrift>();
         var lines = new List<ReportLine>();
         var includeKstuff = RecommendKstuff(resolved, ftpOpen, onionConfig, mode);
-        var forList = includeKstuff
+        var forList = includeKstuff && mode != OnionHenKstuffMode.Unverified
             ? resolved
             : resolved.Where(item => !item.Payload.Id.Equals(KstuffPayloadId, StringComparison.OrdinalIgnoreCase)).ToList();
         if (delayApi && autoload is not null)
@@ -661,6 +661,9 @@ public static class BootSettings
 
     internal static bool SlotSuggestsBundledConfigurable(string? slot) =>
         TrySlotVersion(slot, out var version) && ClassifyOnionHen(version) == OnionHenKstuffMode.BundledConfigurable;
+
+    internal static bool SlotSuggestsBundledLegacy(string? slot) =>
+        TrySlotVersion(slot, out var version) && ClassifyOnionHen(version) == OnionHenKstuffMode.BundledLegacy;
 
     private static bool ListHasPayload(string? list, string payloadId) =>
         (list ?? string.Empty)
