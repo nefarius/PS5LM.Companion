@@ -109,7 +109,7 @@ stored in `data/consoles.json` and apply without a restart. A stored console who
 | `PS5:Consoles:{id}:PollIntervalSeconds` | 3 | Status refresh interval |
 | `PS5:Consoles:{id}:DiscoveryCacheSeconds` / `LoadGraceSeconds` | 30 / 600 | How long an app installation lookup is reused; how long the status stays "loading" after a load request while port 8081 is closed |
 | `Companion:AccessToken` | none | Shared secret for the dashboard and `/api` (bearer token or login cookie) |
-| `Companion:AllowAnonymous` | false | Allow a network listener without a token (trusted networks only) |
+| `Companion:AllowAnonymous` | false | Allow a network listener without a token (trusted networks only). A blank `Companion:AccessToken` is rejected at startup, never read as anonymous |
 | `Companion:DataDirectory` | `data` | Download cache, transfer list and `consoles.json` (`/data` in the Docker image; mount a volume) |
 | `HuggingFace:Token` | none | Access token, only for gated or private repositories |
 | `HuggingFace:DefaultBudgetGib` | 11.38 | GiB assumed free when `app.log` has no GPU memory line. The fit check uses that line when the app wrote one; see [docs/downloads.md](docs/downloads.md) |
