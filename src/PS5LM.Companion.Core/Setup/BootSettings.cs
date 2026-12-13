@@ -27,6 +27,12 @@ public static class BootSettings
     public const string PayloadStorageRoot = "/data/pldmgr/payloads/";
     private const int MaxOnionHenBytes = 16 * 1024 * 1024;
 
+    /// <summary>Prior manifest pins for OnionHEN v1.x that require external kstuff. Keep when the pin moves.</summary>
+    private static readonly string[] KnownExternalOnionHenSha256 =
+    [
+        "1b9d2714729440f52a9e637f626027fa3ccfc8f3ebd56c723095ad4d6b31b922", // v1.0.0-beta2
+    ];
+
     /// <summary>Payload Manager 0.6.0 is the first release whose <c>get_config</c> reports <c>AUTOLOAD_DELAY</c>.</summary>
     public static readonly Version AutoloadDelaySince = new(0, 6, 0);
 
@@ -265,7 +271,7 @@ public static class BootSettings
     /// How the stored OnionHEN treats kstuff. A stored ELF that hashes to the pin, or an upload in this run,
     /// follows the manifest: slot metadata can lag behind an FTP replace. Otherwise a slot revision wins.
     /// A <c>local/onionhen</c> slot with no revision and a hash that does not match the pin is treated as
-    /// v0.9.x so an un-updated console still gets the bundled-kstuff switch.
+    /// v0.9.x unless the ELF hashes to a prior v1 pin still listed in <see cref="KnownExternalOnionHenSha256"/>.
     /// </summary>
     public static async Task<OnionHenKstuffMode> ResolveOnionHenKstuffModeAsync(
         SetupManifest manifest,
@@ -280,8 +286,9 @@ public static class BootSettings
             return ClassifyManifest(manifest);
         }
 
-        var hash = await HashMatchesPinAsync(manifest, onion, services, ftpPort, cancellationToken);
-        if (hash == true)
+        var storedSha = await TryReadStoredOnionHenSha256Async(manifest, onion, services, ftpPort, cancellationToken);
+        var pinSha = manifest.Payloads.FirstOrDefault(payload => payload.Id.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase))?.Sha256;
+        if (storedSha is not null && pinSha is not null && string.Equals(storedSha, pinSha, StringComparison.Ordinal))
         {
             return ClassifyManifest(manifest);
         }
@@ -291,13 +298,25 @@ public static class BootSettings
             return ClassifyOnionHen(slotVersion);
         }
 
-        if (hash is null)
+        if (storedSha is null)
         {
             return OnionHenKstuffMode.Unverified;
         }
 
-        return onion is null ? ClassifyManifest(manifest) : OnionHenKstuffMode.BundledConfigurable;
+        return ClassifyStoredOnionHen(storedSha, manifest, onion is not null);
     }
+
+    /// <summary>
+    /// Classifies a readable stored ELF that did not match the pin and has no versioned slot. Prior v1 pins stay
+    /// external-kstuff; anything else unversioned is treated as v0.9.x for the bundled-kstuff switch.
+    /// </summary>
+    internal static OnionHenKstuffMode ClassifyStoredOnionHen(string storedSha256, SetupManifest manifest, bool hasStoredOnion) =>
+        IsKnownExternalOnionHen(storedSha256)
+            ? OnionHenKstuffMode.ExternalRequired
+            : hasStoredOnion ? OnionHenKstuffMode.BundledConfigurable : ClassifyManifest(manifest);
+
+    private static bool IsKnownExternalOnionHen(string sha256) =>
+        KnownExternalOnionHenSha256.Any(known => string.Equals(known, sha256, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// How the live OnionHEN process treats kstuff. Versioned inventory slots and a this-run upload win over the
@@ -342,8 +361,8 @@ public static class BootSettings
         || item.FileName.Contains("onion", StringComparison.OrdinalIgnoreCase)
         || AutoloadListBuilder.PayloadId(item.Slot)?.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase) == true;
 
-    /// <summary>True when the stored ELF hashes to the pin, false when it differs or there is no stored ELF, null when the file could not be read (FTP closed, no usable path, read failed).</summary>
-    private static async Task<bool?> HashMatchesPinAsync(
+    /// <summary>The stored ELF SHA-256 in lowercase hex, or null when there is no stored ELF or the file could not be read.</summary>
+    private static async Task<string?> TryReadStoredOnionHenSha256Async(
         SetupManifest manifest,
         ManagedPayload? onion,
         SetupServices services,
@@ -352,7 +371,7 @@ public static class BootSettings
     {
         if (onion is null)
         {
-            return false;
+            return null;
         }
 
         if (onion.Path is not { Length: > 0 } path
@@ -363,14 +382,25 @@ public static class BootSettings
         }
 
         var remote = await services.Files.ReadBytesAsync(path, MaxOnionHenBytes, cancellationToken);
-        if (remote is null)
+        return remote is null ? null : Convert.ToHexStringLower(SHA256.HashData(remote));
+    }
+
+    /// <summary>True when the stored ELF hashes to the pin, false when it differs or there is no stored ELF, null when the file could not be read (FTP closed, no usable path, read failed).</summary>
+    private static async Task<bool?> HashMatchesPinAsync(
+        SetupManifest manifest,
+        ManagedPayload? onion,
+        SetupServices services,
+        int ftpPort,
+        CancellationToken cancellationToken)
+    {
+        var storedSha = await TryReadStoredOnionHenSha256Async(manifest, onion, services, ftpPort, cancellationToken);
+        if (storedSha is null)
         {
-            return null;
+            return onion is null ? false : null;
         }
 
-        var pin = manifest.Payloads.FirstOrDefault(payload => payload.Id.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase));
-        return pin is not null
-            && string.Equals(Convert.ToHexStringLower(SHA256.HashData(remote)), pin.Sha256, StringComparison.Ordinal);
+        var pinSha = manifest.Payloads.FirstOrDefault(payload => payload.Id.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase))?.Sha256;
+        return pinSha is not null && string.Equals(storedSha, pinSha, StringComparison.Ordinal);
     }
 
     /// <summary>Classifies a parsed OnionHEN version: v1+ requires external kstuff, v0.9.x reads the switch, older builds ignore it.</summary>

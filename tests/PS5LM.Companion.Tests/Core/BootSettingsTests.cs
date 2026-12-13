@@ -498,6 +498,33 @@ public sealed class BootSettingsTests
     }
 
     [Fact]
+    public void A_prior_v1_pin_sha_stays_external_when_the_manifest_moves()
+    {
+        var manifest = SetupManifest.LoadEmbedded();
+        const string beta2 = "1b9d2714729440f52a9e637f626027fa3ccfc8f3ebd56c723095ad4d6b31b922";
+
+        Assert.Equal(OnionHenKstuffMode.ExternalRequired, BootSettings.ClassifyStoredOnionHen(beta2, manifest, hasStoredOnion: true));
+    }
+
+    [Fact]
+    public async Task An_unversioned_stale_elf_without_a_prior_pin_sha_stays_v09()
+    {
+        using var harness = await PreparedAsync();
+        var onion = harness.Stored.Single(item => item.FileName == "onionhen.elf");
+        harness.Manifest = SetupManifest.LoadEmbedded();
+        harness.Files.AddFile(onion.Path!, "stale onionhen"u8.ToArray());
+
+        var mode = await BootSettings.ResolveOnionHenKstuffModeAsync(
+            harness.Manifest,
+            onion,
+            Services(harness),
+            2121,
+            CancellationToken.None);
+
+        Assert.Equal(OnionHenKstuffMode.BundledConfigurable, mode);
+    }
+
+    [Fact]
     public async Task A_stale_repo_slot_whose_elf_matches_the_pin_follows_the_pin()
     {
         using var harness = await PreparedAsync();

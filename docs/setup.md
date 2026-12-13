@@ -235,7 +235,9 @@ only sees that port 8888 accepts a connection.
 ## Bumping a pin
 
 1. Change `version`, `url` and `sha256` in `setup-manifest.json` (`gh release view <tag> --json assets` shows digests), and the
-   matching `files` entry when the payload ships one.
+   matching `files` entry when the payload ships one. When the pin is an OnionHEN v1.x upgrade, add the previous pin's
+   `sha256` to `KnownExternalOnionHenSha256` in `BootSettings.cs` so consoles that still store the old ELF keep kstuff-lite in
+   autoload until `update` replaces the file.
 2. Run `setup --verify-manifest`. It downloads every pinned URL and checks the hash.
 3. Refresh the recorded responses under `tests/PS5LM.Companion.Tests/Fixtures/<upstream>/<version>/` and the `SOURCE.md` in that
    folder (upstream version, date, how it was captured). The contract tests run the real clients against those files.
