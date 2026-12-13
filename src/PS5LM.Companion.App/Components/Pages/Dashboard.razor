@@ -332,6 +332,7 @@ else
 }
 
 @code {
+    private int _epoch;
     private bool _launching;
     private bool _launchingApp;
     private bool _restarting;
@@ -389,6 +390,7 @@ else
     protected override Task OnConsoleChangedAsync()
     {
         _focusedFragment = null;
+        _epoch++;
         _launching = false;
         _launchingApp = false;
         _restarting = false;
@@ -403,6 +405,7 @@ else
     private async Task RestartManagerAsync()
     {
         var console = Target;
+        var epoch = _epoch;
         if (console is null || _restarting)
         {
             return;
@@ -423,8 +426,8 @@ else
         }
         finally
         {
-            // A page that has moved to another console owns the flag now; this operation is not the one it shows.
-            if (ReferenceEquals(console, Target))
+            // Only the operation that set the flag clears it: a page that left the console (and maybe came back) owns it now.
+            if (epoch == _epoch)
             {
                 _restarting = false;
             }
@@ -434,6 +437,7 @@ else
     private async Task CloseAppAsync(AppVariantStatus app)
     {
         var console = Target;
+        var epoch = _epoch;
         if (console is null || _launchingApp)
         {
             return;
@@ -458,7 +462,7 @@ else
         }
         finally
         {
-            if (ReferenceEquals(console, Target))
+            if (epoch == _epoch)
             {
                 _launchingApp = false;
             }
@@ -468,6 +472,7 @@ else
     private async Task LaunchAppAsync(AppVariantStatus app)
     {
         var console = Target;
+        var epoch = _epoch;
         if (console is null || _launchingApp || !app.CanLaunch || app.State == AppRunState.Running)
         {
             return;
@@ -488,7 +493,7 @@ else
         }
         finally
         {
-            if (ReferenceEquals(console, Target))
+            if (epoch == _epoch)
             {
                 _launchingApp = false;
             }
@@ -533,6 +538,7 @@ else
     private async Task CheckUpdatesAsync()
     {
         var console = Target;
+        var epoch = _epoch;
         if (console?.Updates is null || _checking)
         {
             return;
@@ -545,7 +551,7 @@ else
         }
         finally
         {
-            if (ReferenceEquals(console, Target))
+            if (epoch == _epoch)
             {
                 _checking = false;
             }
@@ -555,6 +561,7 @@ else
     private async Task FixSettingsAsync()
     {
         var console = Target;
+        var epoch = _epoch;
         if (console?.Updates is null || _fixing)
         {
             return;
@@ -603,7 +610,7 @@ else
         }
         finally
         {
-            if (ReferenceEquals(console, Target))
+            if (epoch == _epoch)
             {
                 _fixing = false;
             }
@@ -613,6 +620,7 @@ else
     private async Task LaunchAsync(DependencyStatus dependency)
     {
         var console = Target;
+        var epoch = _epoch;
         if (console is null || _launching || !dependency.CanLaunch)
         {
             return;
@@ -635,7 +643,7 @@ else
         }
         finally
         {
-            if (ReferenceEquals(console, Target))
+            if (epoch == _epoch)
             {
                 _launching = false;
             }

@@ -147,7 +147,7 @@ public sealed class HybridInferencePools : IInferencePoolSource
         {
             _state.ByAlias.TryGetValue(key, out var previous);
             var names = alternateNames is null && previous is not null ? previous.Names.ToList() : InferencePoolRules.NormalizeNames(alternateNames);
-            var pool = new InferencePool(target, model.Trim(), Normalize(consoles), InferencePoolOrigin.User, names);
+            var pool = new InferencePool(target, model.Trim(), Normalize(consoles), InferencePoolOrigin.User, names) { Key = previous?.Key ?? Guid.NewGuid() };
             if (!replacing && previous is not null)
             {
                 return new PoolEditResult(PoolEditStatus.Conflict, $"A pool with alias '{key}' already exists.");
@@ -212,6 +212,13 @@ public sealed class HybridInferencePools : IInferencePoolSource
     {
         if (change.Kind == ConsoleChangeKind.Removed && change.Previous is { } removed)
         {
+            // The registry frees the id before it publishes the removal. When another console already took it, the
+            // memberships under that id are the replacement's to keep.
+            if (_consoles.Find(removed.Id) is not null)
+            {
+                return;
+            }
+
             OnConsoleRemoved(removed.Id);
             return;
         }
