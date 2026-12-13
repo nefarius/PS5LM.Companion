@@ -79,7 +79,10 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
         }
 
         var dataDirectory = configuration["Companion:DataDirectory"] ?? "data";
-        return new HttpArtifactStore(httpClients.CreateClient(ArtifactClient), Path.Combine(dataDirectory, "setup-cache"));
+        return new HttpArtifactStore(
+            httpClients.CreateClient(ArtifactClient),
+            Path.Combine(dataDirectory, "setup-cache"),
+            loggers.CreateLogger<HttpArtifactStore>());
     }
 
     private PayloadManagerRecovery? Recovery(PS5Options options, VoidShellClient? voidShell, SetupManifest? manifest, IArtifactStore? artifacts)
@@ -90,7 +93,7 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
         }
 
         return new PayloadManagerRecovery(
-            new PayloadManagerAdminClient(Client(PayloadManagerClient, options.PayloadManagerBaseAddress())),
+            new PayloadManagerAdminClient(Client(PayloadManagerClient, options.PayloadManagerBaseAddress()), loggers.CreateLogger<PayloadManagerAdminClient>()),
             new ConsoleProbe(options.Host, httpClients.CreateClient()),
             voidShell,
             new ElfldrSender(options.Host, options.ElfldrPort),
@@ -106,7 +109,7 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
         }
 
         return new SetupServices(
-            new PayloadManagerAdminClient(Client(PayloadManagerClient, options.PayloadManagerBaseAddress())),
+            new PayloadManagerAdminClient(Client(PayloadManagerClient, options.PayloadManagerBaseAddress()), loggers.CreateLogger<PayloadManagerAdminClient>()),
             artifacts,
             files,
             new ConsoleProbe(options.Host, httpClients.CreateClient()),

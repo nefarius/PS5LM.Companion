@@ -25,7 +25,7 @@ public sealed class SetupSessionFactory(IHttpClientFactory httpClients, ILoggerF
         voidShell.BaseAddress = new UriBuilder(Uri.UriSchemeHttp, options.Host, options.VoidShellPort).Uri;
         var files = new FtpFileSystem(options, loggers.CreateLogger<FtpFileSystem>());
         var services = new SetupServices(
-            new PayloadManagerAdminClient(manager),
+            new PayloadManagerAdminClient(manager, loggers.CreateLogger<PayloadManagerAdminClient>()),
             artifacts,
             files,
             new ConsoleProbe(options.Host, httpClients.CreateClient(ProbeClient)),

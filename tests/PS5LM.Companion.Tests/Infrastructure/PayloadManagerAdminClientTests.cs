@@ -229,4 +229,40 @@ public sealed class PayloadManagerAdminClientTests
         Assert.True(blank.Understood);
         Assert.True(blank.InProgress);
     }
+
+    [Fact]
+    public async Task Refused_upload_logs_warning_with_status_and_body()
+    {
+        var logger = new RecordingLogger<PayloadManagerAdminClient>();
+        var http = new HttpClient(new StubHandler(_ => Text("""{"error":"Failed to receive or save request"}""", HttpStatusCode.InternalServerError)))
+        {
+            BaseAddress = new Uri("http://ps5.test:8084/"),
+        };
+        var client = new PayloadManagerAdminClient(http, logger);
+
+        await Assert.ThrowsAsync<IOException>(() => client.UploadAsync("pldmgr_v0.6.4.elf", new MemoryStream([1, 2, 3]), CancellationToken.None));
+
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal(Microsoft.Extensions.Logging.LogLevel.Warning, entry.Level);
+        Assert.Contains("pldmgr_v0.6.4.elf", entry.Message, StringComparison.Ordinal);
+        Assert.Contains("500", entry.Message, StringComparison.Ordinal);
+        Assert.Contains("Failed to receive or save request", entry.Message, StringComparison.Ordinal);
+    }
+
+    private sealed class RecordingLogger<T> : Microsoft.Extensions.Logging.ILogger<T>
+    {
+        public List<(Microsoft.Extensions.Logging.LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            Microsoft.Extensions.Logging.LogLevel logLevel,
+            Microsoft.Extensions.Logging.EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter) =>
+            Entries.Add((logLevel, formatter(state, exception), exception));
+    }
 }

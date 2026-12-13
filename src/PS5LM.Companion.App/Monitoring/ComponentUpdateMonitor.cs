@@ -143,7 +143,12 @@ public sealed partial class ComponentUpdateMonitor(
                 updates.ClearDue();
                 try
                 {
-                    await updates.CheckAsync(loop.Token);
+                    var status = await updates.CheckAsync(loop.Token);
+                    if (status.Failure is { Length: > 0 } failure)
+                    {
+                        LogCheckReportedFailure(console.Id, failure);
+                    }
+
                     lastCheck = DateTimeOffset.UtcNow;
                 }
                 catch (OperationCanceledException) when (loop.IsCancellationRequested)
@@ -197,4 +202,7 @@ public sealed partial class ComponentUpdateMonitor(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Checking pinned versions on console {ConsoleId} failed")]
     private partial void LogCheckFailed(Exception exception, string consoleId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Pinned version check on console {ConsoleId} reported a failure: {Failure}")]
+    private partial void LogCheckReportedFailure(string consoleId, string failure);
 }

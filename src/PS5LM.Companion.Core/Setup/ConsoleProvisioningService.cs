@@ -19,6 +19,7 @@ public sealed class ConsoleProvisioningService : IDisposable
     private readonly TransferService _transfers;
     private readonly TimeProvider _time;
     private readonly Lazy<SetupManifest> _manifest;
+    private readonly Action<ProvisioningLogLevel, string, Exception?>? _log;
     private readonly Lock _gate = new();
     private readonly List<JobState> _jobs = [];
     private readonly HashSet<ConsoleRuntime> _activeConsoles = [];
@@ -31,13 +32,15 @@ public sealed class ConsoleProvisioningService : IDisposable
         ISetupSessionFactory sessions,
         TransferService transfers,
         TimeProvider time,
-        SetupManifest? manifest = null)
+        SetupManifest? manifest = null,
+        Action<ProvisioningLogLevel, string, Exception?>? log = null)
     {
         _registry = registry;
         _sessions = sessions;
         _transfers = transfers;
         _time = time;
         _manifest = new Lazy<SetupManifest>(() => manifest ?? SetupManifest.LoadEmbedded());
+        _log = log;
     }
 
     /// <summary>Replaces every wait and pause of the runners. Tests set a few milliseconds.</summary>
@@ -294,7 +297,8 @@ public sealed class ConsoleProvisioningService : IDisposable
             Register(job, [], [host]);
         }
 
-        job.Run(_shutdown.Token, token => RunSetupAsync(job, request, options, appId, consoleId, manifest, token), Finished);
+        job.Run(_shutdown.Token, token => RunSetupAsync(job, request, options, appId, consoleId, manifest, token), Finished, (ex, message) => Log(ProvisioningLogLevel.Error, $"Provisioning job {job.Id} ({job.Title}) stopped unexpectedly: {message}", ex));
+        Log(ProvisioningLogLevel.Information, $"Provisioning job {job.Id} ({job.Kind}) started: {job.Title}.");
         Raise();
         return new ProvisioningStartResult(ProvisioningStartStatus.Started, null, job.Id);
     }
@@ -392,7 +396,8 @@ public sealed class ConsoleProvisioningService : IDisposable
             Register(job, consoles, consoles.Select(console => console.Host.Trim()));
         }
 
-        job.Run(_shutdown.Token, token => RunUpdatesAsync(job, consoles, request, appId, manifest, token), Finished);
+        job.Run(_shutdown.Token, token => RunUpdatesAsync(job, consoles, request, appId, manifest, token), Finished, (ex, message) => Log(ProvisioningLogLevel.Error, $"Provisioning job {job.Id} ({job.Title}) stopped unexpectedly: {message}", ex));
+        Log(ProvisioningLogLevel.Information, $"Provisioning job {job.Id} ({job.Kind}) started: {job.Title}.");
         Raise();
         return new ProvisioningStartResult(ProvisioningStartStatus.Started, null, job.Id);
     }
@@ -461,6 +466,9 @@ public sealed class ConsoleProvisioningService : IDisposable
             }
         }
 
+        Log(
+            outcome == ProvisioningState.Failed ? ProvisioningLogLevel.Warning : ProvisioningLogLevel.Information,
+            $"Provisioning job {job.Id} ({job.Kind}) finished with state {outcome}: {job.Title}.");
         Raise();
     }
 
@@ -490,6 +498,7 @@ public sealed class ConsoleProvisioningService : IDisposable
             };
             using var session = _sessions.Create(options, new JobSetupUi(job, Raise));
             var report = await new SetupRunner(manifest, setup, session.Services).RunAsync(cancellationToken);
+            LogReportIssues(job.Id, options.Host, report.Lines);
 
             string? registered = null;
             string? registrationError = null;
@@ -505,11 +514,13 @@ public sealed class ConsoleProvisioningService : IDisposable
                     else
                     {
                         registrationError = result.Message ?? "The console could not be added.";
+                        Log(ProvisioningLogLevel.Warning, $"Provisioning job {job.Id} could not register console '{consoleId}' ({options.Host}): {registrationError}");
                     }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     registrationError = "The console could not be saved. Check the companion's data folder permissions.";
+                    Log(ProvisioningLogLevel.Error, $"Provisioning job {job.Id} failed to save registered console '{consoleId}' ({options.Host}).", ex);
                 }
             }
 
@@ -529,6 +540,7 @@ public sealed class ConsoleProvisioningService : IDisposable
         }
         catch (Exception ex) when (IsExpected(ex))
         {
+            Log(ProvisioningLogLevel.Error, $"Provisioning job {job.Id} setup failed on {options.Host}: {Describe(ex)}", ex);
             job.UpdateTarget(0, target => target with { State = ProvisioningTargetState.Done, ExitCode = 2, Message = Describe(ex) });
         }
     }
@@ -579,6 +591,7 @@ public sealed class ConsoleProvisioningService : IDisposable
                 };
                 using var session = _sessions.Create(options, new JobSetupUi(job, Raise));
                 var report = await new UpdateRunner(manifest, update, session.Services).RunAsync(cancellationToken);
+                LogReportIssues(job.Id, $"{console.Name} ({console.Host})", report.Lines);
                 job.UpdateTarget(slot, target => target with
                 {
                     State = ProvisioningTargetState.Done,
@@ -593,6 +606,7 @@ public sealed class ConsoleProvisioningService : IDisposable
             }
             catch (Exception ex) when (IsExpected(ex))
             {
+                Log(ProvisioningLogLevel.Error, $"Provisioning job {job.Id} update failed on {console.Name} ({console.Host}): {Describe(ex)}", ex);
                 job.UpdateTarget(slot, target => target with { State = ProvisioningTargetState.Done, ExitCode = 2, Message = Describe(ex) });
             }
 
@@ -613,13 +627,35 @@ public sealed class ConsoleProvisioningService : IDisposable
 
         try
         {
-            await console.Updates.CheckAsync(cancellationToken);
+            var status = await console.Updates.CheckAsync(cancellationToken);
+            if (status.Failure is { Length: > 0 } failure)
+            {
+                Log(ProvisioningLogLevel.Warning, $"Post-update check on {console.Name} ({console.Host}) reported a failure: {failure}");
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // The background monitor repeats the check.
+            Log(ProvisioningLogLevel.Warning, $"Post-update check on {console.Name} ({console.Host}) failed.", ex);
         }
     }
+
+    private void LogReportIssues(string jobId, string target, IReadOnlyList<ReportLine> lines)
+    {
+        foreach (var line in lines)
+        {
+            if (line.Status == SetupStatus.Fail)
+            {
+                Log(ProvisioningLogLevel.Error, $"Provisioning job {jobId} on {target} failed [{line.Component}]: {line.Message}");
+            }
+            else if (line.Status == SetupStatus.Warn)
+            {
+                Log(ProvisioningLogLevel.Warning, $"Provisioning job {jobId} on {target} warning [{line.Component}]: {line.Message}");
+            }
+        }
+    }
+
+    private void Log(ProvisioningLogLevel level, string message, Exception? exception = null) =>
+        _log?.Invoke(level, message, exception);
 
     private static bool IsExpected(Exception ex) =>
         ex is IOException or HttpRequestException or InvalidDataException or InvalidOperationException
@@ -765,7 +801,7 @@ public sealed class ConsoleProvisioningService : IDisposable
             }
         }
 
-        public void Run(CancellationToken shutdown, Func<CancellationToken, Task> body, Action<JobState, ProvisioningState> finished)
+        public void Run(CancellationToken shutdown, Func<CancellationToken, Task> body, Action<JobState, ProvisioningState> finished, Action<Exception, string> onUnexpectedError)
         {
             var linked = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token, shutdown);
             _ = Task.Run(async () =>
@@ -789,6 +825,7 @@ public sealed class ConsoleProvisioningService : IDisposable
                 catch (Exception ex)
                 {
                     Append("The job stopped: " + ex.Message);
+                    onUnexpectedError(ex, ex.Message);
                     outcome = ProvisioningState.Failed;
                 }
                 finally
