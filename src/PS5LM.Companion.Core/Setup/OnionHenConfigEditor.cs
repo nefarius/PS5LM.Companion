@@ -84,7 +84,7 @@ public static class OnionHenConfigEditor
                 return new AllowListEdit(AllowListStatus.UnsupportedFormat, config);
             }
 
-            // OnionHEN v1.0.0-beta2 only reads comma-separated lists, so a ';' list is neither confirmed nor rewritten.
+            // OnionHEN v1.0.0-beta7 only reads comma-separated lists, so a ';' list is neither confirmed nor rewritten.
             if (body.Contains(';', StringComparison.Ordinal))
             {
                 return new AllowListEdit(AllowListStatus.UnsupportedFormat, config);
@@ -92,6 +92,12 @@ public static class OnionHenConfigEditor
 
             var separator = ",";
             var parts = body.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            // Configuration.md documents `none` as the empty allow-list. Replacing it keeps the title id as the only entry.
+            if (parts.Length == 1 && parts[0].Equals("none", StringComparison.OrdinalIgnoreCase))
+            {
+                parts = [];
+            }
+
             if (parts.Any(part => part.Equals(titleId, StringComparison.OrdinalIgnoreCase)))
             {
                 return new AllowListEdit(AllowListStatus.AlreadyPresent, config);

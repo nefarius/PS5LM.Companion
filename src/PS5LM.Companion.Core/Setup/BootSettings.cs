@@ -27,6 +27,12 @@ public static class BootSettings
     public const string PayloadStorageRoot = "/data/pldmgr/payloads/";
     private const int MaxOnionHenBytes = 16 * 1024 * 1024;
 
+    /// <summary>Prior manifest pins for OnionHEN v1.x that require external kstuff. Keep when the pin moves.</summary>
+    private static readonly string[] KnownExternalOnionHenSha256 =
+    [
+        "1b9d2714729440f52a9e637f626027fa3ccfc8f3ebd56c723095ad4d6b31b922", // v1.0.0-beta2
+    ];
+
     /// <summary>Payload Manager 0.6.0 is the first release whose <c>get_config</c> reports <c>AUTOLOAD_DELAY</c>.</summary>
     public static readonly Version AutoloadDelaySince = new(0, 6, 0);
 
@@ -264,8 +270,8 @@ public static class BootSettings
     /// <summary>
     /// How the stored OnionHEN treats kstuff. A stored ELF that hashes to the pin, or an upload in this run,
     /// follows the manifest: slot metadata can lag behind an FTP replace. Otherwise a slot revision wins.
-    /// A <c>local/onionhen</c> slot with no revision and a hash that does not match the pin is treated as
-    /// v0.9.x so an un-updated console still gets the bundled-kstuff switch.
+    /// A readable ELF that hashes to the pin or to a prior v1 pin listed in <see cref="KnownExternalOnionHenSha256"/>
+    /// wins over a stale versioned slot. An unversioned hash that matches neither is treated as v0.9.x.
     /// </summary>
     public static async Task<OnionHenKstuffMode> ResolveOnionHenKstuffModeAsync(
         SetupManifest manifest,
@@ -280,24 +286,52 @@ public static class BootSettings
             return ClassifyManifest(manifest);
         }
 
-        var hash = await HashMatchesPinAsync(manifest, onion, services, ftpPort, cancellationToken);
-        if (hash == true)
+        var storedSha = await TryReadStoredOnionHenSha256Async(manifest, onion, services, ftpPort, cancellationToken);
+        var pinSha = manifest.Payloads.FirstOrDefault(payload => payload.Id.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase))?.Sha256;
+        return ClassifyStoredOnionHenFromSignals(storedSha, pinSha, onion?.Slot, manifest, onion is not null);
+    }
+
+    /// <summary>
+    /// Classifies the stored OnionHEN from its digest, the manifest pin and inventory slot metadata. Digest checks
+    /// run before the slot so an FTP-replaced ELF is not misread through a stale <c>repo/onionhen@v0.9.0</c> entry.
+    /// </summary>
+    internal static OnionHenKstuffMode ClassifyStoredOnionHenFromSignals(
+        string? storedSha256,
+        string? pinSha256,
+        string? slot,
+        SetupManifest manifest,
+        bool hasStoredOnion)
+    {
+        if (storedSha256 is not null && pinSha256 is not null && string.Equals(storedSha256, pinSha256, StringComparison.Ordinal))
         {
             return ClassifyManifest(manifest);
         }
 
-        if (onion is not null && TrySlotVersion(onion.Slot, out var slotVersion))
+        if (storedSha256 is not null && IsKnownExternalOnionHen(storedSha256))
         {
-            return ClassifyOnionHen(slotVersion);
+            return OnionHenKstuffMode.ExternalRequired;
         }
 
-        if (hash is null)
+        if (storedSha256 is null && hasStoredOnion)
         {
             return OnionHenKstuffMode.Unverified;
         }
 
-        return onion is null ? ClassifyManifest(manifest) : OnionHenKstuffMode.BundledConfigurable;
+        if (!string.IsNullOrEmpty(slot) && TrySlotVersion(slot, out var slotVersion))
+        {
+            return ClassifyOnionHen(slotVersion);
+        }
+
+        if (storedSha256 is null)
+        {
+            return ClassifyManifest(manifest);
+        }
+
+        return hasStoredOnion ? OnionHenKstuffMode.BundledConfigurable : ClassifyManifest(manifest);
     }
+
+    private static bool IsKnownExternalOnionHen(string sha256) =>
+        KnownExternalOnionHenSha256.Any(known => string.Equals(known, sha256, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// How the live OnionHEN process treats kstuff. Versioned inventory slots and a this-run upload win over the
@@ -342,8 +376,8 @@ public static class BootSettings
         || item.FileName.Contains("onion", StringComparison.OrdinalIgnoreCase)
         || AutoloadListBuilder.PayloadId(item.Slot)?.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase) == true;
 
-    /// <summary>True when the stored ELF hashes to the pin, false when it differs or there is no stored ELF, null when the file could not be read (FTP closed, no usable path, read failed).</summary>
-    private static async Task<bool?> HashMatchesPinAsync(
+    /// <summary>The stored ELF SHA-256 in lowercase hex, or null when there is no stored ELF or the file could not be read.</summary>
+    private static async Task<string?> TryReadStoredOnionHenSha256Async(
         SetupManifest manifest,
         ManagedPayload? onion,
         SetupServices services,
@@ -352,7 +386,7 @@ public static class BootSettings
     {
         if (onion is null)
         {
-            return false;
+            return null;
         }
 
         if (onion.Path is not { Length: > 0 } path
@@ -363,14 +397,25 @@ public static class BootSettings
         }
 
         var remote = await services.Files.ReadBytesAsync(path, MaxOnionHenBytes, cancellationToken);
-        if (remote is null)
+        return remote is null ? null : Convert.ToHexStringLower(SHA256.HashData(remote));
+    }
+
+    /// <summary>True when the stored ELF hashes to the pin, false when it differs or there is no stored ELF, null when the file could not be read (FTP closed, no usable path, read failed).</summary>
+    private static async Task<bool?> HashMatchesPinAsync(
+        SetupManifest manifest,
+        ManagedPayload? onion,
+        SetupServices services,
+        int ftpPort,
+        CancellationToken cancellationToken)
+    {
+        var storedSha = await TryReadStoredOnionHenSha256Async(manifest, onion, services, ftpPort, cancellationToken);
+        if (storedSha is null)
         {
-            return null;
+            return onion is null ? false : null;
         }
 
-        var pin = manifest.Payloads.FirstOrDefault(payload => payload.Id.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase));
-        return pin is not null
-            && string.Equals(Convert.ToHexStringLower(SHA256.HashData(remote)), pin.Sha256, StringComparison.Ordinal);
+        var pinSha = manifest.Payloads.FirstOrDefault(payload => payload.Id.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase))?.Sha256;
+        return pinSha is not null && string.Equals(storedSha, pinSha, StringComparison.Ordinal);
     }
 
     /// <summary>Classifies a parsed OnionHEN version: v1+ requires external kstuff, v0.9.x reads the switch, older builds ignore it.</summary>
@@ -405,7 +450,7 @@ public static class BootSettings
         var drift = new List<SettingDrift>();
         var lines = new List<ReportLine>();
         var includeKstuff = RecommendKstuff(resolved, ftpOpen, onionConfig, mode);
-        var forList = includeKstuff
+        var forList = includeKstuff && mode != OnionHenKstuffMode.Unverified
             ? resolved
             : resolved.Where(item => !item.Payload.Id.Equals(KstuffPayloadId, StringComparison.OrdinalIgnoreCase)).ToList();
         if (delayApi && autoload is not null)
@@ -430,6 +475,18 @@ public static class BootSettings
         }
 
         drift.AddRange(KstuffDrift(manifest, resolved, ftpOpen, onionConfig, mode, lines));
+        if (mode == OnionHenKstuffMode.Unverified
+            && delayApi
+            && autoload is { Enabled: true }
+            && ListHasPayload(autoload.List, KstuffPayloadId)
+            && ListHasPayload(autoload.List, OnionHenPayloadId))
+        {
+            lines.Add(new ReportLine(
+                "Autoload",
+                SetupStatus.Warn,
+                "kstuff-lite and OnionHEN are both enabled while the stored ELF could not be verified. Verify or replace the ELF before rebooting; boot settings were not changed."));
+        }
+
         if (drift.Count == 0 && lines.Count == 0)
         {
             lines.Add(new ReportLine("Boot settings", SetupStatus.Ok, "Boot settings match the recommendation."));
@@ -601,6 +658,12 @@ public static class BootSettings
 
         return onionConfig is not null;
     }
+
+    internal static bool SlotSuggestsBundledConfigurable(string? slot) =>
+        TrySlotVersion(slot, out var version) && ClassifyOnionHen(version) == OnionHenKstuffMode.BundledConfigurable;
+
+    internal static bool SlotSuggestsBundledLegacy(string? slot) =>
+        TrySlotVersion(slot, out var version) && ClassifyOnionHen(version) == OnionHenKstuffMode.BundledLegacy;
 
     private static bool ListHasPayload(string? list, string payloadId) =>
         (list ?? string.Empty)

@@ -320,15 +320,42 @@ public sealed class BootSettingsTests
     }
 
     [Fact]
-    public async Task An_unreadable_onionhen_elf_does_not_enable_or_rewrite_autoload()
+    public async Task Unverified_onionhen_does_not_flag_missing_kstuff_lite_in_autoload()
+    {
+        using var harness = await PreparedAsync("v0.9.0");
+        var onion = harness.Stored.Single(item => item.FileName == "onionhen.elf");
+        harness.Stored.Remove(onion);
+        harness.Stored.Add(onion with { Slot = "repo/onionhen@v0.9.0" });
+        harness.Files.Unreadable.Add(onion.Path!);
+        await harness.Files.DeleteAsync(ConfigPath, CancellationToken.None);
+        harness.Autoload = harness.Autoload with
+        {
+            List = harness.Autoload.List
+                .Replace("local/kstuff-lite,!8000,", string.Empty, StringComparison.Ordinal)
+                .Replace(",local/kstuff-lite,!8000", string.Empty, StringComparison.Ordinal),
+        };
+
+        var outcome = await Check(harness);
+
+        Assert.DoesNotContain(outcome.Drift, item => item.Id == "autoload-order" && item.Detail.Contains("kstuff-lite", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_unreadable_onionhen_elf_preserves_autoload_even_with_a_v090_slot()
     {
         using var harness = await PreparedAsync();
         var onion = harness.Stored.Single(item => item.FileName == "onionhen.elf");
+        harness.Stored.Remove(onion);
+        harness.Stored.Add(onion with { Slot = "repo/onionhen@v0.9.0" });
         harness.Files.Unreadable.Add(onion.Path!);
         await harness.Files.DeleteAsync(ConfigPath, CancellationToken.None);
-        var before = new AutoloadConfig(false, "local/mine,!1000,local/kstuff-lite", 1, true);
+        var before = new AutoloadConfig(true, "local/mine,!1000,local/kstuff-lite,!8000,local/onionhen,!25000", 1, true);
         harness.Autoload = before;
         var backup = harness.Files.Text(ConfigPath + ".bak");
+
+        var outcome = await Check(harness);
+        Assert.DoesNotContain(outcome.Drift, item => item.Id == "autoload-kstuff");
+        Assert.Contains(outcome.Lines, line => line.Message.Contains("both enabled while the stored ELF could not be verified", StringComparison.Ordinal));
 
         var lines = new List<string>();
         var decision = await BootSettings.ApplyKstuffAsync(
@@ -354,7 +381,7 @@ public sealed class BootSettingsTests
         Assert.Contains(autoload, line => line.Component == "Autoload" && line.Status == SetupStatus.Warn && line.Message.Contains("left unchanged", StringComparison.Ordinal));
         Assert.Equal(before, harness.Autoload);
         Assert.Null(harness.Files.Text(ConfigPath));
-        Assert.Null(harness.Files.Text("/data/OnionHEN/no_kstuff"));
+        Assert.True(string.IsNullOrEmpty(harness.Files.Text("/data/OnionHEN/no_kstuff")));
         Assert.Equal(backup, harness.Files.Text(ConfigPath + ".bak"));
     }
 
@@ -495,6 +522,47 @@ public sealed class BootSettingsTests
         var outcome = await Check(harness);
 
         Assert.Equal("onionhen-kstuff", Assert.Single(outcome.Drift).Id);
+    }
+
+    [Fact]
+    public void A_prior_v1_pin_sha_stays_external_when_the_manifest_moves()
+    {
+        var manifest = SetupManifest.LoadEmbedded();
+        const string beta2 = "1b9d2714729440f52a9e637f626027fa3ccfc8f3ebd56c723095ad4d6b31b922";
+
+        var pinSha = manifest.Payloads.Single(payload => payload.Id == "onionhen").Sha256;
+        Assert.Equal(
+            OnionHenKstuffMode.ExternalRequired,
+            BootSettings.ClassifyStoredOnionHenFromSignals(beta2, pinSha, "repo/onionhen@v0.9.0", manifest, hasStoredOnion: true));
+    }
+
+    [Fact]
+    public void An_unreadable_stored_elf_stays_unverified_even_with_a_v090_slot()
+    {
+        var manifest = SetupManifest.LoadEmbedded();
+        var pinSha = manifest.Payloads.Single(payload => payload.Id == "onionhen").Sha256;
+
+        Assert.Equal(
+            OnionHenKstuffMode.Unverified,
+            BootSettings.ClassifyStoredOnionHenFromSignals(null, pinSha, "repo/onionhen@v0.9.0", manifest, hasStoredOnion: true));
+    }
+
+    [Fact]
+    public async Task An_unversioned_stale_elf_without_a_prior_pin_sha_stays_v09()
+    {
+        using var harness = await PreparedAsync();
+        var onion = harness.Stored.Single(item => item.FileName == "onionhen.elf");
+        harness.Manifest = SetupManifest.LoadEmbedded();
+        harness.Files.AddFile(onion.Path!, "stale onionhen"u8.ToArray());
+
+        var mode = await BootSettings.ResolveOnionHenKstuffModeAsync(
+            harness.Manifest,
+            onion,
+            Services(harness),
+            2121,
+            CancellationToken.None);
+
+        Assert.Equal(OnionHenKstuffMode.BundledConfigurable, mode);
     }
 
     [Fact]

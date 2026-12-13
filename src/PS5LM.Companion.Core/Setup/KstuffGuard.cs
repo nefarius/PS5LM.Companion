@@ -75,14 +75,33 @@ public static class KstuffGuard
 
         if (onionMode == OnionHenKstuffMode.Unverified)
         {
-            // The stored build is unknown: without a running kstuff a v1.x build would start bare, so load kstuff-lite first.
             if (!kstuffRunning)
             {
-                return "OnionHEN was not launched: the stored OnionHEN build could not be verified and no kstuff is running. Load kstuff-lite first.";
+                var storedOnion = FindStoredOnion(manifest, inventory);
+                if (storedOnion is not null
+                    && await services.Probe.PortOpenAsync(ftpPort, cancellationToken))
+                {
+                    var configMissing = await services.Files.ReadTextAsync(BootSettings.OnionConfigPath, 4 * 1024 * 1024, cancellationToken) is null;
+                    if (configMissing && BootSettings.SlotSuggestsBundledLegacy(storedOnion.Slot))
+                    {
+                        return null;
+                    }
+
+                    if (configMissing
+                        && BootSettings.ClassifyManifest(manifest) == OnionHenKstuffMode.BundledConfigurable
+                        && BootSettings.SlotSuggestsBundledConfigurable(storedOnion.Slot))
+                    {
+                        // Payload Manager can still load the ELF when FTP cannot hash it: let a pinned v0.9.x create config.ini alone.
+                        return null;
+                    }
+                }
+
+                return "OnionHEN was not launched: the stored OnionHEN build could not be verified over FTP. Restore read access so the ELF can be verified or replaced before loading OnionHEN.";
             }
 
-            // A config key is no evidence: builds older than 0.9.0 ignore `autoload = false` and bundle their own kstuff.
-            return "OnionHEN was not launched: kstuff is already running and the stored OnionHEN build could not be verified, so it may load a second bundled kstuff. Reboot the console, then run setup again.";
+            // A config key is not evidence about the stored ELF while it is unverified: builds older than 0.9.0
+            // ignore `autoload = false` and bundle their own kstuff.
+            return "OnionHEN was not launched: the stored OnionHEN build could not be verified over FTP while kstuff is running. Restore read access so update can verify or replace the ELF before loading OnionHEN.";
         }
 
         if (kstuffRunning && await BundledMayLoadAsync(services, ftpPort, cancellationToken))
@@ -107,10 +126,15 @@ public static class KstuffGuard
             return true;
         }
 
+        return !await BundledConfirmedOffAsync(services, ftpPort, cancellationToken);
+    }
+
+    private static async Task<bool> BundledConfirmedOffAsync(SetupServices services, int ftpPort, CancellationToken cancellationToken)
+    {
         var text = await services.Files.ReadTextAsync(BootSettings.OnionConfigPath, 4 * 1024 * 1024, cancellationToken);
-        return text is null
-            || !OnionHenConfigEditor.TryGetValue(text, OnionHenConfigEditor.KstuffSection, OnionHenConfigEditor.KstuffAutoloadKey, out var value)
-            || !value.Equals("false", StringComparison.OrdinalIgnoreCase);
+        return text is not null
+            && OnionHenConfigEditor.TryGetValue(text, OnionHenConfigEditor.KstuffSection, OnionHenConfigEditor.KstuffAutoloadKey, out var value)
+            && value.Equals("false", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool Running(IReadOnlySet<string> processes, IReadOnlyList<string> names) =>

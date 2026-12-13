@@ -53,7 +53,7 @@ public sealed class KstuffSafetyTests
     [Fact]
     public async Task An_onionhen_elf_that_cannot_be_read_is_unverified_and_not_launched_without_kstuff()
     {
-        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta2");
+        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta7");
         var onion = new ManagedPayload("local/onionhen", null, "onionhen.elf", BootSettings.PayloadStorageRoot + "onionhen.elf");
         harness.Ports.Remove(2121);
 
@@ -68,7 +68,7 @@ public sealed class KstuffSafetyTests
     [Fact]
     public async Task The_guard_refuses_an_unverified_onionhen_without_a_running_kstuff()
     {
-        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta2");
+        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta7");
         harness.Stored.Add(new ManagedPayload("local/onionhen", null, "onionhen.elf", null));
         harness.Processes.Remove("kstuff.elf");
         harness.Processes.Remove("kstuff-lite.elf");
@@ -88,9 +88,103 @@ public sealed class KstuffSafetyTests
     }
 
     [Fact]
+    public async Task The_guard_allows_unverified_legacy_bootstrap_when_config_is_missing()
+    {
+        using var harness = SetupHarness.Fresh().PinOnionHen("v0.9.0");
+        var path = BootSettings.PayloadStorageRoot + "onionhen.elf";
+        harness.Stored.Add(new ManagedPayload("repo/onionhen@v0.0.13", null, "onionhen.elf", path));
+        harness.Files.AddFile(path, [1, 2, 3]);
+        harness.Files.Unreadable.Add(path);
+        harness.Processes.Remove("kstuff.elf");
+        harness.Processes.Remove("kstuff-lite.elf");
+        harness.KstuffCount = 0;
+        harness.Ports.Add(2121);
+
+        var refusal = await KstuffGuard.RefusalAsync(
+            harness.Manifest.Payloads.Single(payload => payload.Id == BootSettings.OnionHenPayloadId),
+            harness.Manifest,
+            harness.Services,
+            2121,
+            CancellationToken.None);
+
+        Assert.Null(refusal);
+    }
+
+    [Fact]
+    public async Task The_guard_allows_unverified_v090_bootstrap_when_config_is_missing()
+    {
+        using var harness = SetupHarness.Fresh().PinOnionHen("v0.9.0");
+        var path = BootSettings.PayloadStorageRoot + "onionhen.elf";
+        harness.Stored.Add(new ManagedPayload("repo/onionhen@v0.9.0", null, "onionhen.elf", path));
+        harness.Files.AddFile(path, [1, 2, 3]);
+        harness.Files.Unreadable.Add(path);
+        harness.Processes.Remove("kstuff.elf");
+        harness.Processes.Remove("kstuff-lite.elf");
+        harness.KstuffCount = 0;
+        harness.Ports.Add(2121);
+
+        var refusal = await KstuffGuard.RefusalAsync(
+            harness.Manifest.Payloads.Single(payload => payload.Id == BootSettings.OnionHenPayloadId),
+            harness.Manifest,
+            harness.Services,
+            2121,
+            CancellationToken.None);
+
+        Assert.Null(refusal);
+    }
+
+    [Fact]
+    public async Task The_guard_refuses_unverified_relaunch_when_kstuff_runs_even_with_bundled_off_in_config()
+    {
+        using var harness = SetupHarness.Fresh().PinOnionHen("v0.9.0");
+        var path = BootSettings.PayloadStorageRoot + "onionhen.elf";
+        harness.Stored.Add(new ManagedPayload("repo/onionhen@v0.9.0", null, "onionhen.elf", path));
+        harness.Files.AddFile(path, [1, 2, 3]);
+        harness.Files.Unreadable.Add(path);
+        harness.Files.AddFile("/data/OnionHEN/config.ini", "[kstuff]\nautoload = false\n");
+        harness.Processes.Add("kstuff-lite.elf");
+        harness.KstuffCount = 1;
+        harness.Ports.Add(2121);
+
+        var refusal = await KstuffGuard.RefusalAsync(
+            harness.Manifest.Payloads.Single(payload => payload.Id == BootSettings.OnionHenPayloadId),
+            harness.Manifest,
+            harness.Services,
+            2121,
+            CancellationToken.None);
+
+        Assert.NotNull(refusal);
+        Assert.Contains("could not be verified", refusal, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_guard_refuses_unverified_bootstrap_when_the_pin_is_v1_but_the_slot_is_stale()
+    {
+        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta7");
+        var path = BootSettings.PayloadStorageRoot + "onionhen.elf";
+        harness.Stored.Add(new ManagedPayload("repo/onionhen@v0.9.0", null, "onionhen.elf", path));
+        harness.Files.AddFile(path, [1, 2, 3]);
+        harness.Files.Unreadable.Add(path);
+        harness.Processes.Remove("kstuff.elf");
+        harness.Processes.Remove("kstuff-lite.elf");
+        harness.KstuffCount = 0;
+        harness.Ports.Add(2121);
+
+        var refusal = await KstuffGuard.RefusalAsync(
+            harness.Manifest.Payloads.Single(payload => payload.Id == BootSettings.OnionHenPayloadId),
+            harness.Manifest,
+            harness.Services,
+            2121,
+            CancellationToken.None);
+
+        Assert.NotNull(refusal);
+        Assert.Contains("could not be verified over FTP", refusal, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_guard_refuses_an_unverified_onionhen_while_kstuff_runs_even_when_autoload_is_false()
     {
-        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta2");
+        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta7");
         harness.Stored.Add(new ManagedPayload("local/onionhen", null, "onionhen.elf", null));
         harness.Processes.Add("kstuff-lite.elf");
         harness.KstuffCount = 1;
@@ -167,7 +261,7 @@ public sealed class KstuffSafetyTests
         using var harness = await PreparedUpdateConsoleAsync("v0.9.0");
         harness.Files.AddFile("/data/OnionHEN/config.ini", "[app_jailbreak]\nexact_title_ids = PPSA00001\n[kstuff]\nautoload=true\n");
         harness.Processes.Remove("kstuff.elf");
-        harness.PinOnionHen("v1.0.0-beta2");
+        harness.PinOnionHen("v1.0.0-beta7");
         Stale(harness, "onionhen.elf");
         Stale(harness, "kstuff-lite.elf");
 
@@ -381,6 +475,28 @@ public sealed class KstuffSafetyTests
 
         Assert.DoesNotContain("load:onionhen.elf", harness.Events);
         Assert.Contains(report.Lines, line => line.Component == "OnionHEN" && line.Message.Contains("does not bundle kstuff", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_unverified_onionhen_elf_still_warns_when_autoload_omits_kstuff_lite()
+    {
+        using var harness = await PreparedUpdateConsoleAsync();
+        var onion = harness.Stored.Single(item => item.FileName == "onionhen.elf");
+        harness.Files.Unreadable.Add(onion.Path!);
+        harness.Autoload = harness.Autoload with
+        {
+            List = harness.Autoload.List
+                .Replace("local/kstuff-lite,!8000,", string.Empty, StringComparison.Ordinal)
+                .Replace(",local/kstuff-lite,!8000", string.Empty, StringComparison.Ordinal),
+        };
+
+        var report = await Update(harness, SafetyCommand.Update).RunAsync(CancellationToken.None);
+
+        Assert.Contains(
+            report.Lines,
+            line => line.Component == "OnionHEN"
+                && line.Message.Contains("Could not verify the stored OnionHEN ELF over FTP", StringComparison.Ordinal)
+                && line.Message.Contains("Boot settings are not rewritten", StringComparison.Ordinal));
     }
 
     private static async Task<SetupHarness> PreparedUpdateConsoleAsync(string? onionHenVersion = null)
