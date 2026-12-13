@@ -242,9 +242,11 @@ internal static class CommandSupport
         return ftpPort;
     }
 
-    public static void PrintReport(IReadOnlyList<ReportLine> lines)
+    public static void PrintReport(IReadOnlyList<ReportLine> lines) => PrintReport(AnsiConsole.Console, lines);
+
+    internal static void PrintReport(IAnsiConsole console, IReadOnlyList<ReportLine> lines)
     {
-        AnsiConsole.WriteLine();
+        console.WriteLine();
         var table = new Table().Border(TableBorder.Rounded).Title("Report");
         table.AddColumn("Status");
         table.AddColumn("Component");
@@ -257,9 +259,9 @@ internal static class CommandSupport
                 SetupStatus.Warn => ("WARN", "yellow"),
                 _ => ("FAIL", "red"),
             };
-            table.AddRow($"[{style}]{tag}[/]", line.Component, line.Message);
+            table.AddRow(new Markup($"[{style}]{tag}[/]"), new Text(line.Component), new Text(line.Message));
         }
 
-        AnsiConsole.Write(table);
+        console.Write(table);
     }
 }
