@@ -9,7 +9,10 @@ internal static class HealthProbe
     {
         var urls = PreferredUrls(Environment.GetEnvironmentVariable("URLS"), Environment.GetEnvironmentVariable("ASPNETCORE_URLS"));
         var first = ResolveBaseUrl(
-            ConfiguredEndpointUrls(EnvironmentVariables()) ?? urls,
+            SelectUrls(
+                ConfiguredEndpointUrls(EnvironmentVariables()),
+                urls,
+                IsTrue(Environment.GetEnvironmentVariable("ASPNETCORE_PREFERHOSTINGURLS"))),
             PreferredHttpPorts(
                 Environment.GetEnvironmentVariable("HTTP_PORTS"),
                 Environment.GetEnvironmentVariable("DOTNET_HTTP_PORTS"),
@@ -30,6 +33,16 @@ internal static class HealthProbe
     /// <summary>The host reads <c>URLS</c> as configuration and gives it precedence over <c>ASPNETCORE_URLS</c>.</summary>
     internal static string? PreferredUrls(string? urls, string? aspNetCoreUrls) =>
         string.IsNullOrWhiteSpace(urls) ? aspNetCoreUrls : urls;
+
+    /// <summary>
+    /// Kestrel listens on its configured endpoints instead of the hosting URLs, unless <c>preferHostingUrls</c>
+    /// (<c>ASPNETCORE_PREFERHOSTINGURLS</c>) is set and hosting URLs exist.
+    /// </summary>
+    internal static string? SelectUrls(string? endpointUrls, string? hostingUrls, bool preferHostingUrls) =>
+        preferHostingUrls && !string.IsNullOrWhiteSpace(hostingUrls) ? hostingUrls : endpointUrls ?? hostingUrls;
+
+    internal static bool IsTrue(string? value) =>
+        value is not null && (value.Trim().Equals("true", StringComparison.OrdinalIgnoreCase) || value.Trim() == "1");
 
     /// <summary>
     /// Kestrel gives the unprefixed <c>HTTP_PORTS</c> priority over <c>DOTNET_HTTP_PORTS</c>, which takes priority over
@@ -64,7 +77,7 @@ internal static class HealthProbe
 
     /// <summary>
     /// The address the container's own listener answers on: the first of <c>URLS</c> (else <c>ASPNETCORE_URLS</c>), else the first of the
-    /// <c>HTTP_PORTS</c> list, else port 8080. Wildcard hosts (<c>+</c>, <c>*</c>, <c>0.0.0.0</c>, <c>[::]</c>) become <c>localhost</c>.
+    /// <c>HTTP_PORTS</c> list, else port 8080. Wildcard hosts (<c>+</c>, <c>*</c>, <c>0.0.0.0</c>, <c>[::]</c>) become <c>localhost</c>; other DNS names become <c>localhost</c> for HTTP only, so an HTTPS probe still matches its certificate.
     /// </summary>
     internal static string ResolveBaseUrl(string? urls, string? httpPorts)
     {
@@ -88,7 +101,8 @@ internal static class HealthProbe
         }
 
         // A host name other than localhost binds Kestrel to every interface, so the name itself may not resolve here.
-        if (!uri.IsLoopback && uri.HostNameType == UriHostNameType.Dns)
+        // An HTTPS probe keeps the name: the certificate is validated against it.
+        if (!uri.IsLoopback && uri.HostNameType == UriHostNameType.Dns && uri.Scheme != Uri.UriSchemeHttps)
         {
             return new UriBuilder(uri) { Host = "localhost" }.Uri.GetLeftPart(UriPartial.Authority);
         }

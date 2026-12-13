@@ -5,6 +5,8 @@ namespace PS5LM.Companion.Core.Consoles;
 /// <summary>
 /// One runtime per console. Configuration consoles are fixed; user consoles can be added, edited and removed,
 /// and are written through <see cref="IConsoleStore"/>. A stored console that repeats a configuration id is ignored.
+/// Edits are serialized and <see cref="Changed"/> is raised in commit order, outside the state lock, so a subscriber may
+/// read the registry; it must not wait on another thread that edits the registry.
 /// </summary>
 public sealed class ConsoleRegistry : IConsoleRegistry, IDisposable
 {
@@ -13,6 +15,9 @@ public sealed class ConsoleRegistry : IConsoleRegistry, IDisposable
     private readonly IConsoleStore? _store;
     private readonly Action<string>? _warn;
     private readonly Lock _gate = new();
+
+    // Held for a whole edit, so Changed is raised in commit order. Taken before _gate, never while holding it.
+    private readonly Lock _order = new();
     private State _state;
 
     public ConsoleRegistry(
@@ -84,11 +89,31 @@ public sealed class ConsoleRegistry : IConsoleRegistry, IDisposable
         }
     }
 
-    public ConsoleEditResult Add(string id, PS5Options options) => Edit(id, options, replacing: false);
+    public ConsoleEditResult Add(string id, PS5Options options)
+    {
+        lock (_order)
+        {
+            return Edit(id, options, replacing: false);
+        }
+    }
 
-    public ConsoleEditResult Update(string id, PS5Options options, string? newId = null) => Edit(id, options, replacing: true, newId);
+    public ConsoleEditResult Update(string id, PS5Options options, string? newId = null)
+    {
+        lock (_order)
+        {
+            return Edit(id, options, replacing: true, newId);
+        }
+    }
 
     public ConsoleEditResult Remove(string id)
+    {
+        lock (_order)
+        {
+            return RemoveCore(id);
+        }
+    }
+
+    private ConsoleEditResult RemoveCore(string id)
     {
         var key = id.Trim().ToLowerInvariant();
         ConsoleRuntime? removed = null;
@@ -180,6 +205,7 @@ public sealed class ConsoleRegistry : IConsoleRegistry, IDisposable
             }
 
             created = Create(target, options, ConsoleSource.User);
+            created.Predecessor = previous;
             var backup = _state;
             try
             {
@@ -201,6 +227,8 @@ public sealed class ConsoleRegistry : IConsoleRegistry, IDisposable
         }
         finally
         {
+            // Announced: subscribers hold the hand-over now, and the old runtime must not stay reachable through the new one.
+            created.Predecessor = null;
             previous?.Dispose();
         }
 

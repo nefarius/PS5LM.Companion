@@ -246,10 +246,11 @@ public sealed class InferenceRouterStateTests
         Serve(registry, "den");
         Serve(registry, "spare");
         InferenceRouter? router = null;
-        InferenceLease? replacementLease = null;
+        Task<InferenceAdmission>? replacement = null;
         var reused = false;
 
         // Subscribed before the pools and the router: the replacement is admitted before either hears of the removal.
+        // The slot is free, so the admission completes inside the handler; the test awaits it afterwards, with a timeout.
         registry.Changed += change =>
         {
             if (!reused && change.Kind == ConsoleChangeKind.Removed)
@@ -257,7 +258,7 @@ public sealed class InferenceRouterStateTests
                 reused = true;
                 Assert.True(registry.Add("den", new PS5Options { Host = "10.0.0.9" }).Succeeded);
                 Serve(registry, "den");
-                replacementLease = router!.AcquireAsync("chat", CancellationToken.None, onlyConsole: "den").GetAwaiter().GetResult().Lease;
+                replacement = router!.AcquireAsync("chat", CancellationToken.None, onlyConsole: "den");
             }
         };
         var pools = new HybridInferencePools(new InferenceOptions(), registry);
@@ -266,6 +267,8 @@ public sealed class InferenceRouterStateTests
 
         Assert.True(registry.Remove("den").Succeeded);
 
+        Assert.NotNull(replacement);
+        var replacementLease = (await replacement.WaitAsync(TimeSpan.FromSeconds(5))).Lease;
         Assert.NotNull(replacementLease);
         Assert.Equal(1, Assert.Single(router.Snapshot()).Replicas.Single(r => r.ConsoleId == "den").ActiveRequests);
         replacementLease.Release();
@@ -282,7 +285,7 @@ public sealed class InferenceRouterStateTests
         var pools = new HybridInferencePools(new InferenceOptions(), registry);
         Assert.True(pools.Add("chat", Model, ["den"]).Succeeded);
         InferenceRouter? router = null;
-        InferenceLease? destinationLease = null;
+        Task<InferenceAdmission>? destination = null;
         var admitted = false;
 
         // After the pool followed the rename but before the router heard of it, a request is admitted to the renamed console.
@@ -292,7 +295,7 @@ public sealed class InferenceRouterStateTests
             {
                 admitted = true;
                 Serve(registry, "lounge");
-                destinationLease = router!.AcquireAsync("chat", CancellationToken.None).GetAwaiter().GetResult().Lease;
+                destination = router!.AcquireAsync("chat", CancellationToken.None);
             }
         };
         router = new InferenceRouter(registry, new InferenceOptions { QueueTimeoutSeconds = 5, MaxConcurrentPerConsole = 2 }, pools, time);
@@ -300,12 +303,152 @@ public sealed class InferenceRouterStateTests
 
         Assert.True(registry.Update("den", new PS5Options { Host = "10.0.0.8" }, "lounge").Succeeded);
 
+        Assert.NotNull(destination);
+        var destinationLease = (await destination.WaitAsync(TimeSpan.FromSeconds(5))).Lease;
         Assert.NotNull(destinationLease);
         Assert.Equal(2, Assert.Single(router.Snapshot()).Replicas.Single().ActiveRequests);
         held.Release();
         Assert.Equal(1, Assert.Single(router.Snapshot()).Replicas.Single().ActiveRequests);
         destinationLease.Release();
         Assert.Equal(0, Assert.Single(router.Snapshot()).Replicas.Single().ActiveRequests);
+    }
+
+    [Fact]
+    public async Task A_renamed_console_shares_the_limit_of_its_predecessor_before_the_router_hears_of_the_rename()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 10, 29, 12, 0, 0, TimeSpan.Zero));
+        var registry = new ConsoleRegistry(new ConsolesOptions(), new FakeConnectorFactory(), time);
+        Assert.True(registry.Add("den", new PS5Options { Host = "10.0.0.8" }).Succeeded);
+        Serve(registry, "den");
+        var pools = new HybridInferencePools(new InferenceOptions(), registry);
+        Assert.True(pools.Add("chat", Model, ["den"]).Succeeded);
+        InferenceRouter? router = null;
+        Task<InferenceAdmission>? second = null;
+
+        // The renamed console is eligible here, before the router's own notice: at a limit of one the lease on "den" still counts.
+        registry.Changed += change =>
+        {
+            if (second is null && change.IsRename)
+            {
+                Serve(registry, "lounge");
+                second = router!.AcquireAsync("chat", CancellationToken.None);
+            }
+        };
+        router = new InferenceRouter(registry, new InferenceOptions { QueueTimeoutSeconds = 5, MaxConcurrentPerConsole = 1 }, pools, time);
+        var held = (await router.AcquireAsync("chat", CancellationToken.None)).Lease!;
+
+        Assert.True(registry.Update("den", new PS5Options { Host = "10.0.0.8" }, "lounge").Succeeded);
+
+        Assert.NotNull(second);
+        await Task.Delay(50);
+        Assert.False(second.IsCompleted);
+        Assert.Equal(1, Assert.Single(router.Snapshot()).Replicas.Single().ActiveRequests);
+        held.Release();
+        var admitted = (await second.WaitAsync(TimeSpan.FromSeconds(5))).Lease!;
+        Assert.Equal("lounge", admitted.Console.Id);
+        admitted.Release();
+    }
+
+    [Fact]
+    public async Task Registry_notifications_arrive_in_commit_order_even_when_edits_race()
+    {
+        var registry = new ConsoleRegistry(new ConsolesOptions(), new FakeConnectorFactory(), TimeProvider.System);
+        Assert.True(registry.Add("den", new PS5Options { Host = "10.0.0.8" }).Succeeded);
+        var seen = new List<string>();
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        registry.Changed += change =>
+        {
+            lock (seen)
+            {
+                seen.Add(change.Current!.Options.Host);
+            }
+
+            if (change.Current.Options.Host == "10.0.0.1")
+            {
+                entered.Set();
+                release.Wait(TimeSpan.FromSeconds(5));
+            }
+        };
+
+        var first = Task.Run(() => registry.Update("den", new PS5Options { Host = "10.0.0.1" }));
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+        var second = Task.Run(() => registry.Update("den", new PS5Options { Host = "10.0.0.2" }));
+        await Task.Delay(100);
+        lock (seen)
+        {
+            Assert.Equal(["10.0.0.1"], seen);
+        }
+
+        release.Set();
+        Assert.True((await first.WaitAsync(TimeSpan.FromSeconds(5))).Succeeded);
+        Assert.True((await second.WaitAsync(TimeSpan.FromSeconds(5))).Succeeded);
+        Assert.Equal(["10.0.0.1", "10.0.0.2"], seen);
+    }
+
+    [Fact]
+    public async Task A_late_removal_notice_keeps_the_conversations_of_the_console_that_took_the_id()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 10, 29, 12, 0, 0, TimeSpan.Zero));
+        var registry = new ConsoleRegistry(new ConsolesOptions(), new FakeConnectorFactory(), time);
+        Assert.True(registry.Add("den", new PS5Options { Host = "10.0.0.8" }).Succeeded);
+        Serve(registry, "den");
+        InferenceRouter? router = null;
+        Task<InferenceAdmission>? replacement = null;
+        registry.Changed += change =>
+        {
+            if (replacement is null && change.Kind == ConsoleChangeKind.Removed)
+            {
+                Assert.True(registry.Add("den", new PS5Options { Host = "10.0.0.9" }).Succeeded);
+                Serve(registry, "den");
+                replacement = router!.AcquireAsync("chat", CancellationToken.None, affinityKey: "session");
+            }
+        };
+        var pools = new HybridInferencePools(new InferenceOptions(), registry);
+        Assert.True(pools.Add("chat", Model, ["den"]).Succeeded);
+        router = new InferenceRouter(registry, new InferenceOptions { QueueTimeoutSeconds = 5 }, pools, time);
+
+        Assert.True(registry.Remove("den").Succeeded);
+
+        Assert.NotNull(replacement);
+        (await replacement.WaitAsync(TimeSpan.FromSeconds(5))).Lease!.Release();
+        var next = await router.AcquireAsync("chat", CancellationToken.None, affinityKey: "session");
+        next.Lease!.Release();
+        Assert.Equal(AffinityOutcome.Hit, next.Affinity);
+    }
+
+    [Fact]
+    public async Task A_pool_rename_keeps_the_newer_conversation_entry_recorded_under_the_new_alias()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 10, 29, 12, 0, 0, TimeSpan.Zero));
+        var registry = new ConsoleRegistry(new ConsolesOptions(), new FakeConnectorFactory(), time);
+        foreach (var id in new[] { "den", "spare" })
+        {
+            Assert.True(registry.Add(id, new PS5Options { Host = "10.0.0.8" }).Succeeded);
+            Serve(registry, id);
+        }
+
+        var original = new InferencePool("chat", Model, ["den", "spare"], InferencePoolOrigin.User);
+        var pools = new FakePools(original);
+        var router = new InferenceRouter(registry, new InferenceOptions { QueueTimeoutSeconds = 5 }, pools, time);
+        var first = await router.AcquireAsync("chat", CancellationToken.None, affinityKey: "session");
+        first.Lease!.Release();
+        var older = first.Lease.Console.Id;
+        var other = older == "den" ? "spare" : "den";
+
+        // The rename committed; before its notice, the console that served the conversation is busy and the other one takes over.
+        pools.Set(original with { Alias = "talk" });
+        var busy = (await router.AcquireAsync("talk", CancellationToken.None, onlyConsole: older)).Lease!;
+        var newer = await router.AcquireAsync("talk", CancellationToken.None, affinityKey: "session");
+        newer.Lease!.Release();
+        Assert.Equal(other, newer.Lease.Console.Id);
+        pools.RaiseAliasChanged("chat", "talk");
+        busy.Release();
+
+        var next = await router.AcquireAsync("talk", CancellationToken.None, affinityKey: "session");
+        next.Lease!.Release();
+        Assert.Equal(AffinityOutcome.Hit, next.Affinity);
+        Assert.Equal(other, next.Lease.Console.Id);
     }
 
     [Fact]

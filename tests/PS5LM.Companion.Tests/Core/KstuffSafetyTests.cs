@@ -88,7 +88,7 @@ public sealed class KstuffSafetyTests
     }
 
     [Fact]
-    public async Task The_guard_permits_an_unverified_onionhen_only_when_kstuff_runs_and_bundled_kstuff_is_confirmed_off()
+    public async Task The_guard_refuses_an_unverified_onionhen_while_kstuff_runs_even_when_autoload_is_false()
     {
         using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta2");
         harness.Stored.Add(new ManagedPayload("local/onionhen", null, "onionhen.elf", null));
@@ -104,8 +104,11 @@ public sealed class KstuffSafetyTests
         Assert.NotNull(await KstuffGuard.RefusalAsync(payload, harness.Manifest, harness.Services, 2121, CancellationToken.None));
 
         harness.Files.AddFile("/data/OnionHEN/config.ini", "[kstuff]\nautoload = false\n");
-        Assert.Null(await KstuffGuard.RefusalAsync(payload, harness.Manifest, harness.Services, 2121, CancellationToken.None));
+        var refusal = await KstuffGuard.RefusalAsync(payload, harness.Manifest, harness.Services, 2121, CancellationToken.None);
+        Assert.NotNull(refusal);
+        Assert.Contains("could not be verified", refusal, StringComparison.Ordinal);
     }
+
     [Fact]
     public async Task A_config_that_never_appears_keeps_kstuff_lite_out_of_autoload()
     {
