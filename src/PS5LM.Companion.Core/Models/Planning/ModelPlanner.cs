@@ -101,7 +101,7 @@ public static class ModelPlanner
                     continue;
                 }
 
-                var swaTokens = Math.Min(ctx, (model.SlidingWindow + usedUbatch + 255) / 256 * 256);
+                var swaTokens = SwaTokens(model.SlidingWindow, usedUbatch, ctx);
                 var kv = ((KvBytesPerToken(model, type) * ctx) + (model.SlidingWindowLayers * KvBytesPerLayerToken(model, type) * swaTokens)) / GiB;
                 var total = weights + kv + stateGib + reserve;
                 if (total <= budgetGib)
@@ -116,7 +116,7 @@ public static class ModelPlanner
 
         // The smallest plan the loop tried: a 4k context on the smallest (or the forced) cache type.
         var floorType = forced ?? KvTypes[^1];
-        var floorSwaTokens = Math.Min(4096, (model.SlidingWindow + usedUbatch + 255) / 256 * 256);
+        var floorSwaTokens = SwaTokens(model.SlidingWindow, usedUbatch, 4096);
         var floorKv = ((KvBytesPerToken(model, floorType) * 4096) + (model.SlidingWindowLayers * KvBytesPerLayerToken(model, floorType) * floorSwaTokens)) / GiB;
         var bare = weights + floorKv + stateGib + reserve;
         return new ModelPlan(
@@ -128,6 +128,13 @@ public static class ModelPlanner
             $"needs {OneDecimal(bare)} GiB with a 4k context and its KV cache; {OneDecimal(budgetGib)} GiB is free",
             usedUbatch,
             reserve);
+    }
+
+    /// <summary>Sliding-window cache tokens: window plus batch rounded up to 256, capped at the context. Widened so huge headers cannot wrap.</summary>
+    private static uint SwaTokens(uint window, uint ubatch, uint cap)
+    {
+        var rounded = (((ulong)window + ubatch + 255) / 256) * 256;
+        return (uint)Math.Min(cap, rounded);
     }
 
     /// <summary>Bytes of KV cache per token of context for the full-attention layers. Sliding-window layers are separate.</summary>

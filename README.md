@@ -316,6 +316,11 @@ Known limitations (edge cases around editing consoles and pools while requests a
   until that console exists. Removing a member console updates the pools the gateway holds, but a withheld entry is only
   rewritten by the next pool edit, and if saving the pool file fails after a console removal the stored pool still names
   the removed console until the next successful pool save. Re-save the pool in the dashboard to repair it.
+- Removing a console that was just renamed or replaced runs after the replacement already exists. A removal that arrives
+  late (a delayed or retried request) can still take the replacement's pool membership with it, and delete a pool whose
+  only member it was. Re-add the console and re-create the pool if that happens.
+- A pool sync that is running when its target console is replaced finishes against the console it started with, not the
+  replacement. The next sync of that pool uses the replacement.
 - A stored console that fails to load (a setting of the wrong type, say) stays untouched in the console file, and other consoles keep loading and saving beside it. An older build that reads the whole file at once rejects such a mixed file and loads no stored consoles, so before rolling back, fix or remove the entry the logs report as kept.
 - A rejected entry in `consoles.json` that you repair by hand while Companion is running can be overwritten by the next save from the in-memory list. Stop Companion, repair the file, then start it again.
 - If the current `consoles.json` cannot be read during a save, malformed entries that would have been retained may be dropped when the file is replaced.
@@ -384,4 +389,5 @@ Shipped NuGet packages. The dashboard About page lists the same set.
 - [Serilog.AspNetCore](https://github.com/serilog/serilog-aspnetcore) (Apache-2.0)
 - [Serilog.Sinks.Console](https://github.com/serilog/serilog-sinks-console) (Apache-2.0)
 - [Serilog.Sinks.File](https://github.com/serilog/serilog-sinks-file) (Apache-2.0)
+- [Spectre.Console](https://github.com/spectreconsole/spectre.console) (MIT, CLI reports via Spectre.Console.Cli)
 - [YARP](https://github.com/dotnet/yarp) (MIT, inference gateway forwarding)
