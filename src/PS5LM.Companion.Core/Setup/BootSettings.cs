@@ -270,8 +270,8 @@ public static class BootSettings
     /// <summary>
     /// How the stored OnionHEN treats kstuff. A stored ELF that hashes to the pin, or an upload in this run,
     /// follows the manifest: slot metadata can lag behind an FTP replace. Otherwise a slot revision wins.
-    /// A <c>local/onionhen</c> slot with no revision and a hash that does not match the pin is treated as
-    /// v0.9.x unless the ELF hashes to a prior v1 pin still listed in <see cref="KnownExternalOnionHenSha256"/>.
+    /// A readable ELF that hashes to the pin or to a prior v1 pin listed in <see cref="KnownExternalOnionHenSha256"/>
+    /// wins over a stale versioned slot. An unversioned hash that matches neither is treated as v0.9.x.
     /// </summary>
     public static async Task<OnionHenKstuffMode> ResolveOnionHenKstuffModeAsync(
         SetupManifest manifest,
@@ -288,32 +288,42 @@ public static class BootSettings
 
         var storedSha = await TryReadStoredOnionHenSha256Async(manifest, onion, services, ftpPort, cancellationToken);
         var pinSha = manifest.Payloads.FirstOrDefault(payload => payload.Id.Equals(OnionHenPayloadId, StringComparison.OrdinalIgnoreCase))?.Sha256;
-        if (storedSha is not null && pinSha is not null && string.Equals(storedSha, pinSha, StringComparison.Ordinal))
+        return ClassifyStoredOnionHenFromSignals(storedSha, pinSha, onion?.Slot, manifest, onion is not null);
+    }
+
+    /// <summary>
+    /// Classifies the stored OnionHEN from its digest, the manifest pin and inventory slot metadata. Digest checks
+    /// run before the slot so an FTP-replaced ELF is not misread through a stale <c>repo/onionhen@v0.9.0</c> entry.
+    /// </summary>
+    internal static OnionHenKstuffMode ClassifyStoredOnionHenFromSignals(
+        string? storedSha256,
+        string? pinSha256,
+        string? slot,
+        SetupManifest manifest,
+        bool hasStoredOnion)
+    {
+        if (storedSha256 is not null && pinSha256 is not null && string.Equals(storedSha256, pinSha256, StringComparison.Ordinal))
         {
             return ClassifyManifest(manifest);
         }
 
-        if (onion is not null && TrySlotVersion(onion.Slot, out var slotVersion))
+        if (storedSha256 is not null && IsKnownExternalOnionHen(storedSha256))
+        {
+            return OnionHenKstuffMode.ExternalRequired;
+        }
+
+        if (!string.IsNullOrEmpty(slot) && TrySlotVersion(slot, out var slotVersion))
         {
             return ClassifyOnionHen(slotVersion);
         }
 
-        if (storedSha is null)
+        if (storedSha256 is null)
         {
-            return OnionHenKstuffMode.Unverified;
+            return hasStoredOnion ? OnionHenKstuffMode.Unverified : ClassifyManifest(manifest);
         }
 
-        return ClassifyStoredOnionHen(storedSha, manifest, onion is not null);
+        return hasStoredOnion ? OnionHenKstuffMode.BundledConfigurable : ClassifyManifest(manifest);
     }
-
-    /// <summary>
-    /// Classifies a readable stored ELF that did not match the pin and has no versioned slot. Prior v1 pins stay
-    /// external-kstuff; anything else unversioned is treated as v0.9.x for the bundled-kstuff switch.
-    /// </summary>
-    internal static OnionHenKstuffMode ClassifyStoredOnionHen(string storedSha256, SetupManifest manifest, bool hasStoredOnion) =>
-        IsKnownExternalOnionHen(storedSha256)
-            ? OnionHenKstuffMode.ExternalRequired
-            : hasStoredOnion ? OnionHenKstuffMode.BundledConfigurable : ClassifyManifest(manifest);
 
     private static bool IsKnownExternalOnionHen(string sha256) =>
         KnownExternalOnionHenSha256.Any(known => string.Equals(known, sha256, StringComparison.OrdinalIgnoreCase));

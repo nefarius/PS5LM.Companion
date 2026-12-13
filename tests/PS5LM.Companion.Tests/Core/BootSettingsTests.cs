@@ -503,7 +503,10 @@ public sealed class BootSettingsTests
         var manifest = SetupManifest.LoadEmbedded();
         const string beta2 = "1b9d2714729440f52a9e637f626027fa3ccfc8f3ebd56c723095ad4d6b31b922";
 
-        Assert.Equal(OnionHenKstuffMode.ExternalRequired, BootSettings.ClassifyStoredOnionHen(beta2, manifest, hasStoredOnion: true));
+        var pinSha = manifest.Payloads.Single(payload => payload.Id == "onionhen").Sha256;
+        Assert.Equal(
+            OnionHenKstuffMode.ExternalRequired,
+            BootSettings.ClassifyStoredOnionHenFromSignals(beta2, pinSha, "repo/onionhen@v0.9.0", manifest, hasStoredOnion: true));
     }
 
     [Fact]
