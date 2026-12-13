@@ -18,8 +18,10 @@ internal static class ListenAddressGuard
         if (options.AccessToken is not null && string.IsNullOrWhiteSpace(options.AccessToken))
         {
             throw new InvalidOperationException(
-                "Companion:AccessToken is set but empty or whitespace. Set a real secret, remove the setting, "
-                + "or use Companion:AllowAnonymous=true to run without authentication on purpose.");
+                "Companion:AccessToken is set but empty or whitespace. Set a real secret, or remove the "
+                + "Companion:AccessToken setting entirely (and set Companion:AllowAnonymous=true to run "
+                + "without authentication on a network listener on purpose). AllowAnonymous alone does not "
+                + "override a blank token.");
         }
 
         if (!string.IsNullOrEmpty(options.AccessToken) || options.AllowAnonymous || IsLoopbackOnly(urls))
