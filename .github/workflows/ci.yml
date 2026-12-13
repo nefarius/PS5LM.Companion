@@ -74,8 +74,19 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Build image
-        run: docker build -f docker/Dockerfile --build-arg MINVERVERSIONOVERRIDE="${{ needs.build-and-test.outputs.version }}" -t ps5lm-companion:ci .
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build image (amd64)
+        run: |
+          docker buildx build -f docker/Dockerfile \
+            --platform linux/amd64 \
+            --build-arg MINVERVERSIONOVERRIDE="${{ needs.build-and-test.outputs.version }}" \
+            -t ps5lm-companion:ci \
+            --load .
 
       - name: Check image version
         run: |
@@ -87,6 +98,12 @@ jobs:
           trap 'docker rm "$id" >/dev/null' EXIT
           docker cp "$id:/app/PS5LM.Companion.App.dll" "$RUNNER_TEMP/PS5LM.Companion.App.dll"
           grep -a -F -q "$expected" "$RUNNER_TEMP/PS5LM.Companion.App.dll"
+
+      - name: Verify arm64 image build
+        run: |
+          docker buildx build -f docker/Dockerfile \
+            --platform linux/arm64 \
+            --build-arg MINVERVERSIONOVERRIDE="${{ needs.build-and-test.outputs.version }}" .
 
   publish:
     if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
@@ -130,10 +147,10 @@ jobs:
           fi
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@29187e6825dc8c4d4d07625fe8646371caa13cdc # v3.6.0
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@e4688f8503ecf5cd2d8a140040d62f72c2c2a427 # v3.11.1
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Login to Docker Hub
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
