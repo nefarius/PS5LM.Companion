@@ -93,7 +93,7 @@ Configuration (environment variables use `__` for nesting). Each console is a se
 is a stable slug (lowercase letters, digits and hyphens, at most 40 characters); it appears in API routes and keys the
 download cache, so do not rename it casually. Consoles can also be added in the dashboard under Manage consoles.
 Entries from configuration stay read-only and are marked "from configuration". Consoles added in the dashboard are
-stored in `data/consoles.json` and apply without a restart. A stored console whose id is also in configuration is ignored.
+stored in `data/consoles.json` and apply without a restart. A stored console whose id is also in configuration is ignored. A stored entry that fails validation (a host the current rules reject, say) is skipped with a warning naming it, and stays untouched in the file when other consoles are saved; fix or remove it by hand.
 
 | Key | Default | Purpose |
 |---|---|---|
@@ -109,7 +109,7 @@ stored in `data/consoles.json` and apply without a restart. A stored console who
 | `PS5:Consoles:{id}:PollIntervalSeconds` | 3 | Status refresh interval |
 | `PS5:Consoles:{id}:DiscoveryCacheSeconds` / `LoadGraceSeconds` | 30 / 600 | How long an app installation lookup is reused; how long the status stays "loading" after a load request while port 8081 is closed |
 | `Companion:AccessToken` | none | Shared secret for the dashboard and `/api` (bearer token or login cookie) |
-| `Companion:AllowAnonymous` | false | Allow a network listener without a token (trusted networks only) |
+| `Companion:AllowAnonymous` | false | Allow a network listener without a token (trusted networks only). A blank `Companion:AccessToken` is rejected at startup, never read as anonymous |
 | `Companion:DataDirectory` | `data` | Download cache, transfer list and `consoles.json` (`/data` in the Docker image; mount a volume) |
 | `HuggingFace:Token` | none | Access token, only for gated or private repositories |
 | `HuggingFace:DefaultBudgetGib` | 11.38 | GiB assumed free when `app.log` has no GPU memory line. The fit check uses that line when the app wrote one; see [docs/downloads.md](docs/downloads.md) |
