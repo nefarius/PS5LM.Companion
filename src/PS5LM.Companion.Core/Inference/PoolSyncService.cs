@@ -173,7 +173,9 @@ public sealed class PoolSyncService(IInferencePoolSource pools, IConsoleRegistry
 
     private async Task<ModelSource?> FindSourceAsync(List<(ConsoleRuntime Console, ModelFile File)> holders, CancellationToken cancellationToken)
     {
-        // The console's own history first: it records exactly what PS5LM downloaded.
+        // The console's own history first: it records exactly what PS5LM downloaded. A name that matches exactly wins
+        // over one that differs in case (a repository can carry both), and a case-only match counts only when it is unambiguous.
+        var caseOnly = new List<ModelSource>();
         foreach (var (console, file) in holders)
         {
             if (console.Status.LastInstallation?.StateRoot is not { } stateRoot)
@@ -184,15 +186,22 @@ public sealed class PoolSyncService(IInferencePoolSource pools, IConsoleRegistry
             try
             {
                 var recorded = await ModelSources.ReadAsync(console.FileSystem, stateRoot, cancellationToken);
-                if (recorded.FirstOrDefault(s => s.FileName.Equals(file.FileName, StringComparison.OrdinalIgnoreCase)) is { } source)
+                if (recorded.FirstOrDefault(s => string.Equals(s.FileName, file.FileName, StringComparison.Ordinal)) is { } source)
                 {
                     return source;
                 }
+
+                caseOnly.AddRange(recorded.Where(s => s.FileName.Equals(file.FileName, StringComparison.OrdinalIgnoreCase)));
             }
             catch (Exception ex) when (ex is ConsoleUnreachableException or IOException or TimeoutException)
             {
                 // Try the next console that has the model.
             }
+        }
+
+        if (caseOnly.Select(s => (s.Repo, s.FileName)).Distinct().Count() == 1)
+        {
+            return caseOnly[0];
         }
 
         // Then the downloads this companion made itself.
