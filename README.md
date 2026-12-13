@@ -316,7 +316,7 @@ Behaviour:
 Known limitations (edge cases around editing consoles and pools while requests are in flight):
 
 - Console and pool edits are delivered to the router in commit order, and a renamed or replaced console takes over its
-  predecessor's request count before it can be chosen. A conversation's console and pool are tracked by identity, and the
+  predecessor's request count before it can be chosen, and a console removed and added again under the same id inherits the requests still streaming from the removed one until they end. A conversation's console and pool are tracked by identity, and the
   most recent assignment wins when a pool is renamed. These guard the common races but not every interleaving of a
   console edit with a pool edit made by another operator at the same instant; the effect is at worst one request on a
   console without the conversation's prompt cache, or one over-admission that ends when its lease is released.

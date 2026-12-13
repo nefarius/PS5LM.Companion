@@ -84,6 +84,9 @@ internal sealed class ConsoleSlot
     public long LastAssigned { get; set; }
 
     public DateTimeOffset? LastReleased { get; set; }
+
+    /// <summary>True while the console was removed and its leases are still draining; a successor of the same id adopts the slot.</summary>
+    public bool Retired { get; set; }
 }
 
 /// <summary>Why one configured console is or is not serving a pool.</summary>
@@ -104,6 +107,7 @@ public sealed class InferenceRouter
     private readonly IInferencePoolSource? _pools;
     private readonly object _gate = new();
     private readonly Dictionary<ConsoleRuntime, ConsoleSlot> _slots = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<string, ConsoleSlot> _retired = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Affinity> _affinity = new(StringComparer.Ordinal);
     private readonly TimeProvider _time;
     private readonly LinkedList<Waiter> _waiters = new();
@@ -265,6 +269,15 @@ public sealed class InferenceRouter
 
             slot.Active = Math.Max(0, slot.Active - 1);
             slot.LastReleased = _time.GetUtcNow();
+            if (slot.Retired && slot.Active == 0)
+            {
+                slot.Retired = false;
+                foreach (var id in _retired.Where(pair => ReferenceEquals(pair.Value, slot)).Select(pair => pair.Key).ToList())
+                {
+                    _retired.Remove(id);
+                }
+            }
+
             Dispatch();
         }
     }
@@ -401,6 +414,15 @@ public sealed class InferenceRouter
             return slot;
         }
 
+        // A console removed and added again under the same id inherits the requests still streaming from its
+        // predecessor, so the per-console limit holds across the removal.
+        if (_retired.Remove(console.Id, out slot))
+        {
+            slot.Retired = false;
+            _slots[console] = slot;
+            return slot;
+        }
+
         return null;
     }
 
@@ -483,7 +505,23 @@ public sealed class InferenceRouter
             lock (_gate)
             {
                 // Only the removed runtime's accounting goes: a replacement that reused the id has a slot of its own.
-                _slots.Remove(removed);
+                if (_slots.Remove(removed, out var retiring) && retiring.Active > 0)
+                {
+                    // Requests are still streaming from the removed console. If the same id already has a successor
+                    // with its own slot, count them there; otherwise hold the slot until a successor appears or it drains.
+                    if (_registry.Find(removed.Id) is { } successor && !ReferenceEquals(successor, removed) && _slots.TryGetValue(successor, out var live))
+                    {
+                        live.Active += retiring.Active;
+                        live.LastAssigned = Math.Max(live.LastAssigned, retiring.LastAssigned);
+                        retiring.MergedInto = live;
+                    }
+                    else
+                    {
+                        retiring.Retired = true;
+                        _retired[removed.Id] = retiring;
+                    }
+                }
+
                 foreach (var key in _affinity.Where(pair => ReferenceEquals(pair.Value.Runtime, removed)).Select(pair => pair.Key).ToList())
                 {
                     _affinity.Remove(key);
