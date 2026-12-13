@@ -169,8 +169,24 @@ public sealed partial class JsonConsoleStore(string path, ILogger<JsonConsoleSto
         return kept;
     }
 
-    private static string? RawId(JsonNode node) =>
-        node is JsonObject obj && obj["id"] is JsonValue value && value.TryGetValue<string>(out var id) ? id : null;
+    /// <summary>
+    /// The string <c>id</c> of a raw entry, matched case-insensitively like the serializer does. With several spellings
+    /// (<c>id</c>, <c>Id</c>) an exact <c>id</c> wins, else the first one that holds a string.
+    /// </summary>
+    private static string? RawId(JsonNode node)
+    {
+        if (node is not JsonObject obj)
+        {
+            return null;
+        }
+
+        string? Read(KeyValuePair<string, JsonNode?> property) =>
+            property.Value is JsonValue value && value.TryGetValue<string>(out var id) ? id : null;
+
+        var matches = obj.Where(property => property.Key.Equals("id", StringComparison.OrdinalIgnoreCase)).ToList();
+        return matches.Where(property => property.Key == "id").Select(Read).FirstOrDefault(id => id is not null)
+               ?? matches.Select(Read).FirstOrDefault(id => id is not null);
+    }
 
     /// <summary>Moves a corrupt file aside. A failure here still leaves <see cref="Load"/> with an empty list.</summary>
     private void TryPreserveUnreadable()
