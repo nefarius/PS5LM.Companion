@@ -205,23 +205,35 @@ public sealed class PoolSyncService(IInferencePoolSource pools, IConsoleRegistry
         }
 
         // Then the downloads this companion made itself.
+        var history = transfers.Snapshot();
         foreach (var (_, file) in holders)
         {
-            // The newest finished download of this file, and only one of the same size: an older revision under the same name would not be identical.
-            var done = transfers.Snapshot()
-                .Where(t => t.State == TransferState.Completed
-                    && t.SourceKind == TransferSourceKind.Hub
-                    && t.FileName.Equals(file.FileName, StringComparison.OrdinalIgnoreCase)
-                    && (file.SizeBytes <= 0 || t.SizeBytes <= 0 || t.SizeBytes == file.SizeBytes))
-                .OrderByDescending(t => t.UpdatedAt)
-                .FirstOrDefault();
-            if (done is not null)
+            if (SourceFromTransfers(history, file) is { } done)
             {
-                return new ModelSource(done.Repo, done.FileName, done.Sha256, done.SizeBytes);
+                return done;
             }
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The newest finished hub download of <paramref name="file"/>, and only one of the same size: an older revision under
+    /// the same name would not be identical. An exact file name wins over one that differs in case (another repository can
+    /// carry it); a case-only match counts only when every such download names the same repository and file.
+    /// </summary>
+    internal static ModelSource? SourceFromTransfers(IEnumerable<Transfer> transfers, ModelFile file)
+    {
+        var candidates = transfers
+            .Where(t => t.State == TransferState.Completed
+                && t.SourceKind == TransferSourceKind.Hub
+                && t.FileName.Equals(file.FileName, StringComparison.OrdinalIgnoreCase)
+                && (file.SizeBytes <= 0 || t.SizeBytes <= 0 || t.SizeBytes == file.SizeBytes))
+            .OrderByDescending(t => t.UpdatedAt)
+            .ToList();
+        var done = candidates.FirstOrDefault(t => string.Equals(t.FileName, file.FileName, StringComparison.Ordinal))
+            ?? (candidates.Select(t => (t.Repo, t.FileName)).Distinct().Count() == 1 ? candidates[0] : null);
+        return done is null ? null : new ModelSource(done.Repo, done.FileName, done.Sha256, done.SizeBytes);
     }
 
     private async Task<PoolSyncEntry> QueueAsync(ConsoleRuntime runtime, ModelSource source, string configuredModel, CancellationToken cancellationToken)

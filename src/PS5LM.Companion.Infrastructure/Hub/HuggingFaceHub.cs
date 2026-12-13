@@ -147,7 +147,9 @@ public sealed class HuggingFaceHub(IHuggingFaceApi api, IHttpClientFactory httpC
 
     /// <summary>
     /// Requests the whole file again. The answer must be the full body: a <c>206</c> that starts anywhere but at zero
-    /// would be written over the truncated file as if it were the beginning.
+    /// would be written over the truncated file as if it were the beginning, and a bodyless success such as <c>204</c>
+    /// would truncate it to an empty file. Only <c>200</c> or a <c>206</c> from zero is accepted; an error status is
+    /// returned for the caller to raise.
     /// </summary>
     private async Task<HttpResponseMessage> RestartAsync(HttpClient http, string repo, string fileName, CancellationToken cancellationToken)
     {
@@ -156,6 +158,13 @@ public sealed class HuggingFaceHub(IHuggingFaceApi api, IHttpClientFactory httpC
         {
             response.Dispose();
             throw new IOException("The model hub answered a request for the whole file with a partial body that does not start at its beginning.");
+        }
+
+        if (response.IsSuccessStatusCode && response.StatusCode is not (HttpStatusCode.OK or HttpStatusCode.PartialContent))
+        {
+            var status = (int)response.StatusCode;
+            response.Dispose();
+            throw new IOException($"The model hub answered a request for the whole file with status {status} instead of its content.");
         }
 
         return response;

@@ -180,7 +180,8 @@ public static class BootSettings
     /// no OnionHEN is stored, or the stored OnionHEN is older than 0.9.0 and the key does not apply.
     /// <see cref="KstuffAutoload.Exclude"/> when a stored OnionHEN can load bundled kstuff and <c>config.ini</c> is absent.
     /// <see cref="KstuffAutoload.Leave"/> when FTP is not answering, so a list that already names kstuff-lite is kept.
-    /// <see cref="KstuffAutoload.Preserve"/> when the stored ELF could not be read, so autoload is not written at all.
+    /// <see cref="KstuffAutoload.Preserve"/> when the stored ELF could not be read (unverified build): neither
+    /// <c>config.ini</c> nor the autoload list is touched, whatever <c>config.ini</c> says.
     /// </summary>
     public static async Task<KstuffAutoload> ApplyKstuffAsync(
         SetupManifest manifest,
@@ -217,40 +218,27 @@ public static class BootSettings
             return KstuffAutoload.Include;
         }
 
-        string? unverifiedText = null;
         if (mode == OnionHenKstuffMode.Unverified)
         {
-            // A readable config.ini means a build that creates one: fall through and switch bundled kstuff off.
-            // That is harmless for a v1 build (the key is ignored) and removes the double-kstuff panic risk
-            // for a v0.9.x build while kstuff-lite stays in autoload. Read once and reuse the text below.
-            if (await services.Probe.PortOpenAsync(ftpPort, cancellationToken))
-            {
-                unverifiedText = await services.Files.ReadTextAsync(OnionConfigPath, MaxTextBytes, cancellationToken);
-            }
-
-            if (unverifiedText is null)
-            {
-                report(
-                    "OnionHEN kstuff",
-                    SetupStatus.Warn,
-                    "Could not read the stored OnionHEN ELF, so its kstuff model is unverified, and config.ini could not be read. Autoload was not rewritten; verify the stored build before rebooting.");
-                return KstuffAutoload.Preserve;
-            }
-
+            // A readable config.ini is not evidence about the stored ELF: a v1 build needs the external kstuff-lite,
+            // and a config left by another installation says nothing about this build. Switching bundled kstuff off
+            // before Payload Manager commits the external list could leave the console with no kstuff at all.
+            // Edit neither the switch nor the list until the build is verified.
             report(
                 "OnionHEN kstuff",
                 SetupStatus.Warn,
-                "The stored OnionHEN build could not be verified; bundled kstuff is switched off in config.ini to avoid loading kstuff twice.");
+                "Could not read the stored OnionHEN ELF, so its kstuff model is unverified. config.ini and the autoload list were left unchanged; verify the stored build before rebooting.");
+            return KstuffAutoload.Preserve;
         }
 
-        if (unverifiedText is null && !await services.Probe.PortOpenAsync(ftpPort, cancellationToken))
+        if (!await services.Probe.PortOpenAsync(ftpPort, cancellationToken))
         {
             report("OnionHEN kstuff", SetupStatus.Warn, $"ftpsrv is not answering, so {OnionConfigPath} was not checked. Bundled kstuff is not confirmed off.");
             return KstuffAutoload.Leave;
         }
 
         services.Ui.Info("Checking OnionHEN's bundled kstuff.");
-        var text = unverifiedText ?? await services.Files.ReadTextAsync(OnionConfigPath, MaxTextBytes, cancellationToken);
+        var text = await services.Files.ReadTextAsync(OnionConfigPath, MaxTextBytes, cancellationToken);
         if (text is null)
         {
             report("OnionHEN kstuff", SetupStatus.Warn, $"{OnionConfigPath} does not exist yet, so bundled kstuff is not confirmed off. Boot settings stay pending until OnionHEN has created the file.");
