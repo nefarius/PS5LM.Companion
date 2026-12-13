@@ -207,6 +207,27 @@ public sealed class ConsoleProvisioningServiceTests
     }
 
     [Fact]
+    public void Reservation_blocks_jobs_until_released()
+    {
+        using var f = new Fixture(new ConsolesOptions
+        {
+            Consoles = { ["den"] = new PS5Options { Host = "ps5.test" } },
+        });
+
+        var reservation = f.Service.TryReserve("den");
+
+        Assert.NotNull(reservation);
+        Assert.True(f.Service.HasActiveFor("den"));
+        Assert.Null(f.Service.TryReserve("den"));
+        Assert.Equal(ProvisioningStartStatus.Conflict, f.Service.StartUpdate("den", new ConsoleUpdateRequest { CheckOnly = true }).Status);
+
+        reservation.Dispose();
+
+        Assert.False(f.Service.HasActiveFor("den"));
+        Assert.Equal(ProvisioningStartStatus.Started, f.Service.StartUpdate("den", new ConsoleUpdateRequest { CheckOnly = true }).Status);
+    }
+
+    [Fact]
     public void Cancel_of_an_unknown_job_is_false()
     {
         using var f = new Fixture();

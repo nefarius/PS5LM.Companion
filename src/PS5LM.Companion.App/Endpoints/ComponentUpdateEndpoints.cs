@@ -78,7 +78,8 @@ public sealed class ApplyBootSettingsEndpoint(IConsoleRegistry registry, Transfe
             return;
         }
 
-        if (provisioning.HasActiveFor(console.Id))
+        using var reservation = provisioning.TryReserve(console.Id);
+        if (reservation is null)
         {
             await Send.ResultAsync(ApiResults.Error("A setup or update is running on this console. Wait for it to finish before changing boot settings.", StatusCodes.Status409Conflict));
             return;

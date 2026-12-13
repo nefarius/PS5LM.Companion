@@ -634,7 +634,8 @@ else
                 return;
             }
 
-            if (Provisioning.HasActiveFor(console.Id))
+            using var reservation = Provisioning.TryReserve(console.Id);
+            if (reservation is null)
             {
                 Snackbar.Add("A setup or update is running on this console.", Severity.Warning);
                 return;

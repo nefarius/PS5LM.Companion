@@ -117,6 +117,59 @@ public sealed class ConsoleProvisioningService : IDisposable
         }
     }
 
+    /// <summary>
+    /// Holds a console for a short write of its own (boot settings) so no job is admitted for it meanwhile.
+    /// Null while a job or another reservation owns the console. Dispose to release.
+    /// </summary>
+    public IDisposable? TryReserve(string consoleId)
+    {
+        lock (_gate)
+        {
+            var console = _registry.Find(consoleId);
+            if (_disposed || console is null || HasActiveFor(consoleId))
+            {
+                return null;
+            }
+
+            var host = console.Host.Trim();
+            _activeConsoles.Add(console);
+            _activeHosts[host] = _activeHosts.GetValueOrDefault(host) + 1;
+            return new Reservation(this, console, host);
+        }
+    }
+
+    private void Release(ConsoleRuntime console, string host)
+    {
+        lock (_gate)
+        {
+            _activeConsoles.Remove(console);
+            var left = _activeHosts.GetValueOrDefault(host) - 1;
+            if (left <= 0)
+            {
+                _activeHosts.Remove(host);
+            }
+            else
+            {
+                _activeHosts[host] = left;
+            }
+        }
+
+        Raise();
+    }
+
+    private sealed class Reservation(ConsoleProvisioningService owner, ConsoleRuntime console, string host) : IDisposable
+    {
+        private int _released;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) == 0)
+            {
+                owner.Release(console, host);
+            }
+        }
+    }
+
     public bool HasActiveForHost(string host)
     {
         lock (_gate)
