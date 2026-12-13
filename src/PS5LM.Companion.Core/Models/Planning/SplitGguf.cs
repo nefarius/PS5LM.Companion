@@ -46,9 +46,8 @@ internal static partial class SplitGguf
             return new SplitWeight(file.SizeBytes, true);
         }
 
-        long sum = 0;
         var found = false;
-        var parts = new HashSet<int>();
+        var parts = new Dictionary<int, long>();
         foreach (var other in files)
         {
             if (!TryParse(other.Name, out var otherPrefix, out var otherPart, out var otherCount)
@@ -59,14 +58,12 @@ internal static partial class SplitGguf
             }
 
             found = true;
-            if (parts.Add(otherPart))
-            {
-                sum += other.SizeBytes;
-            }
+            // Duplicate part numbers keep the largest listed size, the conservative choice for fit checks.
+            parts[otherPart] = parts.TryGetValue(otherPart, out var known) ? Math.Max(known, other.SizeBytes) : other.SizeBytes;
         }
 
         // The only way to see this many distinct part numbers in 1..count is to have every declared part.
-        return found ? new SplitWeight(sum, parts.Count == count) : new SplitWeight(file.SizeBytes, false);
+        return found ? new SplitWeight(parts.Values.Sum(), parts.Count == count) : new SplitWeight(file.SizeBytes, false);
     }
 
     [GeneratedRegex(@"^(?<prefix>.+)-(?<part>\d+)-of-(?<count>\d+)\.gguf$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
