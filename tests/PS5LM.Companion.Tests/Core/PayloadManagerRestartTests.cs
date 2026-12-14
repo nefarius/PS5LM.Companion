@@ -94,7 +94,7 @@ public sealed class PayloadManagerRestartTests
 
         public Task<IReadOnlyList<ManagedPayload>> ListPayloadsAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
 
-        public Task UploadAsync(string fileName, Stream content, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task UploadAsync(string fileName, Stream content, bool replace, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<PayloadLaunchResult> LoadAsync(string target, CancellationToken cancellationToken) => throw new NotSupportedException();
 

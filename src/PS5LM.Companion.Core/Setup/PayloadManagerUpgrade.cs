@@ -89,7 +89,7 @@ internal sealed class PayloadManagerUpgrade(
         if (running < SlotStorageSince)
         {
             await using var httpStream = File.OpenRead(localPath);
-            await services.Manager.UploadAsync(wanted.FileName, httpStream, cancellationToken);
+            await services.Manager.UploadAsync(wanted.FileName, httpStream, replace: true, cancellationToken);
             return true;
         }
 
@@ -133,18 +133,27 @@ internal sealed class PayloadManagerUpgrade(
             return false;
         }
 
-        info("elfldr is not listening; storing and launching it first");
-        var path = await services.Artifacts.FetchAsync(elfldr.Url, elfldr.Sha256, cancellationToken);
-        await using (var file = File.OpenRead(path))
-        {
-            await services.Manager.UploadAsync(elfldr.UploadName, file, cancellationToken);
-        }
-
         var stored = (await services.Manager.ListPayloadsAsync(cancellationToken))
             .FirstOrDefault(p => p.FileName.Equals(elfldr.UploadName, StringComparison.OrdinalIgnoreCase));
         if (stored is null)
         {
-            return false;
+            info("elfldr is not listening; storing and launching it first");
+            var path = await services.Artifacts.FetchAsync(elfldr.Url, elfldr.Sha256, cancellationToken);
+            await using (var file = File.OpenRead(path))
+            {
+                await services.Manager.UploadAsync(elfldr.UploadName, file, replace: false, cancellationToken);
+            }
+
+            stored = (await services.Manager.ListPayloadsAsync(cancellationToken))
+                .FirstOrDefault(p => p.FileName.Equals(elfldr.UploadName, StringComparison.OrdinalIgnoreCase));
+            if (stored is null)
+            {
+                return false;
+            }
+        }
+        else
+        {
+            info("elfldr is not listening; launching the stored copy first");
         }
 
         var launch = await services.Manager.LoadAsync(stored.LaunchTarget, cancellationToken);

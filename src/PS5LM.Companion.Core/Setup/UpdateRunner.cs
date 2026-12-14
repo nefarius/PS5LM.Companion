@@ -185,6 +185,14 @@ public sealed class UpdateRunner
 
                 if (_managerLost)
                 {
+                    foreach (var pending in uploaded)
+                    {
+                        Add(
+                            pending.Name,
+                            SetupStatus.Warn,
+                            $"Uploaded {pending.Version}, but Payload Manager stopped answering before it could be launched or verified.");
+                    }
+
                     return;
                 }
 
@@ -218,7 +226,7 @@ public sealed class UpdateRunner
             try
             {
                 await using var file = File.OpenRead(local);
-                await _services.Manager.UploadAsync(payload.UploadName, file, cancellationToken);
+                await _services.Manager.UploadAsync(payload.UploadName, file, replace: true, cancellationToken);
             }
             catch (IOException ex)
             {
@@ -718,7 +726,7 @@ public sealed class UpdateRunner
             try
             {
                 await using var file = File.OpenRead(local);
-                await _services.Manager.UploadAsync(payload.UploadName, file, cancellationToken);
+                await _services.Manager.UploadAsync(payload.UploadName, file, replace: true, cancellationToken);
             }
             catch (IOException ex) when (ftpAnswers && !string.IsNullOrEmpty(stored.Path) && IsPayloadStoragePath(stored.Path))
             {

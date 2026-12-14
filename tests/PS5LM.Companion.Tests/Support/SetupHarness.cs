@@ -127,6 +127,8 @@ internal sealed class SetupHarness : IDisposable
 
     public HashSet<string> LoadFails { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    public List<(string FileName, bool Replace)> UploadReplaceModes { get; } = [];
+
     /// <summary>Upload names Payload Manager refuses, as it does for a payload file that is in use.</summary>
     public HashSet<string> UploadFails { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -381,11 +383,16 @@ internal sealed class SetupHarness : IDisposable
         public Task<IReadOnlyList<ManagedPayload>> ListPayloadsAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<ManagedPayload>>(owner.Stored.ToList());
 
-        public async Task UploadAsync(string fileName, Stream content, CancellationToken cancellationToken)
+        public Task UploadAsync(string fileName, Stream content, CancellationToken cancellationToken) =>
+            UploadAsync(fileName, content, replace: false, cancellationToken);
+
+        public async Task UploadAsync(string fileName, Stream content, bool replace, CancellationToken cancellationToken)
         {
-            // Payload Manager 0.6.x rejects pldmgr* names over HTTP /manage:upload (payload_mgr_import_to_storage_mode).
+            // Payload Manager 0.6.x rejects pldmgr* names over HTTP /manage:upload (payload_mgr_import_to_storage_mode)
+            // and rejects existing slots unless mode=replace is sent.
             if (owner.UploadFails.Contains(fileName)
-                || (!owner.LegacyList && fileName.StartsWith("pldmgr", StringComparison.OrdinalIgnoreCase)))
+                || (!owner.LegacyList && fileName.StartsWith("pldmgr", StringComparison.OrdinalIgnoreCase))
+                || (!owner.LegacyList && !replace && owner.Stored.Any(p => p.FileName.Equals(fileName, StringComparison.OrdinalIgnoreCase))))
             {
                 throw new IOException($"Payload Manager refused the upload of {fileName} (500).");
             }
@@ -393,6 +400,7 @@ internal sealed class SetupHarness : IDisposable
             using var buffer = new MemoryStream();
             await content.CopyToAsync(buffer, cancellationToken);
             owner.Events.Add("upload:" + fileName);
+            owner.UploadReplaceModes.Add((fileName, replace));
             if (owner.UploadDropped.Contains(fileName))
             {
                 return;

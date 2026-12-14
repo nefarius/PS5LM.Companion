@@ -290,7 +290,7 @@ public sealed class SetupRunner(SetupManifest manifest, SetupOptions options, Se
             Ui.Info($"Uploading {payload.Name} {payload.Version}");
             var path = await services.Artifacts.FetchAsync(payload.Url, payload.Sha256, cancellationToken);
             await using var file = File.OpenRead(path);
-            await services.Manager.UploadAsync(payload.UploadName, file, cancellationToken);
+            await services.Manager.UploadAsync(payload.UploadName, file, replace: options.Force, cancellationToken);
         }
 
         if (missing.Count > 0)

@@ -1237,4 +1237,30 @@ public sealed class UpdateRunnerTests
         Assert.Equal(2, blips);
         Assert.Contains(report.Lines, line => line.Component == "ftpsrv" && line.Status == SetupStatus.Ok && line.Message.Contains("handed over", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task Manager_loss_during_ftpsrv_recovery_warns_about_earlier_uploaded_payloads()
+    {
+        using var harness = await PreparedAsync();
+        harness.Ports.Remove(9021);
+        // First payload (elfldr) is stale and gets uploaded; a later payload is unreadable over FTP, triggering
+        // ftpsrv recovery whose handoff loses Payload Manager.
+        Stale(harness, "elfldr.elf");
+        var onionPath = harness.Stored.Single(s => s.FileName == "onionhen.elf").Path!;
+        harness.Files.Unreadable.Add(onionPath);
+        harness.Pids[42] = "ftpsrv.elf";
+        harness.PidPayloads[42] = "ftpsrv.elf";
+        harness.OnGetProcessIds = _ =>
+            Task.FromResult<IReadOnlyDictionary<int, string>?>(
+                harness.Events.Contains("load:ftpsrv.elf")
+                    ? null
+                    : harness.Pids.ToDictionary(p => p.Key, p => p.Value));
+
+        var report = await Runner(harness).RunAsync(CancellationToken.None);
+
+        Assert.Equal(2, report.ExitCode);
+        Assert.Contains("upload:elfldr.elf", harness.Events);
+        Assert.Contains(report.Lines, line => line.Component == "elfldr" && line.Status == SetupStatus.Warn && line.Message.Contains("stopped answering", StringComparison.Ordinal));
+        Assert.Contains(report.Lines, line => line.Component == "ftpsrv" && line.Status == SetupStatus.Fail && line.Message.Contains("stopped answering", StringComparison.Ordinal));
+    }
 }
