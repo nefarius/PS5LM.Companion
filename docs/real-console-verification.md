@@ -1,8 +1,58 @@
 # Real-console verification
 
 The automated tests use fakes for the console and, for `FtpFileSystem`, a real FTP server (FubarDev.FtpServer).
-They cannot prove behaviour against ftpsrv, ps5-exporter or the apps themselves. Run this checklist against a
-console before a release, for each of PS5LM and PS5LM Plus, and note the app and ftpsrv versions tested.
+They cannot prove behaviour against ftpsrv, ps5-exporter or the apps themselves. Run the automated live-console
+smoke suite and this checklist against a console before a release, for each of PS5LM and PS5LM Plus, and note the
+app and ftpsrv versions tested.
+
+## Automated live-console smoke suite
+
+`tests/PS5LM.Companion.Tests/Live/LiveConsoleSmokeTests.cs` exercises the real `PayloadManagerAdminClient`,
+`VoidShellClient`, `FtpFileSystem`, `PayloadManagerRestartService`, and `UpdateRunner` against a jailbroken console on
+your LAN. These tests are skipped in CI and normal `dotnet test` runs unless `PS5_LIVE_HOST` is set.
+
+Read-only checks (safe against any running console; explicitly pins `PS5_LIVE_ALLOW_MUTATIONS=0` so an inherited shell
+variable cannot authorize writes or restarts):
+
+```bash
+PS5_LIVE_HOST=ps5-albedo.lan PS5_LIVE_ALLOW_MUTATIONS=0 dotnet test --filter Category=LiveConsole
+```
+
+Full pre-release suite including mutating checks (FTP upload/rename/delete round-trip, `/manage:upload?...&mode=replace`
+re-upload of an existing `ps5-web-file-manager.elf` slot, live Payload Manager restart asserting startup autoload is
+aborted without duplicating `kstuff.elf`, and live `ftpsrv` self-replace PID handoff):
+
+```bash
+PS5_LIVE_HOST=ps5-albedo.lan PS5_LIVE_ALLOW_MUTATIONS=1 dotnet test --filter Category=LiveConsole
+```
+
+Maintenance prerequisite and recovery for mutating runs:
+- Run mutating tests only against an idle, prepared console with no concurrent Companion transfers, inference workloads,
+  or other test runners targeting the same host.
+- If a mutating run fails or is cancelled mid-test, recover and verify the same endpoints used by the run before
+  resuming normal workloads:
+  - If Payload Manager stayed stopped, recover it with the companion's **Restart Payload Manager** action (which
+    aborts startup autoload automatically so it does not launch a second `kstuff.elf`). If you must relaunch it
+    manually via `elfldr`, immediately send `POST /abort` with header `X-PLDMGR-Request: 1` (required by Payload
+    Manager 0.6.x for mutating requests, ignored by 0.5.x) before the autoload countdown expires and confirm a 2xx
+    response. After relaunch, verify `/autoload_status` is idle or aborted with `done: 0` and `/processes_list` reports
+    exactly one `kstuff.elf`.
+  - If FTP stayed down, or a `ftpsrv` self-replace handoff was interrupted while port 2121 still answers (the old
+    listener can remain up until the incoming fork finishes), reconcile the `ftpsrv.elf` PID handoff on
+    `/processes_list` and confirm a fresh FTP operation (for example `LIST` or a small `STOR`) before resuming transfers.
+    To relaunch `ftpsrv.elf` from Payload Manager manually, look up its `slot` (or `path` on 0.5.x) from
+    `GET /list_payloads`, send `POST /loadpayload:<target>` with header `X-PLDMGR-Request: 1`, confirm a 2xx response,
+    and verify `ftpsrv.elf` appears on `/processes_list` and answers a fresh FTP listing. Alternatively, run
+    `dotnet run --project src/PS5LM.Companion.App -- update --host <host> --restart` (passing `--payload-manager-url`
+    and `--ftp-port` when non-default ports are configured; note that `update` also updates any other stale manifest
+    payloads).
+  - The `mode=replace` upload check overwrites the existing `ps5-web-file-manager.elf` slot. Run it only on a disposable
+    lab console or when that slot already matches the pinned manifest hash. If the test fails or is cancelled after the
+    upload but before hash readback, restore or re-verify that slot (for example `update --check` / `update` for that
+    payload) before returning the console to normal use.
+
+Optional port overrides: `PS5_LIVE_FTP_PORT` (default `2121`), `PS5_LIVE_PM_PORT` (default `8084`),
+`PS5_LIVE_VOIDSHELL_PORT` (default `7007`), and `PS5_LIVE_ELFLDR_PORT` (default `9021`).
 
 ## Assumptions taken from the apps' behaviour
 
