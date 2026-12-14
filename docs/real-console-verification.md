@@ -33,15 +33,19 @@ Maintenance prerequisite and recovery for mutating runs:
   resuming normal workloads:
   - If Payload Manager stayed stopped, recover it with the companion's **Restart Payload Manager** action (which
     aborts startup autoload automatically so it does not launch a second `kstuff.elf`). If you must relaunch it
-    manually via `elfldr`, immediately send `POST /abort` to Payload Manager before its autoload countdown expires.
-    After relaunch, verify `/autoload_status` is idle or aborted and `/processes_list` reports exactly one `kstuff.elf`.
+    manually via `elfldr`, immediately send `POST /abort` with header `X-PLDMGR-Request: 1` (required by Payload
+    Manager 0.6.x for mutating requests, ignored by 0.5.x) before the autoload countdown expires and confirm a 2xx
+    response. After relaunch, verify `/autoload_status` is idle or aborted with `done: 0` and `/processes_list` reports
+    exactly one `kstuff.elf`.
   - If FTP stayed down, or a `ftpsrv` self-replace handoff was interrupted while port 2121 still answers (the old
     listener can remain up until the incoming fork finishes), reconcile the `ftpsrv.elf` PID handoff on
     `/processes_list` and confirm a fresh FTP operation (for example `LIST` or a small `STOR`) before resuming transfers.
-    Relaunch `ftpsrv.elf` from Payload Manager (`POST /loadpayload:ftpsrv.elf` on the configured Payload Manager
-    endpoint) when needed, or run `dotnet run --project src/PS5LM.Companion.App -- update --host <host> --restart`
-    (passing `--payload-manager-url` and `--ftp-port` when non-default ports are configured; note that `update` also
-    updates any other stale manifest payloads).
+    To relaunch `ftpsrv.elf` from Payload Manager manually, look up its `slot` (or `path` on 0.5.x) from
+    `GET /list_payloads`, send `POST /loadpayload:<target>` with header `X-PLDMGR-Request: 1`, confirm a 2xx response,
+    and verify `ftpsrv.elf` appears on `/processes_list` and answers a fresh FTP listing. Alternatively, run
+    `dotnet run --project src/PS5LM.Companion.App -- update --host <host> --restart` (passing `--payload-manager-url`
+    and `--ftp-port` when non-default ports are configured; note that `update` also updates any other stale manifest
+    payloads).
   - The `mode=replace` upload check overwrites the existing `ps5-web-file-manager.elf` slot. Run it only on a disposable
     lab console or when that slot already matches the pinned manifest hash. If the test fails or is cancelled after the
     upload but before hash readback, restore or re-verify that slot (for example `update --check` / `update` for that

@@ -158,8 +158,10 @@ public sealed class LiveConsoleSmokeTests
         using var ctx = CreateContext();
         using var cts = TestCts();
 
-        var basePath = $"/data/pldmgr/.companion-smoke-{Guid.NewGuid():N}.bin";
-        var partPath = basePath + ".part";
+        var baseName = $".companion-smoke-{Guid.NewGuid():N}.bin";
+        var partName = baseName + ".part";
+        var basePath = $"/data/pldmgr/{baseName}";
+        var partPath = $"/data/pldmgr/{partName}";
         var expected = RandomNumberGenerator.GetBytes(64 * 1024 + 137);
 
         try
@@ -176,8 +178,10 @@ public sealed class LiveConsoleSmokeTests
             Assert.Equal(expected, actual);
 
             await ctx.Files.DeleteAsync(basePath, cts.Token);
-            Assert.False(await ctx.Files.FileExistsAsync(basePath, cts.Token));
-            Assert.False(await ctx.Files.FileExistsAsync(partPath, cts.Token));
+            var remaining = await ctx.Files.TryListAsync("/data/pldmgr", cts.Token);
+            Assert.NotNull(remaining);
+            Assert.DoesNotContain(remaining, entry => entry.Name.Equals(baseName, StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(remaining, entry => entry.Name.Equals(partName, StringComparison.OrdinalIgnoreCase));
         }
         finally
         {
