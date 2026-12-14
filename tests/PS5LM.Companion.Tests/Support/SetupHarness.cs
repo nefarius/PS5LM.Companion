@@ -90,6 +90,11 @@ internal sealed class SetupHarness : IDisposable
     /// <summary>How many times the boot-autoload status was read.</summary>
     public int AutoloadRunReads { get; private set; }
 
+    /// <summary>How many times startup autoload was aborted.</summary>
+    public int AbortAutoloadCalls { get; private set; }
+
+    public bool AbortAutoloadSucceeds { get; set; } = true;
+
     /// <summary>Runs once each time a read says the boot autoload is no longer sending payloads.</summary>
     public Action? OnAutoloadFinished { get; set; }
 
@@ -492,6 +497,19 @@ internal sealed class SetupHarness : IDisposable
         {
             owner.Autoload = new AutoloadConfig(enabled, list, delaySeconds, DelayReported: true);
             return Task.CompletedTask;
+        }
+
+        public Task<bool> AbortAutoloadAsync(CancellationToken cancellationToken)
+        {
+            owner.AbortAutoloadCalls++;
+            owner.Events.Add("abort_autoload");
+            if (owner.AutoloadRuns.Count > 0 && owner.AutoloadRuns.Peek() is { InProgress: true })
+            {
+                owner.AutoloadRuns.Clear();
+                owner.AutoloadRuns.Enqueue(new AutoloadRun("aborted", -1, null, 0, 7));
+            }
+
+            return Task.FromResult(owner.AbortAutoloadSucceeds);
         }
 
         public Task ShutdownAsync(CancellationToken cancellationToken)

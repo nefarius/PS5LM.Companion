@@ -104,7 +104,38 @@ public sealed class PayloadManagerRestartTests
 
         public Task<bool> KillProcessAsync(int pid, CancellationToken cancellationToken) => throw new NotSupportedException();
 
-        public Task<AutoloadConfig?> GetAutoloadAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+        public AutoloadConfig? Autoload { get; set; } = new(false, string.Empty);
+
+        public Queue<AutoloadRun?> AutoloadRuns { get; } = new();
+
+        public int AbortAutoloadCalls { get; private set; }
+
+        public bool AbortAutoloadSucceeds { get; set; } = true;
+
+        public Task<AutoloadConfig?> GetAutoloadAsync(CancellationToken cancellationToken) => Task.FromResult(Autoload);
+
+        public Task<AutoloadRun?> GetAutoloadRunAsync(CancellationToken cancellationToken)
+        {
+            if (AutoloadRuns.Count == 0)
+            {
+                return Task.FromResult<AutoloadRun?>(null);
+            }
+
+            var run = AutoloadRuns.Count == 1 ? AutoloadRuns.Peek() : AutoloadRuns.Dequeue();
+            return Task.FromResult(run);
+        }
+
+        public Task<bool> AbortAutoloadAsync(CancellationToken cancellationToken)
+        {
+            AbortAutoloadCalls++;
+            if (AutoloadRuns.Count > 0 && AutoloadRuns.Peek() is { InProgress: true })
+            {
+                AutoloadRuns.Clear();
+                AutoloadRuns.Enqueue(new AutoloadRun("aborted", -1, null, 0, 7));
+            }
+
+            return Task.FromResult(AbortAutoloadSucceeds);
+        }
 
         public Task SetAutoloadAsync(bool enabled, string list, int delaySeconds, CancellationToken cancellationToken) => throw new NotSupportedException();
 
@@ -289,5 +320,41 @@ public sealed class PayloadManagerRestartTests
             .RestartAsync(CancellationToken.None);
 
         Assert.Equal(OperationOutcome.Unavailable, result.Outcome);
+    }
+
+    [Fact]
+    public async Task Restart_aborts_startup_autoload_after_the_manager_comes_back()
+    {
+        var console = new Console
+        {
+            ShutdownWorks = true,
+            Autoload = new AutoloadConfig(true, "local/elfldr,!6000,local/kstuff-lite", 10, DelayReported: true),
+        };
+        // Payload Manager serves /version before repository_ensure_fresh() finishes and pldmgr_autoload_start() runs.
+        console.AutoloadRuns.Enqueue(new AutoloadRun("disabled", -1, null, 0, 0));
+        console.AutoloadRuns.Enqueue(new AutoloadRun("waiting", 10, null, 0, 7));
+
+        var result = await Service(console).RestartAsync(CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Completed, result.Outcome);
+        Assert.Equal(1, console.AbortAutoloadCalls);
+        Assert.True(console.Autoload!.Enabled);
+    }
+
+    [Fact]
+    public async Task Restart_warns_when_startup_autoload_abort_is_not_confirmed()
+    {
+        var console = new Console
+        {
+            ShutdownWorks = true,
+            Autoload = new AutoloadConfig(true, "local/elfldr,!6000,local/kstuff-lite", 10, DelayReported: true),
+        };
+        console.AutoloadRuns.Enqueue(new AutoloadRun("waiting", 10, null, 0, 7));
+        console.AbortAutoloadSucceeds = false;
+
+        var result = await Service(console).RestartAsync(CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Completed, result.Outcome);
+        Assert.Contains("could not be confirmed stopped", result.Message, StringComparison.Ordinal);
     }
 }
