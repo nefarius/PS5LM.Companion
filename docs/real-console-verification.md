@@ -35,11 +35,17 @@ Maintenance prerequisite and recovery for mutating runs:
     aborts startup autoload automatically so it does not launch a second `kstuff.elf`). If you must relaunch it
     manually via `elfldr`, immediately send `POST /abort` to Payload Manager before its autoload countdown expires.
     After relaunch, verify `/autoload_status` is idle or aborted and `/processes_list` reports exactly one `kstuff.elf`.
-  - If FTP stayed down, relaunch `ftpsrv.elf` from Payload Manager (`POST /loadpayload:ftpsrv.elf` on the configured
-    Payload Manager endpoint) to restore FTP without modifying other payloads, or run
-    `dotnet run --project src/PS5LM.Companion.App -- update --host <host> --restart` (passing `--payload-manager-url`
-    and `--ftp-port` when non-default ports are configured; note that `update` also updates any other stale manifest
-    payloads).
+  - If FTP stayed down, or a `ftpsrv` self-replace handoff was interrupted while port 2121 still answers (the old
+    listener can remain up until the incoming fork finishes), reconcile the `ftpsrv.elf` PID handoff on
+    `/processes_list` and confirm a fresh FTP operation (for example `LIST` or a small `STOR`) before resuming transfers.
+    Relaunch `ftpsrv.elf` from Payload Manager (`POST /loadpayload:ftpsrv.elf` on the configured Payload Manager
+    endpoint) when needed, or run `dotnet run --project src/PS5LM.Companion.App -- update --host <host> --restart`
+    (passing `--payload-manager-url` and `--ftp-port` when non-default ports are configured; note that `update` also
+    updates any other stale manifest payloads).
+  - The `mode=replace` upload check overwrites the existing `ps5-web-file-manager.elf` slot. Run it only on a disposable
+    lab console or when that slot already matches the pinned manifest hash. If the test fails or is cancelled after the
+    upload but before hash readback, restore or re-verify that slot (for example `update --check` / `update` for that
+    payload) before returning the console to normal use.
 
 Optional port overrides: `PS5_LIVE_FTP_PORT` (default `2121`), `PS5_LIVE_PM_PORT` (default `8084`),
 `PS5_LIVE_VOIDSHELL_PORT` (default `7007`), and `PS5_LIVE_ELFLDR_PORT` (default `9021`).
