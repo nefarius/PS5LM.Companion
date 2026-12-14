@@ -202,7 +202,7 @@ public sealed class LiveConsoleSmokeTests
 
         await using (var stream = File.OpenRead(local))
         {
-            await ctx.Manager.UploadAsync(manifestPayload.UploadName, stream, cts.Token);
+            await ctx.Manager.UploadAsync(manifestPayload.UploadName, stream, replace: true, cts.Token);
         }
 
         var inventory = await ctx.Manager.ListPayloadsAsync(cts.Token);
