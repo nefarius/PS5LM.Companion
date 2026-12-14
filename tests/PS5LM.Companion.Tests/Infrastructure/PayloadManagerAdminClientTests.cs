@@ -102,14 +102,24 @@ public sealed class PayloadManagerAdminClientTests
     public async Task Upload_posts_the_body_as_octet_stream_with_the_manager_header()
     {
         var handler = new StubHandler(_ => Text("OK"));
-        await Client(handler).UploadAsync("pldmgr_v0.6.5.elf", new MemoryStream([1, 2, 3]), CancellationToken.None);
+        await Client(handler).UploadAsync("elfldr.elf", new MemoryStream([1, 2, 3]), CancellationToken.None);
+        await Client(handler).UploadAsync("pldmgr_v0.6.5.elf", new MemoryStream([1, 2, 3]), replace: true, CancellationToken.None);
 
-        var request = Assert.Single(handler.Requests);
-        Assert.Equal(HttpMethod.Post, request.Method);
-        Assert.Equal("/manage:upload", request.RequestUri!.AbsolutePath);
-        Assert.Equal("?filename=pldmgr_v0.6.5.elf", request.RequestUri.Query);
-        Assert.Equal("1", request.Headers.GetValues("X-PLDMGR-Request").Single());
-        Assert.Equal("application/octet-stream", request.Content!.Headers.ContentType!.MediaType);
+        Assert.Equal(2, handler.Requests.Count);
+
+        var create = handler.Requests[0];
+        Assert.Equal(HttpMethod.Post, create.Method);
+        Assert.Equal("/manage:upload", create.RequestUri!.AbsolutePath);
+        Assert.Equal("?filename=elfldr.elf", create.RequestUri.Query);
+        Assert.Equal("1", create.Headers.GetValues("X-PLDMGR-Request").Single());
+        Assert.Equal("application/octet-stream", create.Content!.Headers.ContentType!.MediaType);
+
+        var replace = handler.Requests[1];
+        Assert.Equal(HttpMethod.Post, replace.Method);
+        Assert.Equal("/manage:upload", replace.RequestUri!.AbsolutePath);
+        Assert.Equal("?filename=pldmgr_v0.6.5.elf&mode=replace", replace.RequestUri.Query);
+        Assert.Equal("1", replace.Headers.GetValues("X-PLDMGR-Request").Single());
+        Assert.Equal("application/octet-stream", replace.Content!.Headers.ContentType!.MediaType);
     }
 
     [Fact]

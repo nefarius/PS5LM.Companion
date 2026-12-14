@@ -101,9 +101,15 @@ public sealed class PayloadManagerAdminClient(HttpClient http, ILogger<PayloadMa
         return result;
     }
 
-    public async Task UploadAsync(string fileName, Stream content, CancellationToken cancellationToken)
+    public Task UploadAsync(string fileName, Stream content, CancellationToken cancellationToken) =>
+        UploadAsync(fileName, content, replace: false, cancellationToken);
+
+    public async Task UploadAsync(string fileName, Stream content, bool replace, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, "./manage:upload?filename=" + Uri.EscapeDataString(fileName));
+        // Payload Manager 0.6.x defaults mode to "new" and rejects existing slots with HTTP 500; callers that
+        // intend to overwrite pass replace=true ("mode=replace"), which 0.5.x ignores.
+        var query = "./manage:upload?filename=" + Uri.EscapeDataString(fileName) + (replace ? "&mode=replace" : string.Empty);
+        using var request = new HttpRequestMessage(HttpMethod.Post, query);
         request.Headers.Add(Marker, "1");
         request.Content = new StreamContent(content);
         request.Content.Headers.ContentType = new("application/octet-stream");

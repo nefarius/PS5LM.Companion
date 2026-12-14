@@ -18,6 +18,7 @@ internal sealed class SetupHarness : IDisposable
     private static readonly Dictionary<string, (int Port, string? Process)> Effects = new()
     {
         ["elfldr.elf"] = (9021, null),
+        ["elfldr_v0.7.elf"] = (9021, null),
         ["kstuff-lite.elf"] = (0, "kstuff.elf"),
         ["onionhen.elf"] = (0, "onion_daemon.elf"),
         ["ftpsrv.elf"] = (2121, "ftpsrv.elf"),
@@ -113,6 +114,9 @@ internal sealed class SetupHarness : IDisposable
     /// <summary><see cref="IPayloadManagerAdmin.GetProcessIdsAsync"/> answers null while the name list still works.</summary>
     public bool ProcessIdsUnreadable { get; set; }
 
+    /// <summary>Optional override for <see cref="IPayloadManagerAdmin.GetProcessIdsAsync"/> when set.</summary>
+    public Func<CancellationToken, Task<IReadOnlyDictionary<int, string>?>>? OnGetProcessIds { get; set; }
+
     /// <summary>
     /// When a launched payload has a process name, drop the pids that already use it and record this new one.
     /// Leave unset when the launch should not change the process list.
@@ -123,6 +127,8 @@ internal sealed class SetupHarness : IDisposable
     public bool DropPortOnLoad { get; set; }
 
     public HashSet<string> LoadFails { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public List<(string FileName, bool Replace)> UploadReplaceModes { get; } = [];
 
     /// <summary>Upload names Payload Manager refuses, as it does for a payload file that is in use.</summary>
     public HashSet<string> UploadFails { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -378,11 +384,18 @@ internal sealed class SetupHarness : IDisposable
         public Task<IReadOnlyList<ManagedPayload>> ListPayloadsAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<ManagedPayload>>(owner.Stored.ToList());
 
-        public async Task UploadAsync(string fileName, Stream content, CancellationToken cancellationToken)
+        public Task UploadAsync(string fileName, Stream content, CancellationToken cancellationToken) =>
+            UploadAsync(fileName, content, replace: false, cancellationToken);
+
+        public async Task UploadAsync(string fileName, Stream content, bool replace, CancellationToken cancellationToken)
         {
-            // Payload Manager 0.6.x rejects pldmgr* names over HTTP /manage:upload (payload_mgr_import_to_storage_mode).
+            // Payload Manager 0.6.x rejects pldmgr* names over HTTP /manage:upload (payload_mgr_import_to_storage_mode)
+            // and rejects existing slots unless mode=replace is sent.
             if (owner.UploadFails.Contains(fileName)
-                || (!owner.LegacyList && fileName.StartsWith("pldmgr", StringComparison.OrdinalIgnoreCase)))
+                || (!owner.LegacyList && fileName.StartsWith("pldmgr", StringComparison.OrdinalIgnoreCase))
+                || (!owner.LegacyList && !replace && owner.Stored.Any(p => p.FileName.Equals(fileName, StringComparison.OrdinalIgnoreCase)))
+                || (!owner.LegacyList && !replace && !fileName.StartsWith("pldmgr", StringComparison.OrdinalIgnoreCase)
+                    && owner.Stored.Any(p => p.Slot.Equals("local/" + Path.GetFileNameWithoutExtension(fileName), StringComparison.OrdinalIgnoreCase))))
             {
                 throw new IOException($"Payload Manager refused the upload of {fileName} (500).");
             }
@@ -390,6 +403,7 @@ internal sealed class SetupHarness : IDisposable
             using var buffer = new MemoryStream();
             await content.CopyToAsync(buffer, cancellationToken);
             owner.Events.Add("upload:" + fileName);
+            owner.UploadReplaceModes.Add((fileName, replace));
             if (owner.UploadDropped.Contains(fileName))
             {
                 return;
@@ -456,7 +470,9 @@ internal sealed class SetupHarness : IDisposable
             Task.FromResult<IReadOnlySet<string>?>(owner.ProcessListUnreadable ? null : owner.Processes.ToHashSet(StringComparer.OrdinalIgnoreCase));
 
         public Task<IReadOnlyDictionary<int, string>?> GetProcessIdsAsync(CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyDictionary<int, string>?>(owner.ProcessIdsUnreadable ? null : owner.Pids.ToDictionary(p => p.Key, p => p.Value));
+            owner.OnGetProcessIds is not null
+                ? owner.OnGetProcessIds(cancellationToken)
+                : Task.FromResult<IReadOnlyDictionary<int, string>?>(owner.ProcessIdsUnreadable ? null : owner.Pids.ToDictionary(p => p.Key, p => p.Value));
 
         public Task<bool> KillProcessAsync(int pid, CancellationToken cancellationToken)
         {

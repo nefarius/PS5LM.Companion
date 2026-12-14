@@ -65,7 +65,14 @@ public interface IPayloadManagerAdmin
     Task<IReadOnlyList<ManagedPayload>> ListPayloadsAsync(CancellationToken cancellationToken);
 
     /// <summary>Stores a payload file; the name decides the slot (and, on 0.5.x, the folder).</summary>
-    Task UploadAsync(string fileName, Stream content, CancellationToken cancellationToken);
+    Task UploadAsync(string fileName, Stream content, CancellationToken cancellationToken) =>
+        UploadAsync(fileName, content, replace: false, cancellationToken);
+
+    /// <summary>
+    /// Stores a payload file; on 0.6.x, <paramref name="replace"/> sends <c>mode=replace</c> to overwrite an
+    /// existing slot, whereas <see langword="false"/> keeps the server's default create-only behavior.
+    /// </summary>
+    Task UploadAsync(string fileName, Stream content, bool replace, CancellationToken cancellationToken);
 
     Task<PayloadLaunchResult> LoadAsync(string target, CancellationToken cancellationToken);
 

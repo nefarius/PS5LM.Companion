@@ -25,6 +25,8 @@ public sealed class UpdateRunner
 
     // ShadowMountPlus signals the running copy and waits up to 60s (RESTART_WAIT_MAX_US) before naming its own thread.
     private const int SelfReplaceHandoffSeconds = 60;
+    private const int HandoffUnreachableLimit = 3;
+    private static readonly TimeSpan HandoffProbeTimeout = TimeSpan.FromSeconds(5);
 
     private readonly SetupManifest _manifest;
     private readonly UpdateOptions _options;
@@ -35,6 +37,7 @@ public sealed class UpdateRunner
     private readonly List<SettingDrift> _settings = [];
     private readonly List<string> _settingWarnings = [];
     private int _pending;
+    private bool _managerLost;
 
     public UpdateRunner(SetupManifest manifest, UpdateOptions options, SetupServices services)
     {
@@ -55,19 +58,22 @@ public sealed class UpdateRunner
             if (await CheckPayloadManagerAsync(cancellationToken))
             {
                 await UpdatePayloadsAsync(cancellationToken);
-                await UpdateExtraFilesAsync(cancellationToken);
-                if (_options.IncludeApps)
+                if (!_managerLost)
                 {
-                    await UpdateAppsAsync(cancellationToken);
-                }
+                    await UpdateExtraFilesAsync(cancellationToken);
+                    if (_options.IncludeApps)
+                    {
+                        await UpdateAppsAsync(cancellationToken);
+                    }
 
-                if (_options.IncludeSettings)
-                {
-                    await UpdateSettingsAsync(cancellationToken);
-                }
+                    if (_options.IncludeSettings)
+                    {
+                        await UpdateSettingsAsync(cancellationToken);
+                    }
 
-                // Last: replacing ftpsrv or VoidShell drops connections the steps above still use.
-                await RestartOrWarnAsync(cancellationToken);
+                    // Last: replacing ftpsrv or VoidShell drops connections the steps above still use.
+                    await RestartOrWarnAsync(cancellationToken);
+                }
             }
         }
         catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -177,6 +183,19 @@ public sealed class UpdateRunner
                     }
                 }
 
+                if (_managerLost)
+                {
+                    foreach (var pending in uploaded)
+                    {
+                        Add(
+                            pending.Name,
+                            SetupStatus.Warn,
+                            $"Uploaded {pending.Version}, but Payload Manager stopped answering before it could be launched or verified.");
+                    }
+
+                    return;
+                }
+
                 if (remote is null)
                 {
                     Add(payload.Name, SetupStatus.Warn, UnreadableMessage(stored.Path));
@@ -207,7 +226,7 @@ public sealed class UpdateRunner
             try
             {
                 await using var file = File.OpenRead(local);
-                await _services.Manager.UploadAsync(payload.UploadName, file, cancellationToken);
+                await _services.Manager.UploadAsync(payload.UploadName, file, replace: true, cancellationToken);
             }
             catch (IOException ex)
             {
@@ -283,6 +302,11 @@ public sealed class UpdateRunner
                     uploadedNote,
                     cancellationToken,
                     waitUntilListening: payload.Id.Equals("ftpsrv", StringComparison.OrdinalIgnoreCase));
+                if (_managerLost)
+                {
+                    break;
+                }
+
                 continue;
             }
 
@@ -331,7 +355,11 @@ public sealed class UpdateRunner
             return false;
         }
 
-        var processes = await _services.Manager.GetProcessIdsAsync(cancellationToken);
+        var probeTimeout = _options.WaitOverride is { } fastProbe
+            ? TimeSpan.FromMilliseconds(Math.Max(fastProbe.TotalMilliseconds * 5, 25))
+            : HandoffProbeTimeout;
+
+        var processes = await ProbeProcessIdsAsync(probeTimeout, cancellationToken);
         if (processes is null)
         {
             Add(payload.Name, SetupStatus.Warn, $"{uploadedNote}. Not restarted: Payload Manager's process list could not be read.");
@@ -356,16 +384,60 @@ public sealed class UpdateRunner
             return false;
         }
 
-        var handedOver = await _setup.WaitForAsync(
-            async ct =>
+        var timeout = _options.WaitOverride is { } fastTimeout
+            ? TimeSpan.FromMilliseconds(Math.Max(fastTimeout.TotalMilliseconds * 40, 200))
+            : TimeSpan.FromSeconds(SelfReplaceHandoffSeconds + payload.ReadyTimeoutSeconds);
+        var deadline = _services.Time.GetUtcNow() + timeout;
+        var handedOver = false;
+        var lastProbeAnswered = false;
+        var unreachableProbes = 0;
+
+        while (true)
+        {
+            var now = await ProbeProcessIdsAsync(probeTimeout, cancellationToken);
+            if (now is not null)
             {
-                var now = await _services.Manager.GetProcessIdsAsync(ct);
-                return now is not null
-                    && previous.All(pid => !now.ContainsKey(pid))
-                    && now.Any(process => !previous.Contains(process.Key) && names.Contains(process.Value, StringComparer.OrdinalIgnoreCase));
-            },
-            _options.WaitOverride ?? TimeSpan.FromSeconds(SelfReplaceHandoffSeconds + payload.ReadyTimeoutSeconds),
-            cancellationToken);
+                lastProbeAnswered = true;
+                unreachableProbes = 0;
+                if (previous.All(pid => !now.ContainsKey(pid))
+                    && now.Any(process => !previous.Contains(process.Key) && names.Contains(process.Value, StringComparer.OrdinalIgnoreCase)))
+                {
+                    handedOver = true;
+                    break;
+                }
+            }
+            else
+            {
+                lastProbeAnswered = false;
+                if (++unreachableProbes >= HandoffUnreachableLimit)
+                {
+                    _managerLost = true;
+                    break;
+                }
+            }
+
+            if (_services.Time.GetUtcNow() >= deadline)
+            {
+                if (!lastProbeAnswered)
+                {
+                    _managerLost = true;
+                }
+
+                break;
+            }
+
+            await Task.Delay(_options.WaitOverride ?? _options.PollInterval, _services.Time, cancellationToken);
+        }
+
+        if (_managerLost)
+        {
+            Add(
+                payload.Name,
+                SetupStatus.Fail,
+                $"{uploadedNote}. Not restarted: Payload Manager stopped answering while waiting for {payload.Name} to hand over (the console may have panicked or rebooted).");
+            return false;
+        }
+
         if (!handedOver)
         {
             Add(payload.Name, SetupStatus.Warn, $"{uploadedNote}. Not restarted: the running copy did not hand over.");
@@ -388,6 +460,20 @@ public sealed class UpdateRunner
 
         Add(payload.Name, SetupStatus.Ok, $"Updated to {payload.Version}; the running copy handed over to the new one.");
         return true;
+    }
+
+    private async Task<IReadOnlyDictionary<int, string>?> ProbeProcessIdsAsync(TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        using var timer = new CancellationTokenSource(timeout, _services.Time);
+        using var probe = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timer.Token);
+        try
+        {
+            return await _services.Manager.GetProcessIdsAsync(probe.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
     }
 
     /// <summary>True when a title is in the foreground, false when none is, null when VoidShell cannot say.</summary>
@@ -640,7 +726,7 @@ public sealed class UpdateRunner
             try
             {
                 await using var file = File.OpenRead(local);
-                await _services.Manager.UploadAsync(payload.UploadName, file, cancellationToken);
+                await _services.Manager.UploadAsync(payload.UploadName, file, replace: true, cancellationToken);
             }
             catch (IOException ex) when (ftpAnswers && !string.IsNullOrEmpty(stored.Path) && IsPayloadStoragePath(stored.Path))
             {

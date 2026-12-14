@@ -290,7 +290,7 @@ public sealed class SetupRunner(SetupManifest manifest, SetupOptions options, Se
             Ui.Info($"Uploading {payload.Name} {payload.Version}");
             var path = await services.Artifacts.FetchAsync(payload.Url, payload.Sha256, cancellationToken);
             await using var file = File.OpenRead(path);
-            await services.Manager.UploadAsync(payload.UploadName, file, cancellationToken);
+            await services.Manager.UploadAsync(payload.UploadName, file, replace: options.Force, cancellationToken);
         }
 
         if (missing.Count > 0)
@@ -984,9 +984,10 @@ public sealed class SetupRunner(SetupManifest manifest, SetupOptions options, Se
     // The companion uploads into local/{id} as {id}.elf. A repository entry can share the id and is only a
     // fallback, so a mirror of upstream ftpsrv does not hide the file setup placed or get launched in its place.
     internal static ManagedPayload? FindStored(IReadOnlyList<ManagedPayload> inventory, ManifestPayload payload) =>
-        inventory.FirstOrDefault(item => item.Slot.Equals("local/" + payload.Id, StringComparison.OrdinalIgnoreCase))
-        ?? inventory.FirstOrDefault(item => item.FileName.Equals(payload.UploadName, StringComparison.OrdinalIgnoreCase))
-        ?? inventory.FirstOrDefault(item => string.Equals(item.Id, payload.Id, StringComparison.OrdinalIgnoreCase));
+        inventory.FirstOrDefault(item => item.Slot.Equals("local/" + payload.Id, StringComparison.Ordinal))
+        ?? inventory.FirstOrDefault(item => item.FileName.Equals(payload.UploadName, StringComparison.Ordinal))
+        ?? inventory.FirstOrDefault(item => !item.Slot.StartsWith("local/", StringComparison.Ordinal)
+            && string.Equals(item.Id, payload.Id, StringComparison.OrdinalIgnoreCase));
 
     internal async Task<bool> WaitForAsync(Func<CancellationToken, Task<bool>> check, TimeSpan timeout, CancellationToken cancellationToken)
     {

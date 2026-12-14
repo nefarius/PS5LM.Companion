@@ -664,6 +664,94 @@ public sealed class SetupRunnerTests
     }
 
     [Fact]
+    public async Task Non_force_setup_uploads_without_mode_replace_and_force_uses_replace()
+    {
+        using var harness = Ready();
+
+        var first = await harness.Runner(SetupHarness.Options()).RunAsync(CancellationToken.None);
+        Assert.Equal(0, first.ExitCode);
+        Assert.NotEmpty(harness.UploadReplaceModes);
+        Assert.All(harness.UploadReplaceModes, entry => Assert.False(entry.Replace));
+
+        harness.UploadReplaceModes.Clear();
+        var forced = await harness.Runner(SetupHarness.Options() with { Force = true }).RunAsync(CancellationToken.None);
+        Assert.Equal(0, forced.ExitCode);
+        Assert.NotEmpty(harness.UploadReplaceModes);
+        Assert.All(harness.UploadReplaceModes, entry => Assert.True(entry.Replace));
+    }
+
+    [Fact]
+    public async Task Upgrade_launches_existing_stored_elfldr_without_overwriting_it()
+    {
+        using var harness = Ready();
+        harness.Version = "0.6.3";
+        harness.Ports.Add(2121);
+        var customElfldr = new byte[] { 0x7F, (byte)'E', (byte)'L', (byte)'F', 0x42 };
+        const string elfldrPath = BootSettings.PayloadStorageRoot + "elfldr.elf";
+        harness.Stored.Add(new ManagedPayload("local/elfldr", null, "elfldr.elf", elfldrPath));
+        harness.Files.AddFile(elfldrPath, customElfldr);
+
+        var report = await harness.Runner(SetupHarness.Options() with { UpgradePayloadManager = true }).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.DoesNotContain("upload:elfldr.elf", harness.Events);
+        Assert.Contains("load:elfldr.elf", harness.Events);
+        Assert.Equal(customElfldr, harness.Files.Files[elfldrPath]);
+    }
+
+    [Fact]
+    public async Task Upgrade_launches_elfldr_in_local_slot_when_filename_differs_from_manifest()
+    {
+        using var harness = Ready();
+        harness.Version = "0.6.3";
+        harness.Ports.Add(2121);
+        var customElfldr = new byte[] { 0x7F, (byte)'E', (byte)'L', (byte)'F', 0x43 };
+        const string elfldrPath = BootSettings.PayloadStorageRoot + "elfldr_v0.7.elf";
+        harness.Stored.Add(new ManagedPayload("local/elfldr", null, "elfldr_v0.7.elf", elfldrPath));
+        harness.Files.AddFile(elfldrPath, customElfldr);
+
+        var report = await harness.Runner(SetupHarness.Options() with { UpgradePayloadManager = true }).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.DoesNotContain("upload:elfldr.elf", harness.Events);
+        Assert.Contains("load:elfldr_v0.7.elf", harness.Events);
+        Assert.Equal(customElfldr, harness.Files.Files[elfldrPath]);
+    }
+
+    [Fact]
+    public async Task Upgrade_prefers_exact_elfldr_slot_over_case_distinct_slot()
+    {
+        using var harness = Ready();
+        harness.Version = "0.6.3";
+        harness.Ports.Add(2121);
+        const string wrongPath = BootSettings.PayloadStorageRoot + "other.elf";
+        const string elfldrPath = BootSettings.PayloadStorageRoot + "elfldr.elf";
+        harness.Stored.Add(new ManagedPayload("local/ELFLDR", null, "other.elf", wrongPath));
+        harness.Stored.Add(new ManagedPayload("local/elfldr", null, "elfldr.elf", elfldrPath));
+        harness.Files.AddFile(wrongPath, [1]);
+        harness.Files.AddFile(elfldrPath, [2]);
+
+        var report = await harness.Runner(SetupHarness.Options() with { UpgradePayloadManager = true }).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.Contains("load:elfldr.elf", harness.Events);
+        Assert.DoesNotContain("load:other.elf", harness.Events);
+    }
+
+    [Fact]
+    public void FindStored_does_not_match_case_distinct_local_slot_by_id()
+    {
+        using var harness = Ready();
+        var elfldr = harness.Manifest.Payloads.Single(p => p.Id == "elfldr");
+        var inventory = new[]
+        {
+            new ManagedPayload("local/ELFLDR", "ELFLDR", "ELFLDR.elf", BootSettings.PayloadStorageRoot + "ELFLDR.elf"),
+        };
+
+        Assert.Null(SetupRunner.FindStored(inventory, elfldr));
+    }
+
+    [Fact]
     public async Task Verify_manifest_fetches_every_artifact()
     {
         using var harness = Ready();
