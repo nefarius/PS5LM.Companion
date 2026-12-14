@@ -255,6 +255,7 @@ public sealed class LiveConsoleSmokeTests
         Assert.DoesNotContain("could not be confirmed stopped", result.Message, StringComparison.OrdinalIgnoreCase);
 
         var autoload = await ctx.Manager.GetAutoloadAsync(cts.Token);
+        Assert.NotNull(autoload);
         var run = await ctx.Manager.GetAutoloadRunAsync(cts.Token);
         Assert.NotNull(run);
         if (autoload is { Enabled: true })
