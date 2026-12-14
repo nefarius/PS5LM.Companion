@@ -22,6 +22,7 @@ internal enum StartupAutoloadAbortOutcome
 internal static class PayloadManagerAutoload
 {
     private static readonly TimeSpan StartupWindow = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan FinalizationWindow = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(250);
 
     public static async Task<StartupAutoloadAbortOutcome> AbortStartupAsync(
@@ -75,7 +76,7 @@ internal static class PayloadManagerAutoload
             }
             catch (OperationCanceledException)
             {
-                return await FinalOutcomeAsync(manager, abortSent, info, cancellationToken);
+                return await FinalOutcomeAsync(manager, abortSent, info, cancellationToken, waitOverride);
             }
 
             if (run is null)
@@ -105,6 +106,11 @@ internal static class PayloadManagerAutoload
                 if (!await manager.AbortAutoloadAsync(phaseToken))
                 {
                     return StartupAutoloadAbortOutcome.Unconfirmed;
+                }
+
+                if (!await PollDelayAsync(delay, time, phaseToken, cancellationToken))
+                {
+                    return await FinalOutcomeAsync(manager, abortSent, info, cancellationToken, waitOverride);
                 }
 
                 continue;
@@ -141,22 +147,58 @@ internal static class PayloadManagerAutoload
             }
             catch (OperationCanceledException)
             {
-                return await FinalOutcomeAsync(manager, abortSent, info, cancellationToken);
+                return await FinalOutcomeAsync(manager, abortSent, info, cancellationToken, waitOverride);
             }
         }
 
-        return await FinalOutcomeAsync(manager, abortSent, info, cancellationToken);
+        return await FinalOutcomeAsync(manager, abortSent, info, cancellationToken, waitOverride);
+    }
+
+    private static async Task<bool> PollDelayAsync(TimeSpan delay, TimeProvider time, CancellationToken phaseToken, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(delay, time, phaseToken);
+            return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
     }
 
     private static async Task<StartupAutoloadAbortOutcome> FinalOutcomeAsync(
         IPayloadManagerAdmin manager,
         bool abortSent,
         Action<string>? info,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeSpan? waitOverride)
     {
+        var window = waitOverride is { } fast
+            ? TimeSpan.FromMilliseconds(Math.Max(fast.TotalMilliseconds * 5, 20))
+            : FinalizationWindow;
+        using var finalize = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        finalize.CancelAfter(window);
+        var token = finalize.Token;
+
         if (!abortSent)
         {
-            if (!await SendAbortAsync(manager, info, cancellationToken))
+            try
+            {
+                if (!await SendAbortAsync(manager, info, token))
+                {
+                    return StartupAutoloadAbortOutcome.Unconfirmed;
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (OperationCanceledException)
             {
                 return StartupAutoloadAbortOutcome.Unconfirmed;
             }
@@ -167,7 +209,7 @@ internal static class PayloadManagerAutoload
         AutoloadRun? run;
         try
         {
-            run = await manager.GetAutoloadRunAsync(cancellationToken);
+            run = await manager.GetAutoloadRunAsync(token);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
