@@ -103,7 +103,9 @@ public sealed class PayloadManagerAdminClient(HttpClient http, ILogger<PayloadMa
 
     public async Task UploadAsync(string fileName, Stream content, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, "./manage:upload?filename=" + Uri.EscapeDataString(fileName));
+        // Payload Manager 0.6.x defaults mode to "new" and rejects existing slots with HTTP 500; "replace"
+        // commits both fresh and existing slots atomically with fsync, and 0.5.x ignores the extra query parameter.
+        using var request = new HttpRequestMessage(HttpMethod.Post, "./manage:upload?filename=" + Uri.EscapeDataString(fileName) + "&mode=replace");
         request.Headers.Add(Marker, "1");
         request.Content = new StreamContent(content);
         request.Content.Headers.ContentType = new("application/octet-stream");

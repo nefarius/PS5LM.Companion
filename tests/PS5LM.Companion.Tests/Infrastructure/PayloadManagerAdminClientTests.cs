@@ -107,7 +107,7 @@ public sealed class PayloadManagerAdminClientTests
         var request = Assert.Single(handler.Requests);
         Assert.Equal(HttpMethod.Post, request.Method);
         Assert.Equal("/manage:upload", request.RequestUri!.AbsolutePath);
-        Assert.Equal("?filename=pldmgr_v0.6.5.elf", request.RequestUri.Query);
+        Assert.Equal("?filename=pldmgr_v0.6.5.elf&mode=replace", request.RequestUri.Query);
         Assert.Equal("1", request.Headers.GetValues("X-PLDMGR-Request").Single());
         Assert.Equal("application/octet-stream", request.Content!.Headers.ContentType!.MediaType);
     }

@@ -113,6 +113,9 @@ internal sealed class SetupHarness : IDisposable
     /// <summary><see cref="IPayloadManagerAdmin.GetProcessIdsAsync"/> answers null while the name list still works.</summary>
     public bool ProcessIdsUnreadable { get; set; }
 
+    /// <summary>Optional override for <see cref="IPayloadManagerAdmin.GetProcessIdsAsync"/> when set.</summary>
+    public Func<CancellationToken, Task<IReadOnlyDictionary<int, string>?>>? OnGetProcessIds { get; set; }
+
     /// <summary>
     /// When a launched payload has a process name, drop the pids that already use it and record this new one.
     /// Leave unset when the launch should not change the process list.
@@ -456,7 +459,9 @@ internal sealed class SetupHarness : IDisposable
             Task.FromResult<IReadOnlySet<string>?>(owner.ProcessListUnreadable ? null : owner.Processes.ToHashSet(StringComparer.OrdinalIgnoreCase));
 
         public Task<IReadOnlyDictionary<int, string>?> GetProcessIdsAsync(CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyDictionary<int, string>?>(owner.ProcessIdsUnreadable ? null : owner.Pids.ToDictionary(p => p.Key, p => p.Value));
+            owner.OnGetProcessIds is not null
+                ? owner.OnGetProcessIds(cancellationToken)
+                : Task.FromResult<IReadOnlyDictionary<int, string>?>(owner.ProcessIdsUnreadable ? null : owner.Pids.ToDictionary(p => p.Key, p => p.Value));
 
         public Task<bool> KillProcessAsync(int pid, CancellationToken cancellationToken)
         {

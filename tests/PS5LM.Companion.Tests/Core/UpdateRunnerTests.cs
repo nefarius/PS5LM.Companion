@@ -1111,4 +1111,64 @@ public sealed class UpdateRunnerTests
         Assert.Contains(report.Lines, line => line.Component == "Payload Manager" && line.Status == SetupStatus.Fail && line.Message.Contains("could not be confirmed stopped", StringComparison.Ordinal));
         Assert.DoesNotContain(harness.Events, e => e.StartsWith("upload:", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task Restart_fails_fast_when_payload_manager_stops_answering_during_handoff()
+    {
+        using var harness = RunningStaleFtpsrv(await PreparedAsync());
+        Stale(harness, "shadowmountplus.elf");
+        harness.Processes.Add("shadowmountplus.elf");
+        harness.Pids[42] = "shadowmountplus.elf";
+
+        var probesAfterLoad = 0;
+        harness.OnGetProcessIds = async ct =>
+        {
+            if (!harness.Events.Contains("load:ftpsrv.elf"))
+            {
+                return harness.Pids.ToDictionary(p => p.Key, p => p.Value);
+            }
+
+            probesAfterLoad++;
+            // Simulate a panicked console dropping SYN packets until the per-probe timeout cancels it.
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return null;
+        };
+
+        var runner = new UpdateRunner(
+            harness.Manifest,
+            new UpdateOptions("ps5.test", null) { Restart = true, WaitOverride = TimeSpan.FromMilliseconds(5) },
+            new SetupServices(harness.Manager, harness.Artifacts, harness.Files, harness.Probe, harness.Elfldr, harness.VoidShell, new SetupHarness.FakeUi(harness), TimeProvider.System));
+
+        var report = await runner.RunAsync(CancellationToken.None);
+
+        Assert.Equal(2, report.ExitCode);
+        Assert.Equal(3, probesAfterLoad);
+        Assert.Contains(report.Lines, line => line.Component == "ftpsrv" && line.Status == SetupStatus.Fail && line.Message.Contains("stopped answering", StringComparison.Ordinal));
+        Assert.DoesNotContain("load:shadowmountplus.elf", harness.Events);
+    }
+
+    [Fact]
+    public async Task Restart_succeeds_after_transient_process_list_blips_during_handoff()
+    {
+        using var harness = RunningStaleFtpsrv(await PreparedAsync());
+        harness.HandoffPid = 99;
+
+        var blips = 0;
+        harness.OnGetProcessIds = _ =>
+        {
+            if (harness.Events.Contains("load:ftpsrv.elf") && blips < 2)
+            {
+                blips++;
+                return Task.FromResult<IReadOnlyDictionary<int, string>?>(null);
+            }
+
+            return Task.FromResult<IReadOnlyDictionary<int, string>?>(harness.Pids.ToDictionary(p => p.Key, p => p.Value));
+        };
+
+        var report = await Runner(harness, restart: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.Equal(2, blips);
+        Assert.Contains(report.Lines, line => line.Component == "ftpsrv" && line.Status == SetupStatus.Ok && line.Message.Contains("handed over", StringComparison.Ordinal));
+    }
 }
