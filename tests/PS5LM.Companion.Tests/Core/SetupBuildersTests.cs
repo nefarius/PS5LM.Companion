@@ -24,8 +24,8 @@ public sealed class SetupBuildersTests
             AutoloadListBuilder.Build(manifest.Payloads.Select(p => ($"local/{p.Id}", p.DelayAfterMs)), null));
         var voidshell = manifest.Payloads.Single(p => p.Id == "voidshell");
         Assert.False(voidshell.Optional);
-        Assert.Equal("v1.1.1-nefarius.4", voidshell.Version);
-        Assert.StartsWith("https://github.com/nefarius/voidshell/releases/download/v1.1.1-nefarius.4/", voidshell.Url, StringComparison.Ordinal);
+        Assert.Equal("v1.1.1-nefarius.5", voidshell.Version);
+        Assert.StartsWith("https://github.com/nefarius/voidshell/releases/download/v1.1.1-nefarius.5/", voidshell.Url, StringComparison.Ordinal);
         Assert.Equal("/data/voidshell/www/index.html", voidshell.Files!.Single().Target);
         Assert.False(voidshell.SelfReplacing);
         var shadow = manifest.Payloads.Single(p => p.Id == "shadowmountplus");
@@ -33,8 +33,8 @@ public sealed class SetupBuildersTests
         Assert.Null(shadow.PidFile);
         Assert.False(shadow.HandoffWhileTitleRuns);
         var ftpsrv = manifest.Payloads.Single(p => p.Id == "ftpsrv");
-        Assert.Equal("v0.22-nefarius.1", ftpsrv.Version);
-        Assert.StartsWith("https://github.com/nefarius/ftpsrv/releases/download/v0.22-nefarius.1/", ftpsrv.Url, StringComparison.Ordinal);
+        Assert.Equal("v0.22-nefarius.2", ftpsrv.Version);
+        Assert.StartsWith("https://github.com/nefarius/ftpsrv/releases/download/v0.22-nefarius.2/", ftpsrv.Url, StringComparison.Ordinal);
         Assert.True(ftpsrv.SelfReplacing);
         Assert.True(ftpsrv.HandoffWhileTitleRuns);
         Assert.Equal(2121, ftpsrv.Ready.Port);

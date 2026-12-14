@@ -17,8 +17,13 @@ Payload Manager can stay alive while its HTTP server is stuck: port 8084 accepts
 6. Waits up to 60 s for `/version`, aborts the restarted manager's startup autoload (`POST /abort`) when
    `AUTOLOAD_ENABLED` is on so already-running payloads are not launched again, then refreshes the status.
 
-Only one restart runs per console. Payloads that are already running (kstuff, etaHEN, ShadowMountPlus, ...) are not touched, and
-autoload is not run again.
+Only one restart runs per console. Already-running payloads (kstuff, etaHEN, ShadowMountPlus, ...) are not stopped by
+the restart, and Companion sends `POST /abort` as soon as the replacement manager answers so startup autoload is
+cancelled during its countdown (recommended 10 s). Because Payload Manager has no pre-launch flag to suppress autoload
+before its HTTP daemon accepts requests, a 0 s countdown or delayed response can still let early entries run; when
+`/autoload_status` cannot be confirmed aborted with zero entries launched, the restart result warns you to wait or
+reboot before changing payloads. Once the old manager has been asked to stop, recovery finishes launching the
+replacement even if the HTTP caller disconnects.
 
 ## Entry points
 
@@ -29,9 +34,9 @@ autoload is not run again.
 ## Requirements
 
 - elfldr listening on its port.
-- For a manager that does not exit by itself: the VoidShell fork release that serves `/api/processes` and `/api/kill`
-  (`v1.1.1-nefarius.4` or newer). The reported version stays `V1.1`; an older VoidShell answers `404`, and the restart then says
-  to run `update`.
+- For a manager that does not exit by itself: the VoidShell fork release that serves working `/api/processes` and `/api/kill`
+  on PS5 (`v1.1.1-nefarius.5` or newer; `v1.1.1-nefarius.4` exposed the endpoints but failed `sysctl` with `KERN_PROC_ALL` on PS5).
+  The reported version stays `V1.1`; an older VoidShell answers `404`, and the restart then says to run `update`.
 
 ## When a restart will not help
 

@@ -32,7 +32,11 @@ public sealed class PayloadManagerRestartTests
 
         public bool FetchWorks { get; set; } = true;
 
-        public Task<bool> AcceptsAsync(CancellationToken cancellationToken) => Task.FromResult(ElfldrAccepts);
+        public Task<bool> AcceptsAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(ElfldrAccepts);
+        }
 
         public bool Started { get; private set; }
 
@@ -40,7 +44,11 @@ public sealed class PayloadManagerRestartTests
 
         public List<string> Sent { get; } = [];
 
-        public Task<string?> GetVersionAsync(CancellationToken cancellationToken) => Task.FromResult<string?>(Started && NewManagerAnswers ? "0.6.3" : null);
+        public Task<string?> GetVersionAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult<string?>(Started && NewManagerAnswers ? "0.6.3" : null);
+        }
 
         public Task ShutdownAsync(CancellationToken cancellationToken)
         {
@@ -53,10 +61,19 @@ public sealed class PayloadManagerRestartTests
             return Task.CompletedTask;
         }
 
-        public Task<bool> PortOpenAsync(int port, CancellationToken cancellationToken) => Task.FromResult(PortOpen);
+        public Action? OnPortCheck { get; set; }
+
+        public Task<bool> PortOpenAsync(int port, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var open = PortOpen;
+            OnPortCheck?.Invoke();
+            return Task.FromResult(open);
+        }
 
         public Task<IReadOnlyList<RemoteProcess>?> ListAsync(CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (ExitsAfterListing)
             {
                 PortOpen = false;
@@ -65,9 +82,13 @@ public sealed class PayloadManagerRestartTests
             return Task.FromResult<IReadOnlyList<RemoteProcess>?>(ProcessApi ? [new(1, "init"), new(77, "pldmgr_v0.6.3.el"), new(90, "ftpsrv.elf")] : null);
         }
 
+        public Action? OnKill { get; set; }
+
         public Task<bool> KillAsync(int pid, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Killed.Add(pid);
+            OnKill?.Invoke();
             if (KillWorks)
             {
                 PortOpen = false;
@@ -78,6 +99,7 @@ public sealed class PayloadManagerRestartTests
 
         public Task SendAsync(string filePath, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!ElfldrWorks)
             {
                 throw new IOException("refused");
@@ -112,10 +134,15 @@ public sealed class PayloadManagerRestartTests
 
         public bool AbortAutoloadSucceeds { get; set; } = true;
 
-        public Task<AutoloadConfig?> GetAutoloadAsync(CancellationToken cancellationToken) => Task.FromResult(Autoload);
+        public Task<AutoloadConfig?> GetAutoloadAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(Autoload);
+        }
 
         public Task<AutoloadRun?> GetAutoloadRunAsync(CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (AutoloadRuns.Count == 0)
             {
                 return Task.FromResult<AutoloadRun?>(null);
@@ -127,11 +154,12 @@ public sealed class PayloadManagerRestartTests
 
         public Task<bool> AbortAutoloadAsync(CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             AbortAutoloadCalls++;
-            if (AutoloadRuns.Count > 0 && AutoloadRuns.Peek() is { InProgress: true })
+            if (AutoloadRuns.Count > 0 && AutoloadRuns.Peek() is { InProgress: true } current)
             {
                 AutoloadRuns.Clear();
-                AutoloadRuns.Enqueue(new AutoloadRun("aborted", -1, null, 0, 7));
+                AutoloadRuns.Enqueue(new AutoloadRun("aborted", -1, null, current.Done, current.Total));
             }
 
             return Task.FromResult(AbortAutoloadSucceeds);
@@ -356,5 +384,90 @@ public sealed class PayloadManagerRestartTests
 
         Assert.Equal(OperationOutcome.Completed, result.Outcome);
         Assert.Contains("could not be confirmed stopped", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Restart_warns_when_startup_autoload_aborted_after_entries_already_ran()
+    {
+        var console = new Console
+        {
+            ShutdownWorks = true,
+            Autoload = new AutoloadConfig(true, "local/elfldr,!6000,local/kstuff-lite", 0, DelayReported: true),
+        };
+        console.AutoloadRuns.Enqueue(new AutoloadRun("aborted", 0, null, 1, 7));
+
+        var result = await Service(console).RestartAsync(CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Completed, result.Outcome);
+        Assert.Contains("could not be confirmed stopped", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Restart_warns_when_executing_autoload_aborts_with_completed_entries()
+    {
+        var console = new Console
+        {
+            ShutdownWorks = true,
+            Autoload = new AutoloadConfig(true, "local/elfldr,!6000,local/kstuff-lite", 0, DelayReported: true),
+        };
+        console.AutoloadRuns.Enqueue(new AutoloadRun("executing", 0, "local/kstuff-lite", 1, 7));
+
+        var result = await Service(console).RestartAsync(CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Completed, result.Outcome);
+        Assert.Equal(1, console.AbortAutoloadCalls);
+        Assert.Contains("could not be confirmed stopped", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Caller_cancellation_after_voidshell_kill_still_launches_replacement_and_aborts_autoload()
+    {
+        using var cts = new CancellationTokenSource();
+        var console = new Console
+        {
+            Autoload = new AutoloadConfig(true, "local/elfldr,!6000,local/kstuff-lite", 10, DelayReported: true),
+            OnKill = () => cts.Cancel(),
+        };
+        console.AutoloadRuns.Enqueue(new AutoloadRun("waiting", 10, null, 0, 7));
+
+        var result = await Service(console).RestartAsync(cts.Token);
+
+        Assert.Equal(OperationOutcome.Completed, result.Outcome);
+        Assert.Equal([77], console.Killed);
+        Assert.Equal(["cache/abc"], console.Sent);
+        Assert.Equal(1, console.AbortAutoloadCalls);
+    }
+
+    [Fact]
+    public async Task Caller_cancellation_before_stopping_leaves_console_untouched()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var console = new Console();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Service(console).RestartAsync(cts.Token));
+
+        Assert.Empty(console.Killed);
+        Assert.Empty(console.Sent);
+        Assert.True(console.PortOpen);
+    }
+
+    [Fact]
+    public async Task Caller_cancellation_after_closed_port_check_cancels_before_sending_to_elfldr()
+    {
+        using var cts = new CancellationTokenSource();
+        var console = new Console
+        {
+            PortOpen = false,
+            Autoload = new AutoloadConfig(true, "local/elfldr,!6000,local/kstuff-lite", 10, DelayReported: true),
+            OnPortCheck = () => cts.Cancel(),
+        };
+        console.AutoloadRuns.Enqueue(new AutoloadRun("waiting", 10, null, 0, 7));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Service(console).RestartAsync(cts.Token));
+
+        Assert.Empty(console.Killed);
+        Assert.Empty(console.Sent);
+        Assert.Equal(0, console.AbortAutoloadCalls);
     }
 }

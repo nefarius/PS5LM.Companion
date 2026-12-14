@@ -72,7 +72,7 @@ internal sealed class FtpsrvStandIn : IAsyncDisposable
         var cwd = "/";
         TcpListener? passive = null;
         await writer.WriteLineAsync("220-Welcome to ftpsrv.elf");
-        await writer.WriteLineAsync("220-Version: v0.21.1");
+        await writer.WriteLineAsync("220-Version: v0.22-nefarius.2");
         await writer.WriteLineAsync("220 Service is ready");
 
         while (await reader.ReadLineAsync() is { } line)
@@ -113,7 +113,7 @@ internal sealed class FtpsrvStandIn : IAsyncDisposable
                     var listing = cwd == "/data/shadowmount" ? "mlsd-shadowmount.txt"
                         : cwd == "/data/OnionHEN/games" ? "mlsd-empty.txt"
                         : "mlsd-ignored-path.txt";
-                    var body = FixtureFiles.ReadBytes("ftpsrv", "0.21.1", listing);
+                    var body = FixtureFiles.ReadBytes("ftpsrv", "0.22-nefarius.2", listing);
                     if (passive is null)
                     {
                         await writer.WriteLineAsync("425 No data connection");

@@ -1,0 +1,7 @@
+type=dir;size=65536;modify=20261108013903; .
+type=dir;size=65536;modify=20261214033828; ..
+type=file;size=8832;modify=20261025194706; config.ini
+type=file;size=0;modify=20261025214058; manual.lst
+type=file;size=104429031;modify=20261214015946; debug.log
+type=file;size=103682;modify=20261025194706; smp_icon.png
+type=file;size=1236084;modify=20261108013903; debug.log.1
