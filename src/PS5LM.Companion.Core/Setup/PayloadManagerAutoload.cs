@@ -83,7 +83,7 @@ internal static class PayloadManagerAutoload
             {
                 if (!abortSent)
                 {
-                    if (!await SendAbortAsync(manager, info, phaseToken))
+                    if (!await SendAbortAsync(manager, info, phaseToken, cancellationToken))
                     {
                         return StartupAutoloadAbortOutcome.Unconfirmed;
                     }
@@ -103,7 +103,7 @@ internal static class PayloadManagerAutoload
                     abortSent = true;
                 }
 
-                if (!await manager.AbortAutoloadAsync(phaseToken))
+                if (!await TryAbortAsync(manager, phaseToken, cancellationToken))
                 {
                     return StartupAutoloadAbortOutcome.Unconfirmed;
                 }
@@ -128,7 +128,7 @@ internal static class PayloadManagerAutoload
 
             if (config is null && !abortSent)
             {
-                if (!await SendAbortAsync(manager, info, phaseToken))
+                if (!await SendAbortAsync(manager, info, phaseToken, cancellationToken))
                 {
                     return StartupAutoloadAbortOutcome.Unconfirmed;
                 }
@@ -189,7 +189,7 @@ internal static class PayloadManagerAutoload
         {
             try
             {
-                if (!await SendAbortAsync(manager, info, token))
+                if (!await SendAbortAsync(manager, info, token, cancellationToken))
                 {
                     return StartupAutoloadAbortOutcome.Unconfirmed;
                 }
@@ -230,10 +230,30 @@ internal static class PayloadManagerAutoload
             : StartupAutoloadAbortOutcome.Unconfirmed;
     }
 
-    private static async Task<bool> SendAbortAsync(IPayloadManagerAdmin manager, Action<string>? info, CancellationToken cancellationToken)
+    private static async Task<bool> SendAbortAsync(
+        IPayloadManagerAdmin manager,
+        Action<string>? info,
+        CancellationToken requestToken,
+        CancellationToken callerToken)
     {
         info?.Invoke("Cancelling Payload Manager startup autoload");
-        return await manager.AbortAutoloadAsync(cancellationToken);
+        return await TryAbortAsync(manager, requestToken, callerToken);
+    }
+
+    private static async Task<bool> TryAbortAsync(IPayloadManagerAdmin manager, CancellationToken requestToken, CancellationToken callerToken)
+    {
+        try
+        {
+            return await manager.AbortAutoloadAsync(requestToken);
+        }
+        catch (OperationCanceledException) when (callerToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
     }
 
     private static bool IsTerminal(string? state) =>

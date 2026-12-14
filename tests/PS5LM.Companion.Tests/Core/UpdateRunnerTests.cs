@@ -1106,7 +1106,8 @@ public sealed class UpdateRunnerTests
 
         var report = await Runner(harness, upgradePayloadManager: true).RunAsync(CancellationToken.None);
 
-        Assert.Equal(0, report.ExitCode);
-        Assert.Contains(report.Lines, line => line.Component == "Payload Manager" && line.Status == SetupStatus.Warn && line.Message.Contains("could not be confirmed stopped", StringComparison.Ordinal));
+        Assert.Equal(2, report.ExitCode);
+        Assert.Contains(report.Lines, line => line.Component == "Payload Manager" && line.Status == SetupStatus.Fail && line.Message.Contains("could not be confirmed stopped", StringComparison.Ordinal));
+        Assert.DoesNotContain(harness.Events, e => e.StartsWith("upload:", StringComparison.Ordinal));
     }
 }
