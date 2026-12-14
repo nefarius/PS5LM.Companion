@@ -58,19 +58,22 @@ public sealed class UpdateRunner
             if (await CheckPayloadManagerAsync(cancellationToken))
             {
                 await UpdatePayloadsAsync(cancellationToken);
-                await UpdateExtraFilesAsync(cancellationToken);
-                if (_options.IncludeApps)
+                if (!_managerLost)
                 {
-                    await UpdateAppsAsync(cancellationToken);
-                }
+                    await UpdateExtraFilesAsync(cancellationToken);
+                    if (_options.IncludeApps)
+                    {
+                        await UpdateAppsAsync(cancellationToken);
+                    }
 
-                if (_options.IncludeSettings)
-                {
-                    await UpdateSettingsAsync(cancellationToken);
-                }
+                    if (_options.IncludeSettings)
+                    {
+                        await UpdateSettingsAsync(cancellationToken);
+                    }
 
-                // Last: replacing ftpsrv or VoidShell drops connections the steps above still use.
-                await RestartOrWarnAsync(cancellationToken);
+                    // Last: replacing ftpsrv or VoidShell drops connections the steps above still use.
+                    await RestartOrWarnAsync(cancellationToken);
+                }
             }
         }
         catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -178,6 +181,11 @@ public sealed class UpdateRunner
                         Add(payload.Name, SetupStatus.Ok, $"{payload.Version} is current.");
                         continue;
                     }
+                }
+
+                if (_managerLost)
+                {
+                    return;
                 }
 
                 if (remote is null)
@@ -339,7 +347,11 @@ public sealed class UpdateRunner
             return false;
         }
 
-        var processes = await _services.Manager.GetProcessIdsAsync(cancellationToken);
+        var probeTimeout = _options.WaitOverride is { } fastProbe
+            ? TimeSpan.FromMilliseconds(Math.Max(fastProbe.TotalMilliseconds * 5, 25))
+            : HandoffProbeTimeout;
+
+        var processes = await ProbeProcessIdsAsync(probeTimeout, cancellationToken);
         if (processes is null)
         {
             Add(payload.Name, SetupStatus.Warn, $"{uploadedNote}. Not restarted: Payload Manager's process list could not be read.");
@@ -367,12 +379,9 @@ public sealed class UpdateRunner
         var timeout = _options.WaitOverride is { } fastTimeout
             ? TimeSpan.FromMilliseconds(Math.Max(fastTimeout.TotalMilliseconds * 40, 200))
             : TimeSpan.FromSeconds(SelfReplaceHandoffSeconds + payload.ReadyTimeoutSeconds);
-        var probeTimeout = _options.WaitOverride is { } fastProbe
-            ? TimeSpan.FromMilliseconds(Math.Max(fastProbe.TotalMilliseconds * 5, 25))
-            : HandoffProbeTimeout;
         var deadline = _services.Time.GetUtcNow() + timeout;
         var handedOver = false;
-        var everAnswered = false;
+        var lastProbeAnswered = false;
         var unreachableProbes = 0;
 
         while (true)
@@ -380,7 +389,7 @@ public sealed class UpdateRunner
             var now = await ProbeProcessIdsAsync(probeTimeout, cancellationToken);
             if (now is not null)
             {
-                everAnswered = true;
+                lastProbeAnswered = true;
                 unreachableProbes = 0;
                 if (previous.All(pid => !now.ContainsKey(pid))
                     && now.Any(process => !previous.Contains(process.Key) && names.Contains(process.Value, StringComparer.OrdinalIgnoreCase)))
@@ -389,15 +398,19 @@ public sealed class UpdateRunner
                     break;
                 }
             }
-            else if (++unreachableProbes >= HandoffUnreachableLimit)
+            else
             {
-                _managerLost = true;
-                break;
+                lastProbeAnswered = false;
+                if (++unreachableProbes >= HandoffUnreachableLimit)
+                {
+                    _managerLost = true;
+                    break;
+                }
             }
 
             if (_services.Time.GetUtcNow() >= deadline)
             {
-                if (!everAnswered)
+                if (!lastProbeAnswered)
                 {
                     _managerLost = true;
                 }

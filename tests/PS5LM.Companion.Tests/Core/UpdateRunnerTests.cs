@@ -1,5 +1,7 @@
 using System.Text;
 
+using Microsoft.Extensions.Time.Testing;
+
 using PS5LM.Companion.Core.Setup;
 using PS5LM.Companion.Tests.Support;
 
@@ -1121,28 +1123,92 @@ public sealed class UpdateRunnerTests
         harness.Pids[42] = "shadowmountplus.elf";
 
         var probesAfterLoad = 0;
-        harness.OnGetProcessIds = async ct =>
+        harness.OnGetProcessIds = _ =>
         {
             if (!harness.Events.Contains("load:ftpsrv.elf"))
             {
-                return harness.Pids.ToDictionary(p => p.Key, p => p.Value);
+                return Task.FromResult<IReadOnlyDictionary<int, string>?>(harness.Pids.ToDictionary(p => p.Key, p => p.Value));
             }
 
             probesAfterLoad++;
-            // Simulate a panicked console dropping SYN packets until the per-probe timeout cancels it.
-            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
-            return null;
+            return Task.FromResult<IReadOnlyDictionary<int, string>?>(null);
+        };
+
+        var report = await Runner(harness, restart: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(2, report.ExitCode);
+        Assert.Equal(3, probesAfterLoad);
+        Assert.Contains(report.Lines, line => line.Component == "ftpsrv" && line.Status == SetupStatus.Fail && line.Message.Contains("stopped answering", StringComparison.Ordinal));
+        Assert.DoesNotContain("load:shadowmountplus.elf", harness.Events);
+    }
+
+    [Fact]
+    public async Task Manager_loss_during_ftpsrv_recovery_stops_remaining_payload_updates()
+    {
+        using var harness = await PreparedAsync();
+        var elfldrPath = harness.Stored.Single(s => s.FileName == "elfldr.elf").Path!;
+        harness.Files.Unreadable.Add(elfldrPath);
+        Stale(harness, "shadowmountplus.elf");
+        harness.Pids[31] = "ftpsrv.elf";
+
+        harness.OnGetProcessIds = _ =>
+            Task.FromResult<IReadOnlyDictionary<int, string>?>(
+                harness.Events.Contains("load:ftpsrv.elf")
+                    ? null
+                    : harness.Pids.ToDictionary(p => p.Key, p => p.Value));
+
+        var report = await Runner(harness, restart: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(2, report.ExitCode);
+        Assert.Contains(report.Lines, line => line.Component == "ftpsrv" && line.Status == SetupStatus.Fail && line.Message.Contains("stopped answering", StringComparison.Ordinal));
+        Assert.DoesNotContain("upload:shadowmountplus.elf", harness.Events);
+        Assert.DoesNotContain("load:shadowmountplus.elf", harness.Events);
+    }
+
+    [Fact]
+    public async Task Restart_marks_manager_lost_when_process_list_stops_answering_near_deadline()
+    {
+        using var harness = RunningStaleFtpsrv(await PreparedAsync());
+        Stale(harness, "shadowmountplus.elf");
+        harness.Processes.Add("shadowmountplus.elf");
+        harness.Pids[42] = "shadowmountplus.elf";
+
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 14, 0, 0, 0, TimeSpan.Zero));
+        var probesAfterLoad = 0;
+        harness.OnGetProcessIds = _ =>
+        {
+            if (!harness.Events.Contains("load:ftpsrv.elf"))
+            {
+                return Task.FromResult<IReadOnlyDictionary<int, string>?>(harness.Pids.ToDictionary(p => p.Key, p => p.Value));
+            }
+
+            probesAfterLoad++;
+            if (probesAfterLoad == 1)
+            {
+                return Task.FromResult<IReadOnlyDictionary<int, string>?>(harness.Pids.ToDictionary(p => p.Key, p => p.Value));
+            }
+
+            // Second probe is unreachable and time has reached the scaled handoff deadline.
+            time.Advance(TimeSpan.FromMilliseconds(200));
+            return Task.FromResult<IReadOnlyDictionary<int, string>?>(null);
         };
 
         var runner = new UpdateRunner(
             harness.Manifest,
-            new UpdateOptions("ps5.test", null) { Restart = true, WaitOverride = TimeSpan.FromMilliseconds(5) },
-            new SetupServices(harness.Manager, harness.Artifacts, harness.Files, harness.Probe, harness.Elfldr, harness.VoidShell, new SetupHarness.FakeUi(harness), TimeProvider.System));
+            new UpdateOptions("ps5.test", null) { Restart = true, WaitOverride = TimeSpan.FromMilliseconds(2) },
+            new SetupServices(harness.Manager, harness.Artifacts, harness.Files, harness.Probe, harness.Elfldr, harness.VoidShell, new SetupHarness.FakeUi(harness), time));
 
-        var report = await runner.RunAsync(CancellationToken.None);
+        var runTask = runner.RunAsync(CancellationToken.None);
+        while (!runTask.IsCompleted)
+        {
+            time.Advance(TimeSpan.FromMilliseconds(5));
+            await Task.Delay(1);
+        }
+
+        var report = await runTask;
 
         Assert.Equal(2, report.ExitCode);
-        Assert.Equal(3, probesAfterLoad);
+        Assert.Equal(2, probesAfterLoad);
         Assert.Contains(report.Lines, line => line.Component == "ftpsrv" && line.Status == SetupStatus.Fail && line.Message.Contains("stopped answering", StringComparison.Ordinal));
         Assert.DoesNotContain("load:shadowmountplus.elf", harness.Events);
     }
