@@ -14,7 +14,8 @@ Payload Manager can stay alive while its HTTP server is stuck: port 8084 accepts
 4. If the port is still open, asks VoidShell for `GET /api/processes` and kills every process whose name starts with
    `pldmgr` (`POST /api/kill`), then waits for the port to close.
 5. Sends the pinned file to elfldr.
-6. Waits up to 60 s for `/version`, then refreshes the status.
+6. Waits up to 60 s for `/version`, aborts the restarted manager's startup autoload (`POST /abort`) when
+   `AUTOLOAD_ENABLED` is on so already-running payloads are not launched again, then refreshes the status.
 
 Only one restart runs per console. Payloads that are already running (kstuff, etaHEN, ShadowMountPlus, ...) are not touched, and
 autoload is not run again.

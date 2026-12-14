@@ -156,7 +156,9 @@ To switch now it then:
 
 1. makes sure elfldr listens on 9021 (stores and launches it through the old manager if not);
 2. only then shuts the old manager down and waits for port 8084 to close;
-3. sends the new file to elfldr on 9021 and waits up to 60 s for `/version`.
+3. sends the new file to elfldr on 9021 and waits up to 60 s for `/version`;
+4. if `AUTOLOAD_ENABLED` is on, aborts the new manager's startup autoload (`POST /abort`) so it does not re-launch
+   already-running payloads (such as a second `kstuff`) while leaving saved boot autoload settings intact.
 
 If step 3 fails, Payload Manager stays down until the console starts its autoloader again, then it comes up as the new version.
 Setup says so and exits with 2. If step 1 fails, nothing is shut down.

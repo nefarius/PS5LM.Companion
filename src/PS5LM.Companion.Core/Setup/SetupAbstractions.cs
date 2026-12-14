@@ -89,6 +89,9 @@ public interface IPayloadManagerAdmin
     /// <param name="delaySeconds">Countdown before the list runs, in seconds. Payload Manager stores 0 through 3600.</param>
     Task SetAutoloadAsync(bool enabled, string list, int delaySeconds, CancellationToken cancellationToken);
 
+    /// <summary>Aborts an active startup autoload countdown or sequence (<c>POST /abort</c>) without changing saved autoload settings.</summary>
+    Task<bool> AbortAutoloadAsync(CancellationToken cancellationToken) => Task.FromResult(false);
+
     /// <summary>Asks the running manager to exit.</summary>
     Task ShutdownAsync(CancellationToken cancellationToken);
 }

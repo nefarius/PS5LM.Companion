@@ -70,6 +70,7 @@ internal sealed class PayloadManagerUpgrade(
             return false;
         }
 
+        await PayloadManagerAutoload.AbortStartupAsync(services.Manager, options.WaitOverride, info, services.Time, cancellationToken);
         add(Component, SetupStatus.Ok, $"Upgraded to {wanted.Version}.");
         return true;
     }

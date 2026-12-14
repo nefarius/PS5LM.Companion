@@ -1067,4 +1067,26 @@ public sealed class UpdateRunnerTests
         Assert.Empty(harness.Events);
         Assert.Contains(report.Lines, line => line.Component == "OnionHEN" && line.Status == SetupStatus.Warn && line.Message.Contains("ahead of OnionHEN", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task Upgrading_payload_manager_aborts_restarted_startup_autoload_without_disabling_it()
+    {
+        using var harness = await PreparedAsync();
+        harness.Version = "0.6.3";
+        harness.Consent = true;
+        // Before upgrade: boot autoload already finished. After restart: "disabled" while repository_ensure_fresh runs, then "waiting".
+        harness.AutoloadRuns.Enqueue(new AutoloadRun("done", 0, "DONE", 7, 7));
+        harness.AutoloadRuns.Enqueue(new AutoloadRun("disabled", -1, null, 0, 0));
+        harness.AutoloadRuns.Enqueue(new AutoloadRun("waiting", 10, null, 0, 7));
+        harness.Events.Clear();
+
+        var report = await Runner(harness, upgradePayloadManager: true)
+            .RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.Equal(1, harness.AbortAutoloadCalls);
+        Assert.True(harness.Autoload.Enabled);
+        Assert.Contains("abort_autoload", harness.Events);
+        Assert.Contains(report.Lines, line => line.Component == "Payload Manager" && line.Status == SetupStatus.Ok);
+    }
 }

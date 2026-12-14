@@ -341,6 +341,45 @@ public sealed class PayloadManagerAdminClient(HttpClient http, ILogger<PayloadMa
         }
     }
 
+    public async Task<bool> AbortAutoloadAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var response = await SendAbortAsync(HttpMethod.Post, cancellationToken);
+            if (response.StatusCode == HttpStatusCode.MethodNotAllowed)
+            {
+                response.Dispose();
+                response = await SendAbortAsync(HttpMethod.Get, cancellationToken);
+            }
+
+            using var _ = response;
+            if (!response.IsSuccessStatusCode)
+            {
+                var body = Snippet(await response.Content.ReadAsStringAsync(cancellationToken));
+                logger?.LogWarning(
+                    "Payload Manager {BaseAddress} refused /abort with HTTP {StatusCode}: {Body}",
+                    BaseAddressForLog,
+                    (int)response.StatusCode,
+                    body);
+                return false;
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (IsTransportFailure(ex, cancellationToken))
+        {
+            logger?.LogWarning(ex, "Payload Manager {BaseAddress} /abort request failed", BaseAddressForLog);
+            return false;
+        }
+    }
+
+    private async Task<HttpResponseMessage> SendAbortAsync(HttpMethod method, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(method, "abort");
+        request.Headers.Add(Marker, "1");
+        return await http.SendAsync(request, cancellationToken);
+    }
+
     public async Task ShutdownAsync(CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "shutdown");

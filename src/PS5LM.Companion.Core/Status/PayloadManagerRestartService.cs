@@ -85,6 +85,11 @@ public sealed class PayloadManagerRestartService(
             }
 
             var answered = await WaitAsync(async ct => await recovery.Manager.GetVersionAsync(ct) is not null, 60, cancellationToken);
+            if (answered)
+            {
+                await PayloadManagerAutoload.AbortStartupAsync(recovery.Manager, WaitOverride, null, time, cancellationToken);
+            }
+
             store.Publish(await status.RefreshAsync(cancellationToken));
             return answered
                 ? new OperationResult(OperationOutcome.Completed, $"Payload Manager {recovery.Pinned.Version} was restarted and answers again.")

@@ -252,6 +252,34 @@ public sealed class PayloadManagerAdminClientTests
         Assert.DoesNotContain("user:", entry.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Abort_autoload_posts_with_marker_falls_back_on_405_and_logs_on_500()
+    {
+        var postHandler = new StubHandler(_ => Text("Autoload sequence aborted."));
+        Assert.True(await Client(postHandler).AbortAutoloadAsync(CancellationToken.None));
+        var post = Assert.Single(postHandler.Requests);
+        Assert.Equal(HttpMethod.Post, post.Method);
+        Assert.Equal("/abort", post.RequestUri!.AbsolutePath);
+        Assert.Equal("1", post.Headers.GetValues("X-PLDMGR-Request").Single());
+
+        var legacyHandler = new StubHandler(r => r.Method == HttpMethod.Post
+            ? Text("method not allowed", HttpStatusCode.MethodNotAllowed)
+            : Text("Autoload sequence aborted."));
+        Assert.True(await Client(legacyHandler).AbortAutoloadAsync(CancellationToken.None));
+        Assert.Equal([HttpMethod.Post, HttpMethod.Get], legacyHandler.Requests.Select(r => r.Method).ToArray());
+
+        var logger = new RecordingLogger<PayloadManagerAdminClient>();
+        var http = new HttpClient(new StubHandler(_ => Text("boom", HttpStatusCode.InternalServerError)))
+        {
+            BaseAddress = new Uri("http://user:secret@ps5.test:8084/"),
+        };
+        Assert.False(await new PayloadManagerAdminClient(http, logger).AbortAutoloadAsync(CancellationToken.None));
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal(Microsoft.Extensions.Logging.LogLevel.Warning, entry.Level);
+        Assert.Contains("500", entry.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret", entry.Message, StringComparison.Ordinal);
+    }
+
     private sealed class RecordingLogger<T> : Microsoft.Extensions.Logging.ILogger<T>
     {
         public List<(Microsoft.Extensions.Logging.LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
