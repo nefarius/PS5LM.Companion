@@ -113,7 +113,10 @@ public sealed class LiveConsoleSmokeTests
         var payloads = await ctx.Manager.ListPayloadsAsync(cts.Token);
         Assert.NotEmpty(payloads);
 
-        foreach (var item in payloads.Where(p => !string.IsNullOrWhiteSpace(p.Path)))
+        var payloadsWithPaths = payloads.Where(p => !string.IsNullOrWhiteSpace(p.Path)).ToList();
+        Assert.NotEmpty(payloadsWithPaths);
+
+        foreach (var item in payloadsWithPaths)
         {
             var path = item.Path!;
             var split = path.LastIndexOf('/');

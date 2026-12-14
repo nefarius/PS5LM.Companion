@@ -30,9 +30,10 @@ Maintenance prerequisite and recovery for mutating runs:
 - Run mutating tests only against an idle, prepared console with no concurrent Companion transfers, inference workloads,
   or other test runners targeting the same host.
 - If a mutating run fails or is cancelled mid-test, verify that Payload Manager (`:8084`) and `ftpsrv` (`:2121`) are
-  answering before resuming normal workloads. If Payload Manager stayed stopped, re-launch it via `elfldr` (`:9021`) or
-  the companion's **Restart Payload Manager** action; if FTP stayed down, recover it with
-  `dotnet run --project src/PS5LM.Companion.App -- update --host <host> --restart`.
+  answering before resuming normal workloads, and check Payload Manager's `/autoload_status` (idle/aborted) and
+  `/processes_list` (no duplicate `kstuff.elf`) if a restart was interrupted. If Payload Manager stayed stopped,
+  re-launch it via `elfldr` (`:9021`) or the companion's **Restart Payload Manager** action; if FTP stayed down, recover
+  it with `dotnet run --project src/PS5LM.Companion.App -- update --host <host> --restart`.
 
 Optional port overrides: `PS5_LIVE_FTP_PORT` (default `2121`), `PS5_LIVE_PM_PORT` (default `8084`),
 `PS5_LIVE_VOIDSHELL_PORT` (default `7007`), and `PS5_LIVE_ELFLDR_PORT` (default `9021`).
