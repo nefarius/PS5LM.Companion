@@ -61,10 +61,14 @@ public sealed class PayloadManagerRestartTests
             return Task.CompletedTask;
         }
 
+        public Action? OnPortCheck { get; set; }
+
         public Task<bool> PortOpenAsync(int port, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(PortOpen);
+            var open = PortOpen;
+            OnPortCheck?.Invoke();
+            return Task.FromResult(open);
         }
 
         public Task<IReadOnlyList<RemoteProcess>?> ListAsync(CancellationToken cancellationToken)
@@ -152,10 +156,10 @@ public sealed class PayloadManagerRestartTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             AbortAutoloadCalls++;
-            if (AutoloadRuns.Count > 0 && AutoloadRuns.Peek() is { InProgress: true })
+            if (AutoloadRuns.Count > 0 && AutoloadRuns.Peek() is { InProgress: true } current)
             {
                 AutoloadRuns.Clear();
-                AutoloadRuns.Enqueue(new AutoloadRun("aborted", -1, null, 0, 7));
+                AutoloadRuns.Enqueue(new AutoloadRun("aborted", -1, null, current.Done, current.Total));
             }
 
             return Task.FromResult(AbortAutoloadSucceeds);
@@ -399,6 +403,23 @@ public sealed class PayloadManagerRestartTests
     }
 
     [Fact]
+    public async Task Restart_warns_when_executing_autoload_aborts_with_completed_entries()
+    {
+        var console = new Console
+        {
+            ShutdownWorks = true,
+            Autoload = new AutoloadConfig(true, "local/elfldr,!6000,local/kstuff-lite", 0, DelayReported: true),
+        };
+        console.AutoloadRuns.Enqueue(new AutoloadRun("executing", 0, "local/kstuff-lite", 1, 7));
+
+        var result = await Service(console).RestartAsync(CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Completed, result.Outcome);
+        Assert.Equal(1, console.AbortAutoloadCalls);
+        Assert.Contains("could not be confirmed stopped", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Caller_cancellation_after_voidshell_kill_still_launches_replacement_and_aborts_autoload()
     {
         using var cts = new CancellationTokenSource();
@@ -429,5 +450,24 @@ public sealed class PayloadManagerRestartTests
         Assert.Empty(console.Killed);
         Assert.Empty(console.Sent);
         Assert.True(console.PortOpen);
+    }
+
+    [Fact]
+    public async Task Caller_cancellation_after_closed_port_check_cancels_before_sending_to_elfldr()
+    {
+        using var cts = new CancellationTokenSource();
+        var console = new Console
+        {
+            PortOpen = false,
+            Autoload = new AutoloadConfig(true, "local/elfldr,!6000,local/kstuff-lite", 10, DelayReported: true),
+            OnPortCheck = () => cts.Cancel(),
+        };
+        console.AutoloadRuns.Enqueue(new AutoloadRun("waiting", 10, null, 0, 7));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Service(console).RestartAsync(cts.Token));
+
+        Assert.Empty(console.Killed);
+        Assert.Empty(console.Sent);
+        Assert.Equal(0, console.AbortAutoloadCalls);
     }
 }
