@@ -110,6 +110,8 @@ public sealed class PayloadManagerRestartTests
 
         public int AbortAutoloadCalls { get; private set; }
 
+        public bool AbortAutoloadSucceeds { get; set; } = true;
+
         public Task<AutoloadConfig?> GetAutoloadAsync(CancellationToken cancellationToken) => Task.FromResult(Autoload);
 
         public Task<AutoloadRun?> GetAutoloadRunAsync(CancellationToken cancellationToken)
@@ -132,7 +134,7 @@ public sealed class PayloadManagerRestartTests
                 AutoloadRuns.Enqueue(new AutoloadRun("aborted", -1, null, 0, 7));
             }
 
-            return Task.FromResult(true);
+            return Task.FromResult(AbortAutoloadSucceeds);
         }
 
         public Task SetAutoloadAsync(bool enabled, string list, int delaySeconds, CancellationToken cancellationToken) => throw new NotSupportedException();
@@ -337,5 +339,22 @@ public sealed class PayloadManagerRestartTests
         Assert.Equal(OperationOutcome.Completed, result.Outcome);
         Assert.Equal(1, console.AbortAutoloadCalls);
         Assert.True(console.Autoload!.Enabled);
+    }
+
+    [Fact]
+    public async Task Restart_warns_when_startup_autoload_abort_is_not_confirmed()
+    {
+        var console = new Console
+        {
+            ShutdownWorks = true,
+            Autoload = new AutoloadConfig(true, "local/elfldr,!6000,local/kstuff-lite", 10, DelayReported: true),
+        };
+        console.AutoloadRuns.Enqueue(new AutoloadRun("waiting", 10, null, 0, 7));
+        console.AbortAutoloadSucceeds = false;
+
+        var result = await Service(console).RestartAsync(CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Completed, result.Outcome);
+        Assert.Contains("could not be confirmed stopped", result.Message, StringComparison.Ordinal);
     }
 }

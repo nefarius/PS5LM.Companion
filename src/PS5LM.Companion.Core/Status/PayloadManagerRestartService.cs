@@ -85,15 +85,23 @@ public sealed class PayloadManagerRestartService(
             }
 
             var answered = await WaitAsync(async ct => await recovery.Manager.GetVersionAsync(ct) is not null, 60, cancellationToken);
+            var abort = StartupAutoloadAbortOutcome.NotRequired;
             if (answered)
             {
-                await PayloadManagerAutoload.AbortStartupAsync(recovery.Manager, WaitOverride, null, time, cancellationToken);
+                abort = await PayloadManagerAutoload.AbortStartupAsync(recovery.Manager, WaitOverride, null, time, cancellationToken);
             }
 
             store.Publish(await status.RefreshAsync(cancellationToken));
-            return answered
-                ? new OperationResult(OperationOutcome.Completed, $"Payload Manager {recovery.Pinned.Version} was restarted and answers again.")
-                : new OperationResult(OperationOutcome.Unavailable, "The new Payload Manager was sent to elfldr but did not answer within 60 s.");
+            if (!answered)
+            {
+                return new OperationResult(OperationOutcome.Unavailable, "The new Payload Manager was sent to elfldr but did not answer within 60 s.");
+            }
+
+            return abort == StartupAutoloadAbortOutcome.Unconfirmed
+                ? new OperationResult(
+                    OperationOutcome.Completed,
+                    $"Payload Manager {recovery.Pinned.Version} answers again, but its startup autoload could not be confirmed stopped. Wait for it to finish or reboot before changing payloads.")
+                : new OperationResult(OperationOutcome.Completed, $"Payload Manager {recovery.Pinned.Version} was restarted and answers again.");
         }
         finally
         {

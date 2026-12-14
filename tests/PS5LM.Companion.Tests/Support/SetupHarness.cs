@@ -93,6 +93,8 @@ internal sealed class SetupHarness : IDisposable
     /// <summary>How many times startup autoload was aborted.</summary>
     public int AbortAutoloadCalls { get; private set; }
 
+    public bool AbortAutoloadSucceeds { get; set; } = true;
+
     /// <summary>Runs once each time a read says the boot autoload is no longer sending payloads.</summary>
     public Action? OnAutoloadFinished { get; set; }
 
@@ -507,7 +509,7 @@ internal sealed class SetupHarness : IDisposable
                 owner.AutoloadRuns.Enqueue(new AutoloadRun("aborted", -1, null, 0, 7));
             }
 
-            return Task.FromResult(true);
+            return Task.FromResult(owner.AbortAutoloadSucceeds);
         }
 
         public Task ShutdownAsync(CancellationToken cancellationToken)

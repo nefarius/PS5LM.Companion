@@ -664,6 +664,9 @@ public sealed class UpdateRunnerTests
         using var harness = await PreparedAsync();
         harness.Version = "0.6.3";
         harness.Messages.Clear();
+        harness.AutoloadRuns.Enqueue(new AutoloadRun("done", 0, "DONE", 7, 7));
+        harness.AutoloadRuns.Enqueue(new AutoloadRun("disabled", -1, null, 0, 0));
+        harness.AutoloadRuns.Enqueue(new AutoloadRun("waiting", 10, null, 0, 7));
 
         var report = await Runner(harness, upgradePayloadManager: true).RunAsync(CancellationToken.None);
 
@@ -1088,5 +1091,22 @@ public sealed class UpdateRunnerTests
         Assert.True(harness.Autoload.Enabled);
         Assert.Contains("abort_autoload", harness.Events);
         Assert.Contains(report.Lines, line => line.Component == "Payload Manager" && line.Status == SetupStatus.Ok);
+    }
+
+    [Fact]
+    public async Task Upgrading_payload_manager_warns_when_startup_autoload_abort_is_not_confirmed()
+    {
+        using var harness = await PreparedAsync();
+        harness.Version = "0.6.3";
+        harness.Consent = true;
+        harness.AbortAutoloadSucceeds = false;
+        harness.AutoloadRuns.Enqueue(new AutoloadRun("done", 0, "DONE", 7, 7));
+        harness.AutoloadRuns.Enqueue(new AutoloadRun("waiting", 10, null, 0, 7));
+        harness.Events.Clear();
+
+        var report = await Runner(harness, upgradePayloadManager: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.Contains(report.Lines, line => line.Component == "Payload Manager" && line.Status == SetupStatus.Warn && line.Message.Contains("could not be confirmed stopped", StringComparison.Ordinal));
     }
 }

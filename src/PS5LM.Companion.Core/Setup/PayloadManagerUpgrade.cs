@@ -70,8 +70,16 @@ internal sealed class PayloadManagerUpgrade(
             return false;
         }
 
-        await PayloadManagerAutoload.AbortStartupAsync(services.Manager, options.WaitOverride, info, services.Time, cancellationToken);
-        add(Component, SetupStatus.Ok, $"Upgraded to {wanted.Version}.");
+        var abort = await PayloadManagerAutoload.AbortStartupAsync(services.Manager, options.WaitOverride, info, services.Time, cancellationToken);
+        if (abort == StartupAutoloadAbortOutcome.Unconfirmed)
+        {
+            add(Component, SetupStatus.Warn, $"Upgraded to {wanted.Version}, but its startup autoload could not be confirmed stopped. Wait for it to finish or reboot before changing payloads.");
+        }
+        else
+        {
+            add(Component, SetupStatus.Ok, $"Upgraded to {wanted.Version}.");
+        }
+
         return true;
     }
 
