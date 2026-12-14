@@ -719,6 +719,26 @@ public sealed class SetupRunnerTests
     }
 
     [Fact]
+    public async Task Upgrade_prefers_exact_elfldr_slot_over_case_distinct_slot()
+    {
+        using var harness = Ready();
+        harness.Version = "0.6.3";
+        harness.Ports.Add(2121);
+        const string wrongPath = BootSettings.PayloadStorageRoot + "other.elf";
+        const string elfldrPath = BootSettings.PayloadStorageRoot + "elfldr.elf";
+        harness.Stored.Add(new ManagedPayload("local/ELFLDR", null, "other.elf", wrongPath));
+        harness.Stored.Add(new ManagedPayload("local/elfldr", null, "elfldr.elf", elfldrPath));
+        harness.Files.AddFile(wrongPath, [1]);
+        harness.Files.AddFile(elfldrPath, [2]);
+
+        var report = await harness.Runner(SetupHarness.Options() with { UpgradePayloadManager = true }).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.Contains("load:elfldr.elf", harness.Events);
+        Assert.DoesNotContain("load:other.elf", harness.Events);
+    }
+
+    [Fact]
     public async Task Verify_manifest_fetches_every_artifact()
     {
         using var harness = Ready();
