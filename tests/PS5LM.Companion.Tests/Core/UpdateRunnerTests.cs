@@ -1097,6 +1097,7 @@ public sealed class UpdateRunnerTests
     public async Task Upgrading_payload_manager_warns_when_startup_autoload_abort_is_not_confirmed()
     {
         using var harness = await PreparedAsync();
+        Stale(harness, "kstuff-lite.elf");
         harness.Version = "0.6.3";
         harness.Consent = true;
         harness.AbortAutoloadSucceeds = false;
