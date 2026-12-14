@@ -171,6 +171,10 @@ public sealed class LiveConsoleSmokeTests
             var actual = await ctx.Files.ReadBytesAsync(basePath, expected.Length + 1024, cts.Token);
             Assert.NotNull(actual);
             Assert.Equal(expected, actual);
+
+            await ctx.Files.DeleteAsync(basePath, cts.Token);
+            Assert.False(await ctx.Files.FileExistsAsync(basePath, cts.Token));
+            Assert.False(await ctx.Files.FileExistsAsync(partPath, cts.Token));
         }
         finally
         {
@@ -185,8 +189,12 @@ public sealed class LiveConsoleSmokeTests
         using var ctx = CreateContext();
         using var cts = TestCts();
 
-        // Pick a non-disruptive managed payload slot that already exists on the console.
+        // Pick a non-disruptive managed payload slot and confirm it already exists before replacing it.
         var manifestPayload = ctx.Manifest.Payloads.First(p => p.Id.Equals("ps5-web-file-manager", StringComparison.OrdinalIgnoreCase));
+        var beforeInventory = await ctx.Manager.ListPayloadsAsync(cts.Token);
+        var existing = Assert.Single(beforeInventory, p => p.FileName.Equals(manifestPayload.UploadName, StringComparison.OrdinalIgnoreCase));
+        Assert.False(string.IsNullOrWhiteSpace(existing.Path));
+
         var local = await ctx.Artifacts.FetchAsync(manifestPayload.Url, manifestPayload.Sha256, cts.Token);
 
         await using (var stream = File.OpenRead(local))
@@ -196,7 +204,7 @@ public sealed class LiveConsoleSmokeTests
 
         var inventory = await ctx.Manager.ListPayloadsAsync(cts.Token);
         var stored = Assert.Single(inventory, p => p.FileName.Equals(manifestPayload.UploadName, StringComparison.OrdinalIgnoreCase));
-        Assert.False(string.IsNullOrWhiteSpace(stored.Path));
+        Assert.Equal(existing.Path, stored.Path, StringComparer.OrdinalIgnoreCase);
 
         var remote = await ctx.Files.ReadBytesAsync(stored.Path!, 32 * 1024 * 1024, cts.Token);
         Assert.NotNull(remote);

@@ -11,19 +11,28 @@ app and ftpsrv versions tested.
 `VoidShellClient`, `FtpFileSystem`, `PayloadManagerRestartService`, and `UpdateRunner` against a jailbroken console on
 your LAN. These tests are skipped in CI and normal `dotnet test` runs unless `PS5_LIVE_HOST` is set.
 
-Read-only checks (safe against any running console):
+Read-only checks (safe against any running console; explicitly pins `PS5_LIVE_ALLOW_MUTATIONS=0` so an inherited shell
+variable cannot authorize writes or restarts):
 
 ```bash
-PS5_LIVE_HOST=ps5-albedo.lan dotnet test --filter Category=LiveConsole
+PS5_LIVE_HOST=ps5-albedo.lan PS5_LIVE_ALLOW_MUTATIONS=0 dotnet test --filter Category=LiveConsole
 ```
 
 Full pre-release suite including mutating checks (FTP upload/rename/delete round-trip, `/manage:upload?...&mode=replace`
-re-upload of `ps5-web-file-manager.elf`, live Payload Manager restart asserting startup autoload is aborted without
-duplicating `kstuff.elf`, and live `ftpsrv` self-replace PID handoff):
+re-upload of an existing `ps5-web-file-manager.elf` slot, live Payload Manager restart asserting startup autoload is
+aborted without duplicating `kstuff.elf`, and live `ftpsrv` self-replace PID handoff):
 
 ```bash
 PS5_LIVE_HOST=ps5-albedo.lan PS5_LIVE_ALLOW_MUTATIONS=1 dotnet test --filter Category=LiveConsole
 ```
+
+Maintenance prerequisite and recovery for mutating runs:
+- Run mutating tests only against an idle, prepared console with no concurrent Companion transfers, inference workloads,
+  or other test runners targeting the same host.
+- If a mutating run fails or is cancelled mid-test, verify that Payload Manager (`:8084`) and `ftpsrv` (`:2121`) are
+  answering before resuming normal workloads. If Payload Manager stayed stopped, re-launch it via `elfldr` (`:9021`) or
+  the companion's **Restart Payload Manager** action; if FTP stayed down, recover it with
+  `dotnet run --project src/PS5LM.Companion.App -- update --host <host> --restart`.
 
 Optional port overrides: `PS5_LIVE_FTP_PORT` (default `2121`), `PS5_LIVE_PM_PORT` (default `8084`),
 `PS5_LIVE_VOIDSHELL_PORT` (default `7007`), and `PS5_LIVE_ELFLDR_PORT` (default `9021`).
