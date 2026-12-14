@@ -1,8 +1,32 @@
 # Real-console verification
 
 The automated tests use fakes for the console and, for `FtpFileSystem`, a real FTP server (FubarDev.FtpServer).
-They cannot prove behaviour against ftpsrv, ps5-exporter or the apps themselves. Run this checklist against a
-console before a release, for each of PS5LM and PS5LM Plus, and note the app and ftpsrv versions tested.
+They cannot prove behaviour against ftpsrv, ps5-exporter or the apps themselves. Run the automated live-console
+smoke suite and this checklist against a console before a release, for each of PS5LM and PS5LM Plus, and note the
+app and ftpsrv versions tested.
+
+## Automated live-console smoke suite
+
+`tests/PS5LM.Companion.Tests/Live/LiveConsoleSmokeTests.cs` exercises the real `PayloadManagerAdminClient`,
+`VoidShellClient`, `FtpFileSystem`, `PayloadManagerRestartService`, and `UpdateRunner` against a jailbroken console on
+your LAN. These tests are skipped in CI and normal `dotnet test` runs unless `PS5_LIVE_HOST` is set.
+
+Read-only checks (safe against any running console):
+
+```bash
+PS5_LIVE_HOST=ps5-albedo.lan dotnet test --filter Category=LiveConsole
+```
+
+Full pre-release suite including mutating checks (FTP upload/rename/delete round-trip, `/manage:upload?...&mode=replace`
+re-upload of `ps5-web-file-manager.elf`, live Payload Manager restart asserting startup autoload is aborted without
+duplicating `kstuff.elf`, and live `ftpsrv` self-replace PID handoff):
+
+```bash
+PS5_LIVE_HOST=ps5-albedo.lan PS5_LIVE_ALLOW_MUTATIONS=1 dotnet test --filter Category=LiveConsole
+```
+
+Optional port overrides: `PS5_LIVE_FTP_PORT` (default `2121`), `PS5_LIVE_PM_PORT` (default `8084`),
+`PS5_LIVE_VOIDSHELL_PORT` (default `7007`), and `PS5_LIVE_ELFLDR_PORT` (default `9021`).
 
 ## Assumptions taken from the apps' behaviour
 
