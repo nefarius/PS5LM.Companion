@@ -17,8 +17,13 @@ Payload Manager can stay alive while its HTTP server is stuck: port 8084 accepts
 6. Waits up to 60 s for `/version`, aborts the restarted manager's startup autoload (`POST /abort`) when
    `AUTOLOAD_ENABLED` is on so already-running payloads are not launched again, then refreshes the status.
 
-Only one restart runs per console. Payloads that are already running (kstuff, etaHEN, ShadowMountPlus, ...) are not touched, and
-autoload is not run again.
+Only one restart runs per console. Already-running payloads (kstuff, etaHEN, ShadowMountPlus, ...) are not stopped by
+the restart, and Companion sends `POST /abort` as soon as the replacement manager answers so startup autoload is
+cancelled during its countdown (recommended 10 s). Because Payload Manager has no pre-launch flag to suppress autoload
+before its HTTP daemon accepts requests, a 0 s countdown or delayed response can still let early entries run; when
+`/autoload_status` cannot be confirmed aborted with zero entries launched, the restart result warns you to wait or
+reboot before changing payloads. Once the old manager has been asked to stop, recovery finishes launching the
+replacement even if the HTTP caller disconnects.
 
 ## Entry points
 

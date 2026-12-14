@@ -75,23 +75,25 @@ public sealed class PayloadManagerRestartService(
                 return stopped;
             }
 
+            // Once the old manager has been stopped (or the port was already closed), finish bringing the replacement
+            // back and aborting its startup autoload even if the HTTP caller disconnects mid-recovery.
             try
             {
-                await recovery.Elfldr.SendAsync(path, cancellationToken);
+                await recovery.Elfldr.SendAsync(path, CancellationToken.None);
             }
             catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException)
             {
                 return new OperationResult(OperationOutcome.Unavailable, $"The old Payload Manager is stopped, but sending the new one to elfldr failed: {ex.Message} Reboot the console so autoload starts Payload Manager again.");
             }
 
-            var answered = await WaitAsync(async ct => await recovery.Manager.GetVersionAsync(ct) is not null, 60, cancellationToken);
+            var answered = await WaitAsync(async ct => await recovery.Manager.GetVersionAsync(ct) is not null, 60, CancellationToken.None);
             var abort = StartupAutoloadAbortOutcome.NotRequired;
             if (answered)
             {
-                abort = await PayloadManagerAutoload.AbortStartupAsync(recovery.Manager, WaitOverride, null, time, cancellationToken);
+                abort = await PayloadManagerAutoload.AbortStartupAsync(recovery.Manager, WaitOverride, null, time, CancellationToken.None);
             }
 
-            store.Publish(await status.RefreshAsync(cancellationToken));
+            store.Publish(await status.RefreshAsync(CancellationToken.None));
             if (!answered)
             {
                 return new OperationResult(OperationOutcome.Unavailable, "The new Payload Manager was sent to elfldr but did not answer within 60 s.");
@@ -118,25 +120,27 @@ public sealed class PayloadManagerRestartService(
         }
 
         // A manager that still serves requests exits on its own; a stuck one never answers, so the wait is short.
+        // Once ShutdownAsync is issued we do not cancel on caller disconnect, so a mid-flight disconnect cannot strand
+        // the console with Payload Manager stopped.
+        cancellationToken.ThrowIfCancellationRequested();
         using (var deadline = new CancellationTokenSource(WaitOverride ?? TimeSpan.FromSeconds(5), time))
-        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token))
         {
             try
             {
-                await recovery.Manager.ShutdownAsync(timeout.Token);
+                await recovery.Manager.ShutdownAsync(deadline.Token);
             }
-            catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
+            catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException)
             {
                 // Expected for a stuck manager; the port check below decides.
             }
         }
 
-        if (await WaitAsync(async ct => !await recovery.Probe.PortOpenAsync(port, ct), 5, cancellationToken))
+        if (await WaitAsync(async ct => !await recovery.Probe.PortOpenAsync(port, ct), 5, CancellationToken.None))
         {
             return null;
         }
 
-        var processes = recovery.Processes is null ? null : await recovery.Processes.ListAsync(cancellationToken);
+        var processes = recovery.Processes is null ? null : await recovery.Processes.ListAsync(CancellationToken.None);
         if (processes is null)
         {
             return new OperationResult(
@@ -153,17 +157,17 @@ public sealed class PayloadManagerRestartService(
         var killed = false;
         foreach (var process in managers)
         {
-            killed |= await recovery.Processes!.KillAsync(process.Pid, cancellationToken);
+            killed |= await recovery.Processes!.KillAsync(process.Pid, CancellationToken.None);
         }
 
         if (!killed)
         {
-            return await WaitAsync(async ct => !await recovery.Probe.PortOpenAsync(port, ct), 10, cancellationToken)
+            return await WaitAsync(async ct => !await recovery.Probe.PortOpenAsync(port, ct), 10, CancellationToken.None)
                 ? null
                 : new OperationResult(OperationOutcome.Unavailable, $"VoidShell did not stop {managers[0].Name} (pid {managers[0].Pid}). Reboot the console.");
         }
 
-        return await WaitAsync(async ct => !await recovery.Probe.PortOpenAsync(port, ct), 10, cancellationToken)
+        return await WaitAsync(async ct => !await recovery.Probe.PortOpenAsync(port, ct), 10, CancellationToken.None)
             ? null
             : new OperationResult(OperationOutcome.Unavailable, $"Payload Manager was killed but port {port} is still open. Reboot the console.");
     }

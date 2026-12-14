@@ -118,7 +118,9 @@ internal static class PayloadManagerAutoload
 
             if (string.Equals(run.State, "aborted", StringComparison.OrdinalIgnoreCase))
             {
-                return StartupAutoloadAbortOutcome.Confirmed;
+                return AbortedCleanly(run)
+                    ? StartupAutoloadAbortOutcome.Confirmed
+                    : StartupAutoloadAbortOutcome.Unconfirmed;
             }
 
             if (IsTerminal(run.State))
@@ -225,10 +227,15 @@ internal static class PayloadManagerAutoload
             return StartupAutoloadAbortOutcome.Unconfirmed;
         }
 
-        return run is not null && string.Equals(run.State, "aborted", StringComparison.OrdinalIgnoreCase)
+        return run is not null && AbortedCleanly(run)
             ? StartupAutoloadAbortOutcome.Confirmed
             : StartupAutoloadAbortOutcome.Unconfirmed;
     }
+
+    private static bool AbortedCleanly(AutoloadRun run) =>
+        string.Equals(run.State, "aborted", StringComparison.OrdinalIgnoreCase)
+        && run.Done == 0
+        && string.IsNullOrWhiteSpace(run.Current);
 
     private static async Task<bool> SendAbortAsync(
         IPayloadManagerAdmin manager,
