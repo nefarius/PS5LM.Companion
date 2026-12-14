@@ -986,7 +986,8 @@ public sealed class SetupRunner(SetupManifest manifest, SetupOptions options, Se
     internal static ManagedPayload? FindStored(IReadOnlyList<ManagedPayload> inventory, ManifestPayload payload) =>
         inventory.FirstOrDefault(item => item.Slot.Equals("local/" + payload.Id, StringComparison.Ordinal))
         ?? inventory.FirstOrDefault(item => item.FileName.Equals(payload.UploadName, StringComparison.Ordinal))
-        ?? inventory.FirstOrDefault(item => string.Equals(item.Id, payload.Id, StringComparison.OrdinalIgnoreCase));
+        ?? inventory.FirstOrDefault(item => !item.Slot.StartsWith("local/", StringComparison.Ordinal)
+            && string.Equals(item.Id, payload.Id, StringComparison.OrdinalIgnoreCase));
 
     internal async Task<bool> WaitForAsync(Func<CancellationToken, Task<bool>> check, TimeSpan timeout, CancellationToken cancellationToken)
     {

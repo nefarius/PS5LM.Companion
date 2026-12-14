@@ -739,6 +739,19 @@ public sealed class SetupRunnerTests
     }
 
     [Fact]
+    public void FindStored_does_not_match_case_distinct_local_slot_by_id()
+    {
+        using var harness = Ready();
+        var elfldr = harness.Manifest.Payloads.Single(p => p.Id == "elfldr");
+        var inventory = new[]
+        {
+            new ManagedPayload("local/ELFLDR", "ELFLDR", "ELFLDR.elf", BootSettings.PayloadStorageRoot + "ELFLDR.elf"),
+        };
+
+        Assert.Null(SetupRunner.FindStored(inventory, elfldr));
+    }
+
+    [Fact]
     public async Task Verify_manifest_fetches_every_artifact()
     {
         using var harness = Ready();
