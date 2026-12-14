@@ -700,6 +700,25 @@ public sealed class SetupRunnerTests
     }
 
     [Fact]
+    public async Task Upgrade_launches_elfldr_in_local_slot_when_filename_differs_from_manifest()
+    {
+        using var harness = Ready();
+        harness.Version = "0.6.3";
+        harness.Ports.Add(2121);
+        var customElfldr = new byte[] { 0x7F, (byte)'E', (byte)'L', (byte)'F', 0x43 };
+        const string elfldrPath = BootSettings.PayloadStorageRoot + "elfldr_v0.7.elf";
+        harness.Stored.Add(new ManagedPayload("local/elfldr", null, "elfldr_v0.7.elf", elfldrPath));
+        harness.Files.AddFile(elfldrPath, customElfldr);
+
+        var report = await harness.Runner(SetupHarness.Options() with { UpgradePayloadManager = true }).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.DoesNotContain("upload:elfldr.elf", harness.Events);
+        Assert.Contains("load:elfldr_v0.7.elf", harness.Events);
+        Assert.Equal(customElfldr, harness.Files.Files[elfldrPath]);
+    }
+
+    [Fact]
     public async Task Verify_manifest_fetches_every_artifact()
     {
         using var harness = Ready();

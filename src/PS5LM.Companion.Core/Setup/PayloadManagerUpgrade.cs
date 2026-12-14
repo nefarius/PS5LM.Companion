@@ -133,8 +133,8 @@ internal sealed class PayloadManagerUpgrade(
             return false;
         }
 
-        var stored = (await services.Manager.ListPayloadsAsync(cancellationToken))
-            .FirstOrDefault(p => p.FileName.Equals(elfldr.UploadName, StringComparison.OrdinalIgnoreCase));
+        var inventory = await services.Manager.ListPayloadsAsync(cancellationToken);
+        var stored = SetupRunner.FindStored(inventory, elfldr);
         if (stored is null)
         {
             info("elfldr is not listening; storing and launching it first");
@@ -144,8 +144,7 @@ internal sealed class PayloadManagerUpgrade(
                 await services.Manager.UploadAsync(elfldr.UploadName, file, replace: false, cancellationToken);
             }
 
-            stored = (await services.Manager.ListPayloadsAsync(cancellationToken))
-                .FirstOrDefault(p => p.FileName.Equals(elfldr.UploadName, StringComparison.OrdinalIgnoreCase));
+            stored = SetupRunner.FindStored(await services.Manager.ListPayloadsAsync(cancellationToken), elfldr);
             if (stored is null)
             {
                 return false;

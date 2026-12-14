@@ -18,6 +18,7 @@ internal sealed class SetupHarness : IDisposable
     private static readonly Dictionary<string, (int Port, string? Process)> Effects = new()
     {
         ["elfldr.elf"] = (9021, null),
+        ["elfldr_v0.7.elf"] = (9021, null),
         ["kstuff-lite.elf"] = (0, "kstuff.elf"),
         ["onionhen.elf"] = (0, "onion_daemon.elf"),
         ["ftpsrv.elf"] = (2121, "ftpsrv.elf"),
@@ -392,7 +393,9 @@ internal sealed class SetupHarness : IDisposable
             // and rejects existing slots unless mode=replace is sent.
             if (owner.UploadFails.Contains(fileName)
                 || (!owner.LegacyList && fileName.StartsWith("pldmgr", StringComparison.OrdinalIgnoreCase))
-                || (!owner.LegacyList && !replace && owner.Stored.Any(p => p.FileName.Equals(fileName, StringComparison.OrdinalIgnoreCase))))
+                || (!owner.LegacyList && !replace && owner.Stored.Any(p => p.FileName.Equals(fileName, StringComparison.OrdinalIgnoreCase)))
+                || (!owner.LegacyList && !replace && !fileName.StartsWith("pldmgr", StringComparison.OrdinalIgnoreCase)
+                    && owner.Stored.Any(p => p.Slot.Equals("local/" + Path.GetFileNameWithoutExtension(fileName), StringComparison.OrdinalIgnoreCase))))
             {
                 throw new IOException($"Payload Manager refused the upload of {fileName} (500).");
             }
