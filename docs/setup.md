@@ -179,10 +179,10 @@ firmware or `update --apps`.
 Upstream VoidShell v1.1.1 imports `sceAppInstUtilAppInstallTitleDir` statically. Firmware such as 13.40 does not export it, so the
 loader logs `Unable to resolve 'sceAppInstUtilAppInstallTitleDir'` and the payload exits before `main()` (found with klogsrv, kernel
 log on port 3232). The upstream fix ([amilarajans/voidshell#2](https://github.com/amilarajans/voidshell/pull/2)) has had no response,
-so the manifest uses the reproducible fork build [nefarius/voidshell `v1.1.1-nefarius.4`](https://github.com/nefarius/voidshell/releases/tag/v1.1.1-nefarius.4)
+so the manifest uses the reproducible fork build [nefarius/voidshell `v1.1.1-nefarius.5`](https://github.com/nefarius/voidshell/releases/tag/v1.1.1-nefarius.5)
 (Docker build, ps5-payload-sdk v0.45). It also adds `running_app` to `/api/stats`, the running title regardless of focus,
-which the companion uses for the app check, and `firmware` (e.g. `13.40`), the console's system software version shown on the overview tiles and
-the status page. Verified on FW 13.40 and 10.00.
+which the companion uses for the app check, `firmware` (e.g. `13.40`), the console's system software version shown on the overview tiles and
+the status page, and working `/api/processes` and `/api/kill` endpoints on PS5 (`KERN_PROC_PROC` instead of `KERN_PROC_ALL`). Verified on FW 13.40 and 10.00.
 
 **Upgrading from `v1.1.1-nefarius.2`.** A normal `setup` rerun skips payloads that are already on the console, so it keeps the old
 build and no firmware appears. Run [`update --restart`](update.md) to upload the new `voidshell.elf` and `index.html`, stop the running VoidShell, and launch the uploaded build:
@@ -203,11 +203,12 @@ so a failed start is a warning; that does not make the companion work without Vo
 ## ftpsrv fork build
 
 The manifest pins the reproducible fork build
-[nefarius/ftpsrv `v0.22-nefarius.1`](https://github.com/nefarius/ftpsrv/releases/tag/v0.22-nefarius.1):
+[nefarius/ftpsrv `v0.22-nefarius.2`](https://github.com/nefarius/ftpsrv/releases/tag/v0.22-nefarius.2):
 upstream master (v0.22 plus the kernel offsets for firmware 14.00 to 14.23) with BFS-accelerated uploads from
-[ps5-payload-dev/ftpsrv#34](https://github.com/ps5-payload-dev/ftpsrv/pull/34). `sceFsBfsExtendFile` is resolved with
-`dlopen`/`dlsym` so a missing `libSceFsInternalForVsh` export does not prevent `ftpsrv` from starting. Built with
-ps5-payload-sdk v0.45 in Docker.
+[ps5-payload-dev/ftpsrv#34](https://github.com/ps5-payload-dev/ftpsrv/pull/34), `fsync` durability on internal SSD
+`STOR`/`APPE`/`RNTO` mutations and their parent directories, and graceful `SIGTERM` self-replace handoff.
+`sceFsBfsExtendFile` is resolved with `dlopen`/`dlsym` so a missing `libSceFsInternalForVsh` export does not prevent
+`ftpsrv` from starting. Built with ps5-payload-sdk v0.45 in Docker.
 
 Upstream v0.22 already includes the `addr_len` `accept()` fix from
 [ps5-payload-dev/ftpsrv#31](https://github.com/ps5-payload-dev/ftpsrv/pull/31). The fork stays pinned because #34 is not

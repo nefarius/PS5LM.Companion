@@ -30,9 +30,9 @@
     {
       "id": "ftpsrv",
       "name": "ftpsrv",
-      "version": "v0.22-nefarius.1",
-      "url": "https://github.com/nefarius/ftpsrv/releases/download/v0.22-nefarius.1/ftpsrv-ps5.elf",
-      "sha256": "d59996d53298f4805e6cda068228897df90f31a4c2b6ced0a0461a457a42b8a4",
+      "version": "v0.22-nefarius.2",
+      "url": "https://github.com/nefarius/ftpsrv/releases/download/v0.22-nefarius.2/ftpsrv-ps5.elf",
+      "sha256": "8bb303f7cbc693ebcaa1357ac0da5c26486c9b962c6a1c57d61c4c01821cc1b0",
       "ready": { "port": 2121, "processes": ["ftpsrv.elf"] },
       "readyTimeoutSeconds": 20,
       "selfReplacing": true,
@@ -41,15 +41,15 @@
     {
       "id": "voidshell",
       "name": "VoidShell",
-      "version": "v1.1.1-nefarius.4",
-      "url": "https://github.com/nefarius/voidshell/releases/download/v1.1.1-nefarius.4/voidshell.elf",
-      "sha256": "5a7a2d4c8b24f9c82948c534acb33334e83d1513baef3e418de8ec153109e7dc",
+      "version": "v1.1.1-nefarius.5",
+      "url": "https://github.com/nefarius/voidshell/releases/download/v1.1.1-nefarius.5/voidshell.elf",
+      "sha256": "fbd796ab1348f6dd28c8ef00a443173e6d82c0b15572b0852b206b22da736205",
       "ready": { "port": 7007 },
       "readyTimeoutSeconds": 30,
       "pidFile": "/data/voidshell/voidshell.pid",
       "files": [
         {
-          "url": "https://github.com/nefarius/voidshell/releases/download/v1.1.1-nefarius.4/index.html",
+          "url": "https://github.com/nefarius/voidshell/releases/download/v1.1.1-nefarius.5/index.html",
           "sha256": "769e06252d97cb703b414f09f57957dcb6ad9f723ccbc5e7e9a190efb2c5b256",
           "target": "/data/voidshell/www/index.html"
         }

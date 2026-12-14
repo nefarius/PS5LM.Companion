@@ -29,9 +29,9 @@ autoload is not run again.
 ## Requirements
 
 - elfldr listening on its port.
-- For a manager that does not exit by itself: the VoidShell fork release that serves `/api/processes` and `/api/kill`
-  (`v1.1.1-nefarius.4` or newer). The reported version stays `V1.1`; an older VoidShell answers `404`, and the restart then says
-  to run `update`.
+- For a manager that does not exit by itself: the VoidShell fork release that serves working `/api/processes` and `/api/kill`
+  on PS5 (`v1.1.1-nefarius.5` or newer; `v1.1.1-nefarius.4` exposed the endpoints but failed `sysctl` with `KERN_PROC_ALL` on PS5).
+  The reported version stays `V1.1`; an older VoidShell answers `404`, and the restart then says to run `update`.
 
 ## When a restart will not help
 
