@@ -214,8 +214,8 @@ Upstream v0.22 already includes the `addr_len` `accept()` fix from
 [ps5-payload-dev/ftpsrv#31](https://github.com/ps5-payload-dev/ftpsrv/pull/31). The fork stays pinned because #34 is not
 merged yet: internal SSD `STOR` of a new empty file (the companion's `{model}.part` uploads) preallocates on BFS and
 overlaps TCP reception with disk writes. Uploads to the app sandbox, M.2 and USB still use ordinary writes. The MLSD,
-`RETR` and `DELE` behaviour the companion relies on is unchanged, so the recorded fixtures under
-`Fixtures/ftpsrv/0.21.1` still apply. Unlike VoidShell, the fork is not a hard requirement: upstream ftpsrv works, it
+`RETR` and `DELE` behaviour the companion relies on is unchanged, and the recorded fixtures under
+`Fixtures/ftpsrv/0.22-nefarius.2` are captured from the pinned release. Unlike VoidShell, the fork is not a hard requirement: upstream ftpsrv works, it
 is just slower on internal storage.
 
 To put the pinned build on a console that already runs another ftpsrv, run [`update --restart`](update.md). ftpsrv
