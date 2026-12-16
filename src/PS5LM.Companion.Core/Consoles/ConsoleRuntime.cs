@@ -42,7 +42,15 @@ public sealed class ConsoleRuntime : IDisposable
         Models = new ModelCatalog(connectors.FileSystem);
         Control = new ModelControlService(connectors.FileSystem, Models, Status, Store, LoadTracker, TimeSpan.FromSeconds(options.LoadGraceSeconds), CommandGate);
         AutoLoad = new AutoLoadSettingsService(connectors.FileSystem, Models, Status, Store);
-        Dependencies = new DependencyLaunchService(options, connectors.Payloads, connectors.Launcher, connectors.Elfldr, Status, Store);
+        Dependencies = new DependencyLaunchService(
+            options,
+            connectors.Payloads,
+            connectors.Launcher,
+            connectors.Elfldr,
+            Status,
+            Store,
+            connectors.Manifest,
+            connectors.UpdateCheck);
         ManagerRestart = new PayloadManagerRestartService(options, connectors.Recovery, connectors.Elfldr, Status, Store, time);
         Closer = new AppCloseService(connectors.FileSystem, Status, Store, LoadTracker, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(1), CommandGate, time);
         Apps = new AppLaunchService(connectors.AppControl ?? [], Status, Store);

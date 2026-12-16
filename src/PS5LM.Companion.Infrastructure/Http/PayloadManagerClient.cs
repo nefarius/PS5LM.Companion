@@ -26,8 +26,9 @@ public sealed class PayloadManagerClient(IPayloadManagerApi api) : IPayloadCatal
             }
 
             var installed = (list.Content.Items ?? [])
-                .Where(item => !string.IsNullOrWhiteSpace(item.Id) && !string.IsNullOrWhiteSpace(item.Slot))
-                .Select(item => new InstalledPayload(item.Id!, item.Slot!, string.IsNullOrWhiteSpace(item.Name) ? item.Id! : item.Name!))
+                .Select(ToInstalledPayload)
+                .Where(item => item is not null)
+                .Select(item => item!)
                 .ToList();
 
             var recorded = new HashSet<string>(StringComparer.Ordinal);
@@ -56,7 +57,7 @@ public sealed class PayloadManagerClient(IPayloadManagerApi api) : IPayloadCatal
     {
         try
         {
-            using var response = await api.LoadPayloadAsync(slot, cancellationToken);
+            using var response = await SendLoadAsync(slot, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             var body = string.IsNullOrWhiteSpace(response.Content) ? (response.Error as ApiException)?.Content : response.Content;
             if (response.IsSuccessStatusCode && string.Equals(body?.Trim(), "OK", StringComparison.Ordinal))
@@ -111,6 +112,38 @@ public sealed class PayloadManagerClient(IPayloadManagerApi api) : IPayloadCatal
         }
     }
 
+    private static InstalledPayload? ToInstalledPayload(PayloadListItem item)
+    {
+        if (string.IsNullOrWhiteSpace(item.Slot))
+        {
+            return null;
+        }
+
+        var slot = item.Slot.Trim();
+        var id = !string.IsNullOrWhiteSpace(item.Id)
+            ? item.Id.Trim()
+            : PayloadDependencies.SlotPayloadId(slot);
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return null;
+        }
+
+        var name = !string.IsNullOrWhiteSpace(item.Name) ? item.Name.Trim() : id;
+        return new InstalledPayload(id, slot, name);
+    }
+
+    private Task<IApiResponse<string>> SendLoadAsync(string slot, CancellationToken cancellationToken)
+    {
+        // Keep the separator slash unescaped (matching Payload Manager's own encodeURI form) for kind/name slots.
+        var slash = slot.IndexOf('/');
+        if (slash > 0 && slash < slot.Length - 1 && slot.IndexOf('/', slash + 1) < 0)
+        {
+            return api.LoadPayloadSlotAsync(slot[..slash], slot[(slash + 1)..], cancellationToken);
+        }
+
+        return api.LoadPayloadAsync(slot, cancellationToken);
+    }
+
     private static void RecordAutoload(HashSet<string> recorded, PayloadAutoloadResponse? autoload)
     {
         if (autoload?.List is null)
@@ -118,7 +151,10 @@ public sealed class PayloadManagerClient(IPayloadManagerApi api) : IPayloadCatal
             return;
         }
 
-        var slots = autoload.List.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var slots = autoload.List
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(entry => !entry.StartsWith('!'))
+            .ToArray();
         var outcomes = autoload.Outcomes ?? string.Empty;
         for (var i = 0; i < slots.Length && i < outcomes.Length; i++)
         {

@@ -25,6 +25,10 @@ public interface IPayloadManagerApi
     [Post("/loadpayload:{slot}")]
     [Headers("X-PLDMGR-Request: 1")]
     Task<IApiResponse<string>> LoadPayloadAsync(string slot, CancellationToken cancellationToken);
+
+    [Post("/loadpayload:{kind}/{name}")]
+    [Headers("X-PLDMGR-Request: 1")]
+    Task<IApiResponse<string>> LoadPayloadSlotAsync(string kind, string name, CancellationToken cancellationToken);
 }
 
 public sealed record PayloadListResponse([property: JsonPropertyName("items")] IReadOnlyList<PayloadListItem>? Items);
@@ -32,7 +36,8 @@ public sealed record PayloadListResponse([property: JsonPropertyName("items")] I
 public sealed record PayloadListItem(
     [property: JsonPropertyName("slot")] string? Slot,
     [property: JsonPropertyName("id")] string? Id,
-    [property: JsonPropertyName("name")] string? Name);
+    [property: JsonPropertyName("name")] string? Name,
+    [property: JsonPropertyName("filename")] string? FileName = null);
 
 public sealed record PayloadHistoryResponse([property: JsonPropertyName("history")] IReadOnlyList<string>? History);
 

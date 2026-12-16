@@ -1,5 +1,7 @@
 using System.Text;
 
+using PS5LM.Companion.Core.Domain;
+
 namespace PS5LM.Companion.Core.Setup;
 
 /// <summary>
@@ -79,22 +81,5 @@ public static class AutoloadListBuilder
     public static bool Fits(string list) => Encoding.UTF8.GetByteCount(list) <= MaxListLength;
 
     /// <summary><c>local/{id}</c> or <c>repo/{id}@{rev}</c>; null when the entry does not name a payload that way.</summary>
-    internal static string? PayloadId(string slot)
-    {
-        var id = slot.StartsWith("local/", StringComparison.Ordinal) ? slot["local/".Length..]
-            : slot.StartsWith("repo/", StringComparison.Ordinal) ? slot["repo/".Length..]
-            : null;
-        if (id is null)
-        {
-            return null;
-        }
-
-        var at = id.IndexOf('@');
-        if (at >= 0)
-        {
-            id = id[..at];
-        }
-
-        return id.Length > 0 && !id.Contains('/') ? id : null;
-    }
+    internal static string? PayloadId(string slot) => PayloadDependencies.SlotPayloadId(slot);
 }

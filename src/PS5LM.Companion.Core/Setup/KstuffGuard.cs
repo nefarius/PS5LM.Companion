@@ -10,7 +10,12 @@ public static class KstuffGuard
 
     public static readonly string[] OnionProcesses = ["onion_daemon.elf", "onion_util.elf"];
 
-    /// <summary>Null when <paramref name="payload"/> may be sent. Otherwise the reason it must not be.</summary>
+    /// <summary>
+    /// Null when <paramref name="payload"/> may be sent. Otherwise the reason it must not be.
+    /// <paramref name="selectedOnion"/> is the stored OnionHEN entry that will actually be sent. Setup and update
+    /// leave it null and keep resolving the stored copy themselves. A dashboard launch passes the slot it selected,
+    /// so a second repository entry is not verified in its place.
+    /// </summary>
     public static async Task<string?> RefusalAsync(
         ManifestPayload payload,
         SetupManifest manifest,
@@ -18,7 +23,8 @@ public static class KstuffGuard
         int ftpPort,
         CancellationToken cancellationToken,
         bool uploadedOnionHen = false,
-        OnionHenKstuffMode? mode = null)
+        OnionHenKstuffMode? mode = null,
+        ManagedPayload? selectedOnion = null)
     {
         var kind = Kind(payload.Id);
         if (kind == PayloadKind.Other)
@@ -35,7 +41,10 @@ public static class KstuffGuard
         var kstuffRunning = Running(processes, KstuffProcesses);
         var onionRunning = Running(processes, OnionProcesses);
         var inventory = await services.Manager.ListPayloadsAsync(cancellationToken);
-        var onion = FindStoredOnion(manifest, inventory);
+        // kstuff-lite still checks the OnionHEN that is already stored, not a slot this call is about to launch.
+        var onion = kind == PayloadKind.OnionHen && selectedOnion is not null
+            ? selectedOnion
+            : FindStoredOnion(manifest, inventory);
         var onionMode = mode ?? await BootSettings.ResolveOnionHenKstuffModeAsync(
             manifest, onion, services, ftpPort, cancellationToken, uploadedOnionHen);
         if (kind == PayloadKind.Kstuff)
@@ -77,7 +86,7 @@ public static class KstuffGuard
         {
             if (!kstuffRunning)
             {
-                var storedOnion = FindStoredOnion(manifest, inventory);
+                var storedOnion = onion;
                 if (storedOnion is not null
                     && await services.Probe.PortOpenAsync(ftpPort, cancellationToken))
                 {

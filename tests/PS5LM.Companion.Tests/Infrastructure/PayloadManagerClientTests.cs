@@ -44,6 +44,41 @@ public sealed class PayloadManagerClientTests
     }
 
     [Fact]
+    public async Task Local_slots_without_id_or_name_derive_their_id_from_the_slot()
+    {
+        const string list = """
+            {"items":[
+              {"slot":"local/onionhen","kind":"local","filename":"onionhen.elf"},
+              {"slot":"local/shadowmountplus","kind":"local","filename":"shadowmountplus.elf"},
+              {"slot":"local/voidshell","kind":"local","filename":"voidshell.elf"},
+              {"slot":"usb/custom/file","kind":"usb"},
+              {"slot":""}
+            ]}
+            """;
+        var handler = new RoutingHandler(path => path switch
+        {
+            "/list_payloads" => Json(list),
+            "/history_list" => Json("""{"history":["/data/pldmgr/payloads/local/voidshell/voidshell.elf"]}"""),
+            "/autoload_status" => Json("""{"list":"local/elfldr,!6000,local/onionhen,!25000,local/shadowmountplus","outcomes":"sfs","state":"done"}"""),
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+        });
+
+        var snapshot = await Client(handler).ReadAsync(CancellationToken.None);
+
+        Assert.True(snapshot.Available);
+        Assert.Equal(
+            [
+                new InstalledPayload("onionhen", "local/onionhen", "onionhen"),
+                new InstalledPayload("shadowmountplus", "local/shadowmountplus", "shadowmountplus"),
+                new InstalledPayload("voidshell", "local/voidshell", "voidshell"),
+            ],
+            snapshot.Installed);
+        Assert.Contains("local/voidshell", snapshot.LaunchRecordedSlots);
+        Assert.Contains("local/shadowmountplus", snapshot.LaunchRecordedSlots);
+        Assert.DoesNotContain("local/onionhen", snapshot.LaunchRecordedSlots);
+    }
+
+    [Fact]
     public async Task The_version_snapshot_keeps_only_the_parsed_prefix()
     {
         var handler = new RoutingHandler(path => path switch
@@ -124,8 +159,11 @@ public sealed class PayloadManagerClientTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Client(http).ReadAsync(cts.Token));
     }
 
-    [Fact]
-    public async Task Launch_encodes_the_slot_and_sends_the_manager_header()
+    [Theory]
+    [InlineData("repo/elfldr@1234abcd", "loadpayload:repo/elfldr%401234abcd")]
+    [InlineData("local/onionhen", "loadpayload:local/onionhen")]
+    [InlineData("elfldr", "loadpayload:elfldr")]
+    public async Task Launch_encodes_the_slot_and_sends_the_manager_header(string slot, string expectedPath)
     {
         HttpRequestMessage? seen = null;
         var handler = new RoutingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
@@ -136,12 +174,12 @@ public sealed class PayloadManagerClientTests
             Capture = request => seen = request,
         };
 
-        var result = await Client(handler).LaunchAsync("repo/elfldr@1234abcd", CancellationToken.None);
+        var result = await Client(handler).LaunchAsync(slot, CancellationToken.None);
 
         Assert.True(result.Accepted);
         Assert.NotNull(seen);
         Assert.Equal(HttpMethod.Post, seen!.Method);
-        Assert.Contains("loadpayload:repo%2Felfldr%401234abcd", seen.RequestUri!.OriginalString, StringComparison.Ordinal);
+        Assert.Contains(expectedPath, seen.RequestUri!.OriginalString, StringComparison.Ordinal);
         Assert.Equal("1", seen.Headers.GetValues("X-PLDMGR-Request").Single());
     }
 
