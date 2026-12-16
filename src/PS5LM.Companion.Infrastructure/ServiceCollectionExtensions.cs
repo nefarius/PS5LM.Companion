@@ -46,16 +46,20 @@ public static class ServiceCollectionExtensions
         // One pipeline per probe kind; ConsoleConnectorFactory sets the base address for each console.
         services
             .AddHttpClient(ConsoleConnectorFactory.LlamaClient)
+            .ConfigurePrimaryHttpMessageHandler(ConsolePolling.CreateHandler)
             .AddResilienceHandler("llama-probe", builder => builder.AddTimeout(ProbeTimeout));
         services
             .AddHttpClient(ConsoleConnectorFactory.ExporterClient)
+            .ConfigurePrimaryHttpMessageHandler(ConsolePolling.CreateHandler)
             .AddResilienceHandler("exporter-probe", builder => builder.AddTimeout(ProbeTimeout));
         services
             .AddHttpClient(ConsoleConnectorFactory.PayloadManagerClient)
+            .ConfigurePrimaryHttpMessageHandler(ConsolePolling.CreateHandler)
             .AddResilienceHandler("payload-manager", builder => builder.AddTimeout(ProbeTimeout));
 
         services
             .AddHttpClient(ConsoleConnectorFactory.VoidShellHttpClient)
+            .ConfigurePrimaryHttpMessageHandler(ConsolePolling.CreateHandler)
             .AddResilienceHandler("voidshell", builder => builder.AddTimeout(ProbeTimeout));
         // Pinned payload and app downloads: first hash check fills setup-cache, then Recovery reuses it.
         services.AddHttpClient(ConsoleConnectorFactory.ArtifactClient, client => client.Timeout = TimeSpan.FromMinutes(30));
