@@ -1,3 +1,4 @@
+using PS5LM.Companion.Infrastructure;
 using PS5LM.Companion.Core.Consoles;
 using PS5LM.Companion.Core.Domain;
 
@@ -111,7 +112,7 @@ public sealed partial class StatusMonitor(IConsoleRegistry consoles, ILogger<Sta
             {
                 try
                 {
-                    var status = await console.Status.RefreshAsync(loop.Token);
+                    var status = await ConsolePolling.RefreshAsync(console.Status, loop.Token);
                     console.Store.Publish(status);
                     LogTransition(console, previous, status);
                     previous = status.Lifecycle;

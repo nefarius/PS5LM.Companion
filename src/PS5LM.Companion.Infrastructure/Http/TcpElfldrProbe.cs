@@ -17,8 +17,16 @@ public sealed class TcpElfldrProbe(PS5Options options) : IElfldrProbe
             using var client = new TcpClient();
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(Timeout);
-            var addresses = await ConsoleDnsCache.Shared.ResolveAsync(options.Host, timeout.Token);
-            await client.ConnectAsync(addresses, options.ElfldrPort, timeout.Token);
+            if (ConsolePolling.Active)
+            {
+                var addresses = await ConsoleDnsCache.Shared.ResolveAsync(options.Host, timeout.Token);
+                await client.ConnectAsync(addresses, options.ElfldrPort, timeout.Token);
+            }
+            else
+            {
+                await client.ConnectAsync(options.Host, options.ElfldrPort, timeout.Token);
+            }
+
             return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)

@@ -106,7 +106,7 @@ stored in `data/consoles.json` and apply without a restart. A stored console who
 | `PS5:Consoles:{id}:ElfldrPort` | 9021 | elfldr, required before Payload Manager can launch anything |
 | `PS5:Consoles:{id}:PayloadManagerUrl` | `http://{Host}:8084` | Payload Manager base URL when it is not on port 8084 of the console |
 | `PS5:Consoles:{id}:Variant` | auto | `PS5LM` or `PS5LMPlus`; required when both apps are installed |
-| `PS5:Consoles:{id}:PollIntervalSeconds` | 3 | Status refresh interval in seconds. HTTP and elfldr probes share successful DNS lookups for 30 seconds with FTP. FTP keeps native address selection for multi-address hosts. |
+| `PS5:Consoles:{id}:PollIntervalSeconds` | 3 | Status refresh interval in seconds. Background status probes share successful DNS answers for 30 seconds (FTP keeps native selection for multiple addresses). Commands and transfers bypass this cache and use separate HTTP connections. |
 | `PS5:Consoles:{id}:DiscoveryCacheSeconds` / `LoadGraceSeconds` | 30 / 600 | How long an app installation lookup is reused; how long the status stays "loading" after a load request while port 8081 is closed |
 | `PS5:Consoles:{id}:UpdateCheckIntervalMinutes` | 360 | Background hash check for pinned payloads; `0` disables scheduled checks (the status page can still run one) |
 | `Companion:AccessToken` | none | Shared secret for the dashboard and `/api` (bearer token or login cookie) |
