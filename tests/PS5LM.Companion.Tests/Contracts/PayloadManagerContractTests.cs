@@ -96,12 +96,16 @@ public sealed class PayloadManagerContractTests
     [Theory]
     [InlineData("0.6.5")]
     [InlineData("0.6.3")]
-    public async Task Catalog_reads_06_process_names_and_skips_items_without_an_id(string version)
+    public async Task Catalog_reads_06_process_names_and_local_slots(string version)
     {
         var snapshot = await new PayloadManagerClient(RestService.For<IPayloadManagerApi>(Http(version))).ReadAsync(CancellationToken.None);
 
         Assert.True(snapshot.Available);
-        Assert.Empty(snapshot.Installed);
+        Assert.Contains(snapshot.Installed, item => item.Id == "kstuff-lite" && item.Slot == "local/kstuff-lite");
+        Assert.Contains(snapshot.Installed, item => item.Id == "onionhen" && item.Slot == "local/onionhen");
+        Assert.Contains(snapshot.Installed, item => item.Id == "shadowmountplus" && item.Slot == "local/shadowmountplus");
+        Assert.Contains(snapshot.Installed, item => item.Id == "voidshell" && item.Slot == "local/voidshell");
+        Assert.Contains(snapshot.Installed, item => item.Id == "ftpsrv" && item.Slot == "local/ftpsrv");
         Assert.Contains("kstuff.elf", snapshot.RunningProcesses!);
     }
 

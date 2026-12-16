@@ -2,12 +2,14 @@ using PS5LM.Companion.Core.Abstractions;
 using PS5LM.Companion.Core.Discovery;
 using PS5LM.Companion.Core.Domain;
 using PS5LM.Companion.Core.Models;
+using PS5LM.Companion.Core.Setup;
 
 namespace PS5LM.Companion.Core.Status;
 
 /// <summary>
 /// Launches one installed payload through Payload Manager. A second request while one is running is refused,
-/// and the status store is refreshed after a transfer so the dashboard does not wait for the next poll.
+/// kstuff/OnionHEN safety checks run before sending those payloads, and the status store is refreshed after a
+/// transfer so the dashboard does not wait for the next poll.
 /// </summary>
 public sealed class DependencyLaunchService(
     PS5Options options,
@@ -15,8 +17,12 @@ public sealed class DependencyLaunchService(
     IPayloadLauncher launcher,
     IElfldrProbe elfldr,
     CompanionStatusService status,
-    CompanionStatusStore store)
+    CompanionStatusStore store,
+    SetupManifest? manifest = null,
+    SetupServices? setupServices = null)
 {
+    private static readonly string[] EtaHenProcesses = ["etahen.elf", "daemon.elf", "util.elf"];
+
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     public async Task<OperationResult> LaunchAsync(string? id, CancellationToken cancellationToken)
@@ -34,11 +40,6 @@ public sealed class DependencyLaunchService(
         if (string.Equals(id, PayloadDependencies.Elfldr, StringComparison.OrdinalIgnoreCase))
         {
             return new OperationResult(OperationOutcome.Invalid, PayloadDependencies.ElfldrBootstrap(options.ElfldrPort));
-        }
-
-        if (string.Equals(id, PayloadDependencies.VoidShell, StringComparison.OrdinalIgnoreCase))
-        {
-            return new OperationResult(OperationOutcome.Invalid, "VoidShell is installed by setup and is not launched from this list.");
         }
 
         if (!PayloadDependencies.TryGetLaunchable(id, out var name))
@@ -59,7 +60,7 @@ public sealed class DependencyLaunchService(
                 return new OperationResult(OperationOutcome.Unavailable, snapshot.Message ?? "Payload Manager is not reachable.");
             }
 
-            var payload = snapshot.Installed.FirstOrDefault(item => PayloadDependencies.Satisfies(id!, item.Id));
+            var payload = PayloadDependencies.SelectInstalled(snapshot.Installed, id!, snapshot.LaunchRecordedSlots);
             if (payload is null)
             {
                 return new OperationResult(OperationOutcome.NotFound, $"{name} is not installed in Payload Manager.");
@@ -73,6 +74,11 @@ public sealed class DependencyLaunchService(
             if (!PayloadDependencies.IsSafeSlot(payload.Slot))
             {
                 return new OperationResult(OperationOutcome.Invalid, "The installed payload slot is not valid.");
+            }
+
+            if (await CheckSafetyAsync(payload, snapshot.RunningProcesses, cancellationToken) is { } blocked)
+            {
+                return blocked;
             }
 
             if (!await elfldr.IsListeningAsync(cancellationToken))
@@ -102,4 +108,61 @@ public sealed class DependencyLaunchService(
             _gate.Release();
         }
     }
+
+    private async Task<OperationResult?> CheckSafetyAsync(
+        InstalledPayload payload,
+        IReadOnlySet<string>? runningProcesses,
+        CancellationToken cancellationToken)
+    {
+        var isKstuff = payload.Id.Equals(PayloadDependencies.KstuffLite, StringComparison.OrdinalIgnoreCase);
+        var isOnion = payload.Id.Equals(PayloadDependencies.OnionHen, StringComparison.OrdinalIgnoreCase);
+        var isEtaHen = payload.Id.Equals(PayloadDependencies.EtaHen, StringComparison.OrdinalIgnoreCase);
+
+        if (isKstuff && HasAnyProcess(runningProcesses, KstuffGuard.KstuffProcesses))
+        {
+            return new OperationResult(
+                OperationOutcome.Conflict,
+                "kstuff-lite was not launched: a kstuff process is already running. A second kstuff panics the kernel.");
+        }
+
+        if (isOnion && HasAnyProcess(runningProcesses, KstuffGuard.OnionProcesses))
+        {
+            return new OperationResult(OperationOutcome.Conflict, "OnionHEN is already running.");
+        }
+
+        if (isEtaHen && HasAnyProcess(runningProcesses, EtaHenProcesses))
+        {
+            return new OperationResult(OperationOutcome.Conflict, "etaHEN is already running.");
+        }
+
+        if ((isKstuff || isOnion) && manifest is not null && setupServices is not null)
+        {
+            var manifestPayload = manifest.Payloads.FirstOrDefault(item =>
+                item.Id.Equals(payload.Id, StringComparison.OrdinalIgnoreCase));
+            if (manifestPayload is not null)
+            {
+                try
+                {
+                    var refusal = await KstuffGuard.RefusalAsync(manifestPayload, manifest, setupServices, options.FtpPort, cancellationToken);
+                    if (refusal is not null)
+                    {
+                        return new OperationResult(OperationOutcome.Conflict, refusal);
+                    }
+                }
+                catch (Exception) when (!cancellationToken.IsCancellationRequested)
+                {
+                    return new OperationResult(
+                        OperationOutcome.Unavailable,
+                        $"{manifestPayload.Name} was not launched: could not complete the kstuff safety check.");
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static bool HasAnyProcess(IReadOnlySet<string>? runningProcesses, IReadOnlyList<string> names) =>
+        runningProcesses is not null
+        && names.Any(name => runningProcesses.Contains(name)
+            || runningProcesses.Any(process => process.Equals(name, StringComparison.OrdinalIgnoreCase)));
 }

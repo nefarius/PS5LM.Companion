@@ -68,6 +68,80 @@ public static class PayloadDependencies
     ];
 
     /// <summary>
+    /// Extracts the payload id from a Payload Manager 0.6.x slot (<c>local/{id}</c> or <c>repo/{id}@{rev}</c>),
+    /// or null when the slot does not follow that shape.
+    /// </summary>
+    public static string? SlotPayloadId(string? slot)
+    {
+        if (string.IsNullOrWhiteSpace(slot))
+        {
+            return null;
+        }
+
+        var trimmed = slot.Trim();
+        var id = trimmed.StartsWith("local/", StringComparison.Ordinal) ? trimmed["local/".Length..]
+            : trimmed.StartsWith("repo/", StringComparison.Ordinal) ? trimmed["repo/".Length..]
+            : null;
+        if (id is null)
+        {
+            return null;
+        }
+
+        var at = id.IndexOf('@');
+        if (at >= 0)
+        {
+            id = id[..at];
+        }
+
+        return id.Length > 0 && !id.Contains('/') ? id : null;
+    }
+
+    /// <summary>
+    /// Picks the installed payload that satisfies <paramref name="dependencyId"/>.
+    /// Prefers companion-managed <c>local/*</c> slots over <c>repo/*</c> entries (matching setup/update),
+    /// breaking ties by whether Payload Manager recorded a launch for the slot.
+    /// </summary>
+    public static InstalledPayload? SelectInstalled(
+        IReadOnlyList<InstalledPayload> installed,
+        string dependencyId,
+        IReadOnlySet<string>? launchRecordedSlots = null)
+    {
+        InstalledPayload? localRecorded = null;
+        InstalledPayload? localAny = null;
+        InstalledPayload? otherRecorded = null;
+        InstalledPayload? otherAny = null;
+
+        foreach (var payload in installed)
+        {
+            if (!Satisfies(dependencyId, payload.Id))
+            {
+                continue;
+            }
+
+            var isLocal = payload.Slot.StartsWith("local/", StringComparison.Ordinal);
+            var isRecorded = launchRecordedSlots?.Contains(payload.Slot) == true;
+            if (isLocal)
+            {
+                localAny ??= payload;
+                if (isRecorded)
+                {
+                    localRecorded ??= payload;
+                }
+            }
+            else
+            {
+                otherAny ??= payload;
+                if (isRecorded)
+                {
+                    otherRecorded ??= payload;
+                }
+            }
+        }
+
+        return localRecorded ?? localAny ?? otherRecorded ?? otherAny;
+    }
+
+    /// <summary>
     /// Turns a catalog read and the port checks into the rows the dashboard shows.
     /// <paramref name="voidShellAnswering"/> is null before the VoidShell probe, true when its API answered,
     /// and false when the required fork is missing or unreachable.
@@ -83,13 +157,19 @@ public static class PayloadDependencies
     {
         var rows = Definitions.Select(definition => EvaluateOne(definition, catalog, ftpReachable, exporterReachable, elfldrListening, elfldrPort)).ToList();
         var afterShadowMount = rows.FindIndex(row => row.Id == ShadowMountPlus);
-        rows.Insert(afterShadowMount + 1, DescribeVoidShell(voidShellAnswering, voidShellDetail));
+        rows.Insert(afterShadowMount + 1, DescribeVoidShell(catalog, voidShellAnswering, voidShellDetail));
         return rows;
     }
 
     /// <summary>The display name of a payload the companion is willing to launch, or false for unknown, bundled and elfldr ids.</summary>
     public static bool TryGetLaunchable(string? id, out string name)
     {
+        if (string.Equals(id, VoidShell, StringComparison.OrdinalIgnoreCase))
+        {
+            name = "VoidShell";
+            return true;
+        }
+
         var definition = Definitions.FirstOrDefault(item => item.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
         if (definition is not { Launchable: true })
         {
@@ -104,11 +184,16 @@ public static class PayloadDependencies
     /// <summary>True when a Payload Manager payload id satisfies the dependency, for example onionHEN for etaHEN.</summary>
     public static bool Satisfies(string dependencyId, string installedId)
     {
+        if (dependencyId.Equals(VoidShell, StringComparison.OrdinalIgnoreCase))
+        {
+            return installedId.Equals(VoidShell, StringComparison.OrdinalIgnoreCase);
+        }
+
         var definition = Definitions.FirstOrDefault(item => item.Id.Equals(dependencyId, StringComparison.OrdinalIgnoreCase));
         return definition is not null && definition.Accepts(installedId);
     }
 
-    private static DependencyStatus DescribeVoidShell(bool? answering, string? detail)
+    private static DependencyStatus DescribeVoidShell(PayloadCatalogSnapshot catalog, bool? answering, string? detail)
     {
         if (answering is null)
         {
@@ -127,13 +212,18 @@ public static class PayloadDependencies
                 string.IsNullOrWhiteSpace(detail) ? "VoidShell is answering." : detail);
         }
 
+        var match = catalog.Available ? SelectInstalled(catalog.Installed, VoidShell, catalog.LaunchRecordedSlots) : null;
+        var canLaunch = match is not null
+            && IsSafeSlot(match.Slot)
+            && !match.Id.Equals(ManagerId, StringComparison.OrdinalIgnoreCase);
+
         return new(
             VoidShell,
             "VoidShell",
             DependencyRequirement.Required,
-            DependencyPresence.Unknown,
+            match is not null ? DependencyPresence.Installed : DependencyPresence.Unknown,
             DependencyHealth.Unknown,
-            false,
+            canLaunch,
             string.IsNullOrWhiteSpace(detail) ? "The required VoidShell fork did not answer." : detail);
     }
 
@@ -149,10 +239,7 @@ public static class PayloadDependencies
         bool elfldrListening,
         int elfldrPort)
     {
-        var match = catalog.Installed.FirstOrDefault(payload =>
-            definition.Accepts(payload.Id)
-            && catalog.LaunchRecordedSlots.Contains(payload.Slot))
-            ?? catalog.Installed.FirstOrDefault(payload => definition.Accepts(payload.Id));
+        var match = SelectInstalled(catalog.Installed, definition.Id, catalog.LaunchRecordedSlots);
         var runningName = catalog.RunningProcesses is null
             ? null
             : definition.ProcessNames.FirstOrDefault(catalog.RunningProcesses.Contains);
@@ -177,6 +264,8 @@ public static class PayloadDependencies
         var canLaunch = definition.Launchable
             && catalog.Available
             && match is not null
+            && !running
+            && !verified
             && IsSafeSlot(match.Slot)
             && !match.Id.Equals(ManagerId, StringComparison.OrdinalIgnoreCase);
 

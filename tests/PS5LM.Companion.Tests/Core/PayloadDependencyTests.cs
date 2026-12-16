@@ -3,6 +3,7 @@ using Microsoft.Extensions.Time.Testing;
 using PS5LM.Companion.Core.Discovery;
 using PS5LM.Companion.Core.Domain;
 using PS5LM.Companion.Core.Models;
+using PS5LM.Companion.Core.Setup;
 using PS5LM.Companion.Core.Status;
 using PS5LM.Companion.Tests.Support;
 
@@ -218,14 +219,209 @@ public sealed class PayloadDependencyTests
     [InlineData(PayloadDependencies.Elfldr)]
     [InlineData(PayloadDependencies.Exporter)]
     [InlineData(PayloadDependencies.ManagerId)]
-    [InlineData(PayloadDependencies.VoidShell)]
-    public async Task Elfldr_the_bundled_exporter_the_manager_and_VoidShell_are_refused(string id)
+    public async Task Elfldr_the_bundled_exporter_and_the_manager_are_refused(string id)
     {
         var (service, launcher, _) = Harness(Available(EtaHen), listening: true);
 
         var result = await service.LaunchAsync(id, CancellationToken.None);
 
         Assert.Equal(OperationOutcome.Invalid, result.Outcome);
+        Assert.Empty(launcher.Launched);
+    }
+
+    [Fact]
+    public async Task VoidShell_is_launchable_when_installed_in_payload_manager_and_not_answering()
+    {
+        var voidShell = new InstalledPayload(PayloadDependencies.VoidShell, "local/voidshell", "voidshell");
+        var down = Row(PayloadDependencies.Evaluate(Available(voidShell), false, false, true, 9021, false, "down"), PayloadDependencies.VoidShell);
+        var up = Row(PayloadDependencies.Evaluate(Available(voidShell), false, false, true, 9021, true, "VoidShell is answering (V1.1)."), PayloadDependencies.VoidShell);
+
+        Assert.Equal(DependencyPresence.Installed, down.Presence);
+        Assert.Equal(DependencyHealth.Unknown, down.Health);
+        Assert.True(down.CanLaunch);
+        Assert.False(up.CanLaunch);
+
+        var (service, launcher, _) = Harness(Available(voidShell), listening: true);
+        var result = await service.LaunchAsync(PayloadDependencies.VoidShell, CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Accepted, result.Outcome);
+        Assert.Equal(["local/voidshell"], launcher.Launched);
+    }
+
+    [Fact]
+    public async Task Local_slots_are_preferred_over_repo_slots_for_status_and_launch()
+    {
+        var repoOnion = new InstalledPayload(PayloadDependencies.OnionHen, "repo/onionhen@e8cce5d1", "onionHEN");
+        var localOnion = new InstalledPayload(PayloadDependencies.OnionHen, "local/onionhen", "onionhen");
+        var snapshot = new PayloadCatalogSnapshot(
+            true,
+            true,
+            null,
+            [repoOnion, localOnion],
+            new HashSet<string> { repoOnion.Slot },
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+
+        var row = Row(PayloadDependencies.Evaluate(snapshot, false, false, true, 9021), PayloadDependencies.EtaHen);
+        Assert.Equal(DependencyPresence.Installed, row.Presence);
+        Assert.Equal(DependencyHealth.NotRunning, row.Health);
+        Assert.True(row.CanLaunch);
+
+        var (service, launcher, _) = Harness(snapshot, listening: true);
+        var result = await service.LaunchAsync(PayloadDependencies.EtaHen, CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Accepted, result.Outcome);
+        Assert.Equal(["local/onionhen"], launcher.Launched);
+    }
+
+    [Fact]
+    public void Verified_running_payloads_are_not_offered_for_launch()
+    {
+        var installed = new InstalledPayload[]
+        {
+            new(PayloadDependencies.KstuffLite, "local/kstuff-lite", "kstuff-lite"),
+            new(PayloadDependencies.OnionHen, "local/onionhen", "onionhen"),
+            new(PayloadDependencies.ShadowMountPlus, "local/shadowmountplus", "shadowmountplus"),
+            new(PayloadDependencies.FtpSrv, "local/ftpsrv", "ftpsrv"),
+        };
+        var running = new PayloadCatalogSnapshot(
+            true,
+            true,
+            null,
+            installed,
+            new HashSet<string>(),
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "kstuff.elf", "onion_daemon.elf", "shadowmountplus.elf" });
+        var stopped = new PayloadCatalogSnapshot(
+            true,
+            true,
+            null,
+            installed,
+            new HashSet<string>(),
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+
+        var runningRows = PayloadDependencies.Evaluate(running, ftpReachable: true, exporterReachable: false, elfldrListening: true, 9021);
+        var stoppedRows = PayloadDependencies.Evaluate(stopped, ftpReachable: false, exporterReachable: false, elfldrListening: true, 9021);
+
+        Assert.False(Row(runningRows, PayloadDependencies.KstuffLite).CanLaunch);
+        Assert.False(Row(runningRows, PayloadDependencies.EtaHen).CanLaunch);
+        Assert.False(Row(runningRows, PayloadDependencies.ShadowMountPlus).CanLaunch);
+        Assert.False(Row(runningRows, PayloadDependencies.FtpSrv).CanLaunch);
+
+        Assert.True(Row(stoppedRows, PayloadDependencies.KstuffLite).CanLaunch);
+        Assert.True(Row(stoppedRows, PayloadDependencies.EtaHen).CanLaunch);
+        Assert.True(Row(stoppedRows, PayloadDependencies.ShadowMountPlus).CanLaunch);
+        Assert.True(Row(stoppedRows, PayloadDependencies.FtpSrv).CanLaunch);
+    }
+
+    [Fact]
+    public async Task Launch_refuses_kstuff_and_hen_when_already_running()
+    {
+        var kstuff = new InstalledPayload(PayloadDependencies.KstuffLite, "local/kstuff-lite", "kstuff-lite");
+        var onion = new InstalledPayload(PayloadDependencies.OnionHen, "local/onionhen", "onionhen");
+        var running = new PayloadCatalogSnapshot(
+            true,
+            true,
+            null,
+            [kstuff, onion],
+            new HashSet<string>(),
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "kstuff.elf", "onion_daemon.elf" });
+
+        var (service, launcher, _) = Harness(running, listening: true);
+
+        var kstuffResult = await service.LaunchAsync(PayloadDependencies.KstuffLite, CancellationToken.None);
+        var onionResult = await service.LaunchAsync(PayloadDependencies.EtaHen, CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Conflict, kstuffResult.Outcome);
+        Assert.Contains("panics the kernel", kstuffResult.Message, StringComparison.Ordinal);
+        Assert.Equal(OperationOutcome.Conflict, onionResult.Outcome);
+        Assert.Empty(launcher.Launched);
+    }
+
+    [Fact]
+    public async Task Launch_enforces_KstuffGuard_for_onionhen_when_manifest_and_services_are_wired()
+    {
+        using var setup = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta7");
+        var onionPath = BootSettings.PayloadStorageRoot + "local/onionhen/onionhen.elf";
+        var onionPin = setup.Manifest.Payloads.Single(payload => payload.Id == PayloadDependencies.OnionHen);
+        setup.Stored.Add(new ManagedPayload("local/onionhen", null, "onionhen.elf", onionPath));
+        setup.Files.AddFile(onionPath, SetupHarness.DummyElf(onionPin.UploadName));
+        setup.Ports.Add(2121);
+        setup.Processes.Remove("kstuff.elf");
+        setup.Processes.Remove("kstuff-lite.elf");
+
+        var localOnion = new InstalledPayload(PayloadDependencies.OnionHen, "local/onionhen", "onionhen");
+        var withoutKstuff = new PayloadCatalogSnapshot(true, true, null, [localOnion], new HashSet<string>(), new HashSet<string>());
+        var (blockedService, blockedLauncher, _) = Harness(withoutKstuff, listening: true, manifest: setup.Manifest, setupServices: setup.Services);
+
+        var blocked = await blockedService.LaunchAsync(PayloadDependencies.EtaHen, CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Conflict, blocked.Outcome);
+        Assert.Contains("Load kstuff-lite first", blocked.Message, StringComparison.Ordinal);
+        Assert.Empty(blockedLauncher.Launched);
+
+        setup.Processes.Add("kstuff.elf");
+        var withKstuff = new PayloadCatalogSnapshot(
+            true,
+            true,
+            null,
+            [localOnion],
+            new HashSet<string>(),
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "kstuff.elf" });
+        var (allowedService, allowedLauncher, _) = Harness(withKstuff, listening: true, manifest: setup.Manifest, setupServices: setup.Services);
+
+        var allowed = await allowedService.LaunchAsync(PayloadDependencies.EtaHen, CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Accepted, allowed.Outcome);
+        Assert.Equal(["local/onionhen"], allowedLauncher.Launched);
+    }
+
+    [Fact]
+    public async Task Launch_fails_closed_when_onionhen_cannot_be_verified_while_kstuff_is_running()
+    {
+        using var setup = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta7");
+        setup.Stored.Add(new ManagedPayload("local/onionhen", null, "onionhen.elf", BootSettings.PayloadStorageRoot + "local/onionhen/onionhen.elf"));
+        setup.Ports.Remove(2121);
+        setup.Processes.Add("kstuff.elf");
+
+        var localOnion = new InstalledPayload(PayloadDependencies.OnionHen, "local/onionhen", "onionhen");
+        var withKstuff = new PayloadCatalogSnapshot(
+            true,
+            true,
+            null,
+            [localOnion],
+            new HashSet<string>(),
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "kstuff.elf" });
+        var (service, launcher, _) = Harness(withKstuff, listening: true, manifest: setup.Manifest, setupServices: setup.Services);
+
+        var result = await service.LaunchAsync(PayloadDependencies.EtaHen, CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Conflict, result.Outcome);
+        Assert.Contains("could not be verified", result.Message, StringComparison.Ordinal);
+        Assert.Empty(launcher.Launched);
+    }
+
+    [Fact]
+    public async Task Launch_fails_closed_when_kstuff_safety_check_throws()
+    {
+        using var setup = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta7");
+        setup.Stored.Add(new ManagedPayload("local/onionhen", null, "onionhen.elf", BootSettings.PayloadStorageRoot + "local/onionhen/onionhen.elf"));
+        setup.Ports.Add(2121);
+        setup.Processes.Add("kstuff.elf");
+        setup.Files.Unreachable = true;
+
+        var localOnion = new InstalledPayload(PayloadDependencies.OnionHen, "local/onionhen", "onionhen");
+        var withKstuff = new PayloadCatalogSnapshot(
+            true,
+            true,
+            null,
+            [localOnion],
+            new HashSet<string>(),
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "kstuff.elf" });
+        var (service, launcher, _) = Harness(withKstuff, listening: true, manifest: setup.Manifest, setupServices: setup.Services);
+
+        var result = await service.LaunchAsync(PayloadDependencies.EtaHen, CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Unavailable, result.Outcome);
+        Assert.Contains("kstuff safety check", result.Message, StringComparison.Ordinal);
         Assert.Empty(launcher.Launched);
     }
 
@@ -275,7 +471,9 @@ public sealed class PayloadDependencyTests
     private static (DependencyLaunchService Service, FakePayloadLauncher Launcher, CompanionStatusStore Store) Harness(
         PayloadCatalogSnapshot snapshot,
         bool listening,
-        FakePayloadLauncher? launcher = null)
+        FakePayloadLauncher? launcher = null,
+        SetupManifest? manifest = null,
+        SetupServices? setupServices = null)
     {
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 10, 24, 0, 0, 0, TimeSpan.Zero));
         var options = new PS5Options { Host = "ps5", ElfldrPort = 9021 };
@@ -292,6 +490,6 @@ public sealed class PayloadDependencyTests
             new LoadTracker(time),
             time);
         var store = new CompanionStatusStore();
-        return (new DependencyLaunchService(options, catalog, launcher, elfldr, status, store), launcher, store);
+        return (new DependencyLaunchService(options, catalog, launcher, elfldr, status, store, manifest, setupServices), launcher, store);
     }
 }
