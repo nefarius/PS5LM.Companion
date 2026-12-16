@@ -143,7 +143,23 @@ public sealed class DependencyLaunchService(
             {
                 try
                 {
-                    var refusal = await KstuffGuard.RefusalAsync(manifestPayload, manifest, setupServices, options.FtpPort, cancellationToken);
+                    var selectedOnion = isOnion
+                        ? await SelectedOnionAsync(payload.Slot, cancellationToken)
+                        : null;
+                    if (isOnion && selectedOnion is null)
+                    {
+                        return new OperationResult(
+                            OperationOutcome.Conflict,
+                            "OnionHEN was not launched: the selected slot is no longer listed in Payload Manager.");
+                    }
+
+                    var refusal = await KstuffGuard.RefusalAsync(
+                        manifestPayload,
+                        manifest,
+                        setupServices,
+                        options.FtpPort,
+                        cancellationToken,
+                        selectedOnion: selectedOnion);
                     if (refusal is not null)
                     {
                         return new OperationResult(OperationOutcome.Conflict, refusal);
@@ -159,6 +175,13 @@ public sealed class DependencyLaunchService(
         }
 
         return null;
+    }
+
+    /// <summary>The inventory row for the slot about to be sent, or null when that slot is gone.</summary>
+    private async Task<ManagedPayload?> SelectedOnionAsync(string slot, CancellationToken cancellationToken)
+    {
+        var inventory = await setupServices!.Manager.ListPayloadsAsync(cancellationToken);
+        return inventory.FirstOrDefault(item => item.Slot.Equals(slot, StringComparison.Ordinal));
     }
 
     private static bool HasAnyProcess(IReadOnlySet<string>? runningProcesses, IReadOnlyList<string> names) =>

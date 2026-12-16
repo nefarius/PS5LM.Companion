@@ -375,6 +375,52 @@ public sealed class PayloadDependencyTests
     }
 
     [Fact]
+    public async Task Launch_checks_the_selected_onionhen_slot_when_another_repository_entry_is_listed()
+    {
+        using var setup = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta7");
+        var pin = setup.Manifest.Payloads.Single(payload => payload.Id == PayloadDependencies.OnionHen);
+        var pinnedPath = BootSettings.PayloadStorageRoot + "repo/onionhen/onionhen.elf";
+        var legacyPath = BootSettings.PayloadStorageRoot + "repo/onionhen-legacy/onionhen.elf";
+        setup.Stored.Add(new ManagedPayload("repo/onionhen@v1.0.0-beta7", "onionhen", "onionHEN_v1.elf", pinnedPath));
+        setup.Stored.Add(new ManagedPayload("repo/onionhen@v0.9.0", "onionhen", "onionHEN_v0.9.0.elf", legacyPath));
+        setup.Files.AddFile(pinnedPath, SetupHarness.DummyElf(pin.UploadName));
+        setup.Files.AddFile(legacyPath, SetupHarness.DummyElf("onionHEN_v0.9.0.elf"));
+        setup.Ports.Add(2121);
+        setup.Processes.Add("kstuff.elf");
+
+        var pinned = new InstalledPayload(PayloadDependencies.OnionHen, "repo/onionhen@v1.0.0-beta7", "onionHEN");
+        var legacy = new InstalledPayload(PayloadDependencies.OnionHen, "repo/onionhen@v0.9.0", "onionHEN");
+        var legacySelected = new PayloadCatalogSnapshot(
+            true,
+            true,
+            null,
+            [pinned, legacy],
+            new HashSet<string> { legacy.Slot },
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "kstuff.elf" });
+        var (blockedService, blockedLauncher, _) = Harness(legacySelected, listening: true, manifest: setup.Manifest, setupServices: setup.Services);
+
+        var blocked = await blockedService.LaunchAsync(PayloadDependencies.EtaHen, CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Conflict, blocked.Outcome);
+        Assert.Contains("bundled kstuff", blocked.Message, StringComparison.Ordinal);
+        Assert.Empty(blockedLauncher.Launched);
+
+        var pinnedSelected = new PayloadCatalogSnapshot(
+            true,
+            true,
+            null,
+            [pinned, legacy],
+            new HashSet<string> { pinned.Slot },
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "kstuff.elf" });
+        var (allowedService, allowedLauncher, _) = Harness(pinnedSelected, listening: true, manifest: setup.Manifest, setupServices: setup.Services);
+
+        var allowed = await allowedService.LaunchAsync(PayloadDependencies.EtaHen, CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Accepted, allowed.Outcome);
+        Assert.Equal(["repo/onionhen@v1.0.0-beta7"], allowedLauncher.Launched);
+    }
+
+    [Fact]
     public async Task Launch_fails_closed_when_onionhen_cannot_be_verified_while_kstuff_is_running()
     {
         using var setup = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta7");
