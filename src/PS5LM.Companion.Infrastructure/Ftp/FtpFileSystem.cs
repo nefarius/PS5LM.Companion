@@ -433,10 +433,10 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
             connectTimeout.CancelAfter(ConnectTimeout);
             try
             {
-                if (ConsolePolling.Active && name is nameof(DirectoryExistsAsync) or nameof(FileExistsAsync) or nameof(TryListAsync) or nameof(ReadTextAsync) or nameof(ReadBytesAsync))
+                if (ConsolePolling.Current is { } cache && name is nameof(DirectoryExistsAsync) or nameof(FileExistsAsync) or nameof(TryListAsync) or nameof(ReadTextAsync) or nameof(ReadBytesAsync))
                 {
                     // Keep FluentFTP address fallback for hosts with multiple records.
-                    var addresses = await ConsoleDnsCache.Shared.ResolveAsync(options.Host, connectTimeout.Token);
+                    var addresses = await cache.ResolveAsync(options.Host, connectTimeout.Token);
                     if (addresses.Length == 1)
                     {
                         client.Host = addresses[0].ToString();

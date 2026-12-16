@@ -9,8 +9,11 @@ public sealed class ConsolePollingTests
     [Fact]
     public async Task ConcurrentCommandsAndVerificationNeverUseThePollingPool()
     {
-        using var client = new HttpClient(new ConsoleHttpHandler(
-            new Peer(HttpStatusCode.OK), new Peer(HttpStatusCode.Accepted)))
+        using var client = new HttpClient(new ConsolePolling.HttpHandler
+        {
+            InnerHandler = new Peer(HttpStatusCode.OK),
+            CreatePollingHandler = _ => new Peer(HttpStatusCode.Accepted)
+        })
         {
             BaseAddress = new Uri("http://console.test/")
         };
@@ -25,7 +28,7 @@ public sealed class ConsolePollingTests
         });
 
         await ready.Task;
-        Assert.False(ConsolePolling.Active);
+        Assert.Null(ConsolePolling.Current);
         resume.SetResult();
         using var processes = await client.GetAsync("api/processes");
         Assert.Equal(HttpStatusCode.OK, processes.StatusCode);
@@ -42,10 +45,31 @@ public sealed class ConsolePollingTests
         await Assert.ThrowsAsync<IOException>(() => ConsolePolling.RunAsync<bool>(async () =>
         {
             await Task.Yield();
-            Assert.True(ConsolePolling.Active);
+            Assert.NotNull(ConsolePolling.Current);
             throw new IOException();
         }));
-        Assert.False(ConsolePolling.Active);
+        Assert.Null(ConsolePolling.Current);
+    }
+
+    [Fact]
+    public async Task ConsecutivePollsCannotReuseThePreviousPeersConnection()
+    {
+        var pools = 0;
+        using var client = new HttpClient(new ConsolePolling.HttpHandler
+        {
+            InnerHandler = new Peer(HttpStatusCode.Forbidden),
+            CreatePollingHandler = _ => new Peer(++pools == 1 ? HttpStatusCode.OK : HttpStatusCode.NotFound)
+        });
+
+        async Task<HttpStatusCode> CheckAsync()
+        {
+            using var response = await client.GetAsync("http://console.test/version");
+            return response.StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.OK, await ConsolePolling.RunAsync(CheckAsync));
+        Assert.Equal(HttpStatusCode.NotFound, await ConsolePolling.RunAsync(CheckAsync));
+        Assert.Equal(2, pools);
     }
 
     private sealed class Peer(HttpStatusCode status) : HttpMessageHandler

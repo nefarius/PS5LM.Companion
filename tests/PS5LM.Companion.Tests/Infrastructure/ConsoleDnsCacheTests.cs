@@ -34,28 +34,28 @@ public sealed class ConsoleDnsCacheTests
     }
 
     [Fact]
-    public async Task FiveConsolesAtThreeSecondIntervalsResolveTwiceEachPerMinute()
+    public async Task EveryRefreshResolvesAgainEvenWhenThePreviousAnswerIsFresh()
     {
-        var clock = new Clock();
         var calls = 0;
-        var cache = new ConsoleDnsCache(clock, (_, _) =>
-        {
-            calls++;
-            return Task.FromResult<IPAddress[]>([IPAddress.Loopback]);
-        });
+        Task<IPAddress[]> Lookup(string host, CancellationToken token) =>
+            Task.FromResult<IPAddress[]>([IPAddress.Parse($"192.0.2.{++calls}")]);
 
-        for (clock.Seconds = 0; clock.Seconds < 60; clock.Seconds += 3)
+        for (var poll = 1; poll <= 100; poll++)
         {
-            for (var console = 0; console < 5; console++)
+            var expected = IPAddress.Parse($"192.0.2.{poll}");
+            await ConsolePolling.RunAsync(async () =>
             {
+                var cache = Assert.IsType<ConsoleDnsCache>(ConsolePolling.Current);
                 for (var connection = 0; connection < 10; connection++)
                 {
-                    await cache.ResolveAsync($"ps5-{console}.lan", default);
+                    Assert.Equal(expected, Assert.Single(await cache.ResolveAsync("ps5.lan", default)));
                 }
-            }
+
+                return true;
+            }, Lookup);
         }
 
-        Assert.Equal(10, calls);
+        Assert.Equal(100, calls);
     }
 
     [Fact]

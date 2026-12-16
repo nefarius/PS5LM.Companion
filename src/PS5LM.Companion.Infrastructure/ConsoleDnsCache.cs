@@ -6,8 +6,6 @@ namespace PS5LM.Companion.Infrastructure;
 /// <summary>Share successful lookups across short-lived console connections, including parallel status probes.</summary>
 internal sealed class ConsoleDnsCache(TimeProvider clock, Func<string, CancellationToken, Task<IPAddress[]>> lookup)
 {
-    internal static ConsoleDnsCache Shared { get; } = new(TimeProvider.System, Dns.GetHostAddressesAsync);
-
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
 
     private sealed class Entry
@@ -30,12 +28,6 @@ internal sealed class ConsoleDnsCache(TimeProvider clock, Func<string, Cancellat
         {
             if (!_entries.TryGetValue(host, out entry!))
             {
-                // Bound retained names even when consoles are repeatedly reconfigured.
-                if (_entries.Count >= 256)
-                {
-                    _entries.Clear();
-                }
-
                 _entries.Add(host, entry = new Entry());
             }
         }

@@ -1,21 +1,25 @@
+using System.Net;
+
 using PS5LM.Companion.Core.Domain;
 using PS5LM.Companion.Core.Status;
 
 namespace PS5LM.Companion.Infrastructure;
 
-/// <summary>Only the background monitor can opt into cached DNS. Command-triggered refreshes resolve normally.</summary>
+/// <summary>One background refresh owns its DNS answers and sockets. Commands use the ordinary clients.</summary>
 public static class ConsolePolling
 {
-    private static readonly AsyncLocal<bool> Polling = new();
-    internal static bool Active => Polling.Value;
+    private static readonly AsyncLocal<Scope?> Polling = new();
+    internal static ConsoleDnsCache? Current => Polling.Value?.Cache;
 
     public static Task<CompanionStatus> RefreshAsync(CompanionStatusService status, CancellationToken token) =>
         RunAsync(() => status.RefreshAsync(token));
 
-    internal static async Task<T> RunAsync<T>(Func<Task<T>> refresh)
+    internal static async Task<T> RunAsync<T>(Func<Task<T>> refresh,
+        Func<string, CancellationToken, Task<IPAddress[]>>? lookup = null)
     {
         var previous = Polling.Value;
-        Polling.Value = true;
+        using var scope = new Scope(new ConsoleDnsCache(TimeProvider.System, lookup ?? Dns.GetHostAddressesAsync));
+        Polling.Value = scope;
         try
         {
             return await refresh();
@@ -25,36 +29,49 @@ public static class ConsolePolling
             Polling.Value = previous;
         }
     }
-}
 
-/// <summary>Choose before pool checkout. A fresh DNS lookup alone cannot prevent reuse of a polling socket.</summary>
-internal sealed class ConsoleHttpHandler(HttpMessageHandler direct, HttpMessageHandler polling) : HttpMessageHandler
-{
-    private readonly HttpMessageInvoker _direct = new(direct);
-    private readonly HttpMessageInvoker _polling = new(polling);
-
-    public ConsoleHttpHandler() : this(
-        new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) },
-        new SocketsHttpHandler
-        {
-            PooledConnectionLifetime = TimeSpan.FromSeconds(30),
-            ConnectCallback = ConsoleDnsCache.Shared.ConnectAsync
-        })
+    private sealed class Scope(ConsoleDnsCache cache) : IDisposable
     {
-    }
+        public ConsoleDnsCache Cache => cache;
+        private readonly Dictionary<HttpHandler, HttpMessageInvoker> _clients = [];
 
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-        (ConsolePolling.Active && request.Method == HttpMethod.Get ? _polling : _direct)
-            .SendAsync(request, cancellationToken);
-
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing)
+        public HttpMessageInvoker Client(HttpHandler handler)
         {
-            _direct.Dispose();
-            _polling.Dispose();
+            lock (_clients)
+            {
+                if (!_clients.TryGetValue(handler, out var client))
+                {
+                    client = new HttpMessageInvoker(handler.CreatePollingHandler(cache));
+                    _clients.Add(handler, client);
+                }
+
+                return client;
+            }
         }
 
-        base.Dispose(disposing);
+        public void Dispose()
+        {
+            foreach (var client in _clients.Values)
+            {
+                client.Dispose();
+            }
+        }
+    }
+
+    // Route before pool checkout so a new poll cannot reuse a socket to the previous peer.
+    internal static HttpMessageHandler CreateHandler() => new HttpHandler
+    {
+        InnerHandler = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) }
+    };
+
+    internal sealed class HttpHandler : DelegatingHandler
+    {
+        internal Func<ConsoleDnsCache, HttpMessageHandler> CreatePollingHandler { get; init; } =
+            cache => new SocketsHttpHandler { ConnectCallback = cache.ConnectAsync };
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Polling.Value is { } scope && request.Method == HttpMethod.Get
+                ? scope.Client(this).SendAsync(request, cancellationToken)
+                : base.SendAsync(request, cancellationToken);
     }
 }
