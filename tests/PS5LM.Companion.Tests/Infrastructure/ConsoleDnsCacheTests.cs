@@ -69,4 +69,24 @@ public sealed class ConsoleDnsCacheTests
         Assert.Single(await cache.ResolveAsync("ps5.lan", default));
         Assert.Equal(2, calls);
     }
+
+    [Fact]
+    public async Task CancellationReleasesGateEvenWhenLookupIgnoresToken()
+    {
+        var pending = new TaskCompletionSource<IPAddress[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        var cache = new ConsoleDnsCache(TimeProvider.System, (_, _) =>
+            ++calls == 1 ? pending.Task : Task.FromResult<IPAddress[]>([IPAddress.Loopback]));
+        using var caller = new CancellationTokenSource();
+        var first = cache.ResolveAsync("ps5.lan", caller.Token);
+        caller.Cancel();
+
+        var limit = TimeSpan.FromSeconds(5);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(limit));
+        var retry = await cache.ResolveAsync("ps5.lan", default).WaitAsync(limit);
+        Assert.Equal(IPAddress.Loopback, Assert.Single(retry));
+        pending.SetResult([IPAddress.IPv6Loopback]);
+        Assert.Equal(IPAddress.Loopback, Assert.Single(await cache.ResolveAsync("ps5.lan", default)));
+        Assert.Equal(2, calls);
+    }
 }

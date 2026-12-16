@@ -45,7 +45,7 @@ internal sealed class ConsoleDnsCache(TimeProvider clock, Func<string, Cancellat
         {
             if (entry.Addresses.Length == 0 || clock.GetElapsedTime(entry.Timestamp) >= TimeSpan.FromSeconds(30))
             {
-                var addresses = await lookup(host, token);
+                var addresses = await lookup(host, token).WaitAsync(token);
                 if (addresses.Length == 0)
                 {
                     throw new SocketException((int)SocketError.HostNotFound);
