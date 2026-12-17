@@ -88,14 +88,6 @@ public static class ServiceCollectionExtensions
         // Pinned payload and app downloads: first hash check fills setup-cache, then Recovery reuses it.
         services.AddHttpClient(ConsoleConnectorFactory.ArtifactClient, client => client.Timeout = TimeSpan.FromMinutes(30));
 
-        // Web-started setup and update runs: no resilience pipeline, so Payload Manager uploads can take as long as the CLI allows.
-        services.AddHttpClient(SetupSessionFactory.PayloadManagerClient, client =>
-        {
-            client.Timeout = TimeSpan.FromMinutes(10);
-            client.MaxResponseContentBufferSize = 16 * 1024 * 1024;
-        }).ConfigurePrimaryHttpMessageHandler(ConsoleHandler);
-        services.AddHttpClient(SetupSessionFactory.ProbeClient, client => client.Timeout = TimeSpan.FromSeconds(5))
-            .ConfigurePrimaryHttpMessageHandler(ConsoleHandler);
         services.AddSingleton<IArtifactStore>(sp =>
         {
             var dataDirectory = sp.GetRequiredService<IConfiguration>()["Companion:DataDirectory"] ?? "data";
@@ -154,7 +146,7 @@ public static class ServiceCollectionExtensions
     }
 
     private static SocketsHttpHandler UnpooledConsoleHandler(IServiceProvider services) =>
-        services.GetRequiredService<ConsoleDnsCache>().CreateHandler(TimeSpan.Zero);
+        services.GetRequiredService<ConsoleDnsCache>().Isolated(TimeSpan.Zero).CreateHandler(TimeSpan.Zero);
 
     /// <summary>Registers the model-aware inference router. It is inert unless <c>Inference:Pools</c> is configured.</summary>
     public static IServiceCollection AddInferenceRouting(this IServiceCollection services, IConfiguration configuration)

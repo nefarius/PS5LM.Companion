@@ -34,6 +34,8 @@ public sealed class ConsoleDnsCache : IDisposable
 
     public TimeSpan Lifetime { get; }
 
+    internal ConsoleDnsCache Isolated(TimeSpan lifetime) => new(_clock, lifetime, _lookup);
+
     /// <summary>Bumps when sockets are retired. One console's edit does not change another console's generation.</summary>
     internal int HandlerGeneration => Volatile.Read(ref _handlerGeneration);
 

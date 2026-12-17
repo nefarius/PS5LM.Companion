@@ -56,11 +56,14 @@ public sealed class InferenceLease
         _slot = slot;
         Console = console;
         PeerAddress = observed.LlamaPeerAddress;
+        ObservedModel = observed.LoadedModel;
     }
 
     public ConsoleRuntime Console { get; }
 
     public string? PeerAddress { get; }
+
+    public string? ObservedModel { get; }
 
     public void Release()
     {
@@ -297,11 +300,6 @@ public sealed class InferenceRouter
         if (status.Lifecycle is not (CompanionLifecycle.Ready or CompanionLifecycle.Generating))
         {
             return $"Not serving (lifecycle {status.Lifecycle}).";
-        }
-
-        if (status.LlamaPeerAddress == string.Empty)
-        {
-            return "Readiness and model could not be verified on one direct connection peer.";
         }
 
         return ModelNames.MatchesConfigured(status.LoadedModel, pool.Model)

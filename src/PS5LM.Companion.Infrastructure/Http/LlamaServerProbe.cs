@@ -15,6 +15,24 @@ public sealed class LlamaServerProbe(ILlamaServerApi api, TimeProvider? time = n
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
+    /// <summary>Verify proxy-reported readiness on the direct inference route before sending any request body.</summary>
+    public static async Task<IPAddress?> VerifyDirectAsync(ConsoleDnsCache dns, Uri origin, string? model, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(model))
+        {
+            return null;
+        }
+
+        using var client = new HttpClient(dns.CreatePooledHandler(handler =>
+        {
+            handler.UseProxy = false;
+            handler.AllowAutoRedirect = false;
+        })) { BaseAddress = origin, Timeout = TimeSpan.FromSeconds(3) };
+        var direct = await new LlamaServerProbe(RestService.For<ILlamaServerApi>(client)).ProbeAsync(token);
+        return direct.State == LlamaServerState.Serving && direct.LoadedModel == model
+            && IPAddress.TryParse(direct.PeerAddress, out var address) ? address : null;
+    }
+
     public async Task<LlamaProbeResult> ProbeAsync(CancellationToken cancellationToken)
     {
         try

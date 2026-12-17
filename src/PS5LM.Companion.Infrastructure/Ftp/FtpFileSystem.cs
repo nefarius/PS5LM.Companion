@@ -531,10 +531,23 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
 
     internal IReadOnlyList<string>? PinnedTargets => _held.Value?.Targets;
 
-    public bool MatchesPeer(CompanionStatus status) =>
-        dns is null || (_held.Value is { Direct: true, Targets: [var peer] } &&
-            (status.Lifecycle is not (CompanionLifecycle.Ready or CompanionLifecycle.Generating)
-                || (status.LlamaPeerAddress == peer && !string.IsNullOrWhiteSpace(status.LoadedModel))));
+    public bool MatchesPeer(CompanionStatus status)
+    {
+        if (_held.Value is not { Direct: true, Targets: [var peer] })
+        {
+            return false;
+        }
+
+        if (status.Lifecycle is CompanionLifecycle.Ready or CompanionLifecycle.Generating)
+        {
+            return status.LlamaPeerAddress == peer && !string.IsNullOrWhiteSpace(status.LoadedModel);
+        }
+
+        // A failed HTTP probe alone cannot distinguish an unloaded model from a network failure.
+        return status.Lifecycle == CompanionLifecycle.AppAvailableNoModel
+            && status.AppControl is { Available: true, Apps.Count: > 0 } control
+            && control.Apps.All(app => app.State == AppRunState.NotRunning);
+    }
 
     public ValueTask<IAsyncDisposable> HoldAddressAsync(CancellationToken cancellationToken)
     {

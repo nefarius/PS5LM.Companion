@@ -90,6 +90,21 @@ public sealed class InferenceGatewayTests
     private static int Total(Cluster cluster) => cluster.Upstreams.Values.Sum(u => u.Requests.Count);
 
     [Fact]
+    public async Task A_verified_ip_keeps_the_configured_virtual_host()
+    {
+        await using var cluster = await Cluster.StartAsync(["a"],
+            new Dictionary<string, string> { ["PS5:Consoles:a:Host"] = "named.invalid" });
+        var llama = cluster.Factory.Connectors["a"].Llama;
+        llama.Result = llama.Result with { PeerAddress = "127.0.0.1" };
+        await cluster.PublishAsync();
+        using var client = cluster.Factory.CreateClient();
+        using var response = await client.PostAsync("/v1/chat/completions", Json("""{"model":"chat","messages":[]}"""));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var server = cluster.Upstreams["a"];
+        Assert.Equal($"named.invalid:{server.Port}", Assert.Single(server.Requests).Headers["Host"]);
+    }
+
+    [Fact]
     public async Task A_chat_request_is_forwarded_byte_for_byte_and_answered_by_the_console()
     {
         await using var cluster = await Cluster.StartAsync(["a"]);

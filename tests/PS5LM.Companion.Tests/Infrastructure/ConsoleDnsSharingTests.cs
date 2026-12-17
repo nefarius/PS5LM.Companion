@@ -10,6 +10,7 @@ using PS5LM.Companion.Core.Domain;
 using PS5LM.Companion.Infrastructure;
 using PS5LM.Companion.Infrastructure.Ftp;
 using PS5LM.Companion.Infrastructure.Http;
+using PS5LM.Companion.Infrastructure.Setup;
 using PS5LM.Companion.Tests.Support;
 
 namespace PS5LM.Companion.Tests.Infrastructure;
@@ -113,6 +114,11 @@ public sealed class ConsoleDnsSharingTests
         Assert.True(files.MatchesPeer(status));
         Assert.False(files.MatchesPeer(status with { LlamaPeerAddress = "127.0.0.2" }));
         Assert.False(files.MatchesPeer(status with { LlamaPeerAddress = null }));
+        var unknown = CompanionStatus.Initial with { Lifecycle = CompanionLifecycle.AppAvailableNoModel };
+        Assert.False(files.MatchesPeer(unknown));
+        var stopped = PS5LM.Companion.Core.Status.AppControlEvaluator.Evaluate(
+            [new(PS5LM.Companion.Core.Abstractions.AppProviderKind.VoidShell, true, "v", ["PPSA99575"], true, null, null)]);
+        Assert.True(files.MatchesPeer(unknown with { AppControl = stopped }));
         Assert.NotNull(await files.TryListAsync("/", CancellationToken.None));
     }
 
@@ -225,7 +231,24 @@ public sealed class ConsoleDnsSharingTests
     }
 
     [Fact]
-    public async Task Testing_a_connection_drops_the_cached_console_hosts()
+    public async Task Web_setup_keeps_its_own_answer_across_registry_changes()
+    {
+        await using var server = FtpsrvStandIn.Start();
+        var calls = 0;
+        using var cache = Cache((_, _) => ++calls == 1 ? [IPAddress.Loopback] : [IPAddress.Parse("127.0.0.2")]);
+        var options = new PS5Options { Host = "console.lan", FtpPort = server.Port };
+        var harness = new SetupHarness().Services;
+        var factory = new SetupSessionFactory(NullLoggerFactory.Instance, harness.Artifacts, TimeProvider.System, cache);
+        using var job = factory.Create(options, harness.Ui);
+        Assert.NotNull(await job.Services.Files.TryListAsync("/", CancellationToken.None));
+        cache.DropDestinations(null, new PS5Options { Host = "other.lan", PayloadManagerUrl = "http://console.lan:8084/" });
+        Assert.Equal(IPAddress.Parse("127.0.0.2"), Assert.Single(await cache.ResolveAsync(options.Host, CancellationToken.None)));
+        Assert.NotNull(await job.Services.Files.TryListAsync("/", CancellationToken.None));
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task Testing_a_connection_leaves_the_live_answers_intact()
     {
         var calls = new List<string>();
         using var cache = Cache((host, family) =>
@@ -248,7 +271,7 @@ public sealed class ConsoleDnsSharingTests
         Assert.Empty(calls);
         Assert.Single(await cache.ResolveAsync("ps5.lan", CancellationToken.None));
         Assert.Single(await cache.ResolveAsync("mgr.lan", CancellationToken.None));
-        Assert.Equal(["ps5.lan", "mgr.lan"], calls);
+        Assert.Empty(calls);
     }
 
     private static ConsoleDnsCache Cache(Func<string, AddressFamily, IPAddress[]> answer) =>

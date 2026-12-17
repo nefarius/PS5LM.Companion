@@ -15,15 +15,13 @@ public sealed class ConsoleConnectionProbe(IConsoleConnectorFactory factory, Con
 
     public async Task<ConsoleProbeReport> TestAsync(PS5Options options, CancellationToken cancellationToken)
     {
-        // A saved host can still be the address from a minute ago. The test is how the user checks the name.
-        // Drop the cached answer and use handlers that open a new socket. Leave the status and inference pools
-        // in place: this check must not send their next request to an address the last status did not observe.
-        dns.Invalidate(options);
+        // Fresh HTTP clients bypass the live cache. FTP and TCP share only this test's lookup.
+        using var local = dns.Isolated(CheckTimeout);
         ConsoleConnectors connectors;
         try
         {
             connectors = factory is ConsoleConnectorFactory real
-                ? real.CreateFresh(ProbeId, options)
+                ? real.CreateFresh(options, local)
                 : factory.Create(ProbeId, options);
         }
         catch (Exception ex) when (ex is UriFormatException or InvalidOperationException or ArgumentOutOfRangeException)

@@ -38,7 +38,8 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
     /// Connectors for a connection test. HTTP uses handlers that do not keep the status poll's sockets, so a DNS
     /// change is visible while ordinary polling still reuses its connections.
     /// </summary>
-    internal ConsoleConnectors CreateFresh(string consoleId, PS5Options options) => Create(options, freshHttp: true);
+    internal ConsoleConnectors CreateFresh(PS5Options options, ConsoleDnsCache local) =>
+        new ConsoleConnectorFactory(httpClients, loggers, configuration, time, local, sharedArtifacts).Create(options, freshHttp: true);
 
     private ConsoleConnectors Create(PS5Options options, bool freshHttp)
     {

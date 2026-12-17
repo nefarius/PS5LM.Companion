@@ -333,6 +333,31 @@ public sealed class ConsoleDnsCacheTests
     }
 
     [Fact]
+    public async Task Direct_verification_requires_the_model_seen_through_the_proxy()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var origin = new Uri($"http://console.invalid:{((IPEndPoint)listener.LocalEndpoint).Port}/");
+        using var stop = new CancellationTokenSource();
+        var workers = new List<Task>();
+        var serving = AcceptAsync(listener, () => { }, stop.Token, workers);
+        using var cache = new ConsoleDnsCache(TimeProvider.System, TimeSpan.Zero, (_, _, _) =>
+            Task.FromResult<IPAddress[]>([IPAddress.Loopback]));
+        try
+        {
+            Assert.Null(await LlamaServerProbe.VerifyDirectAsync(cache, origin, "other.gguf", stop.Token));
+            Assert.Equal(IPAddress.Loopback, await LlamaServerProbe.VerifyDirectAsync(cache, origin, "a.gguf", stop.Token));
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            listener.Stop();
+            await serving;
+            await Task.WhenAll(workers);
+        }
+    }
+
+    [Fact]
     public async Task Held_proxy_request_does_not_resolve_the_origin()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
