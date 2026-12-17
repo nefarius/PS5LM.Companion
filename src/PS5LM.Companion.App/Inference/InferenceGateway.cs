@@ -16,19 +16,17 @@ public sealed class InferenceUpstream : IDisposable
 {
     public InferenceUpstream(ConsoleDnsCache dns)
     {
-        Invoker = new HttpMessageInvoker(new SocketsHttpHandler
+        Invoker = new HttpMessageInvoker(dns.CreatePooledHandler(handler =>
         {
-            UseProxy = false,
-            AllowAutoRedirect = false,
-            AutomaticDecompression = DecompressionMethods.None,
-            UseCookies = false,
-            ConnectTimeout = TimeSpan.FromSeconds(10),
-            ConnectCallback = dns.ConnectAsync,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-            PooledConnectionIdleTimeout = TimeSpan.FromSeconds(5),
-            EnableMultipleHttp2Connections = false,
-            ActivityHeadersPropagator = null,
-        });
+            handler.AllowAutoRedirect = false;
+            handler.AutomaticDecompression = DecompressionMethods.None;
+            handler.UseCookies = false;
+            handler.ConnectTimeout = TimeSpan.FromSeconds(10);
+            handler.PooledConnectionLifetime = TimeSpan.FromMinutes(5);
+            handler.PooledConnectionIdleTimeout = TimeSpan.FromSeconds(5);
+            handler.EnableMultipleHttp2Connections = false;
+            handler.ActivityHeadersPropagator = null;
+        }));
     }
 
     public HttpMessageInvoker Invoker { get; }

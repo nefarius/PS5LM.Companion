@@ -147,8 +147,11 @@ public static class ServiceCollectionExtensions
         return services;
     }
 
-    private static SocketsHttpHandler ConsoleHandler(IServiceProvider services) =>
-        services.GetRequiredService<ConsoleDnsCache>().CreateHandler();
+    private static HttpMessageHandler ConsoleHandler(IServiceProvider services)
+    {
+        var dns = services.GetRequiredService<ConsoleDnsCache>();
+        return dns.CreatePooledHandler(handler => handler.PooledConnectionLifetime = TimeSpan.FromMinutes(2));
+    }
 
     private static SocketsHttpHandler UnpooledConsoleHandler(IServiceProvider services) =>
         services.GetRequiredService<ConsoleDnsCache>().CreateHandler(TimeSpan.Zero);

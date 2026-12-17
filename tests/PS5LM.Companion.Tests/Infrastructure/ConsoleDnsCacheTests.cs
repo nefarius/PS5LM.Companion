@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 
 using PS5LM.Companion.Infrastructure;
 
@@ -166,5 +167,137 @@ public sealed class ConsoleDnsCacheTests
         pending.SetResult([IPAddress.IPv6Loopback]);
         Assert.Equal(IPAddress.Loopback, Assert.Single(await cache.ResolveAsync("ps5.lan", CancellationToken.None)));
         Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task Failed_canceled_and_invalidated_names_are_not_retained()
+    {
+        var pending = new TaskCompletionSource<IPAddress[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cache = new ConsoleDnsCache(TimeProvider.System, TimeSpan.FromMinutes(5), (host, _, _) =>
+            host == "wait.lan"
+                ? pending.Task
+                : host == "keep.lan"
+                    ? Task.FromResult<IPAddress[]>([IPAddress.Loopback])
+                    : Task.FromException<IPAddress[]>(new SocketException((int)SocketError.TimedOut)));
+
+        await Assert.ThrowsAsync<SocketException>(() => cache.ResolveAsync("miss.lan", CancellationToken.None));
+        using var canceled = new CancellationTokenSource();
+        var waiting = cache.ResolveAsync("wait.lan", canceled.Token);
+        canceled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(5)));
+        pending.SetResult([IPAddress.Loopback]);
+        Assert.Equal(0, cache.RetainedHosts);
+
+        Assert.Equal(IPAddress.Loopback, Assert.Single(await cache.ResolveAsync("keep.lan", CancellationToken.None)));
+        Assert.Equal(1, cache.RetainedHosts);
+        cache.Invalidate("keep.lan");
+        Assert.Equal(0, cache.RetainedHosts);
+        Assert.Equal(1, cache.HandlerGeneration);
+    }
+
+    [Fact]
+    public async Task An_expired_answer_is_dropped()
+    {
+        var clock = new Clock();
+        var cache = new ConsoleDnsCache(clock, TimeSpan.FromSeconds(30), (_, _, _) => Task.FromResult<IPAddress[]>([IPAddress.Loopback]));
+
+        Assert.Equal(IPAddress.Loopback, Assert.Single(await cache.ResolveAsync("ps5.lan", CancellationToken.None)));
+        clock.Seconds = 30;
+        Assert.Equal(IPAddress.Loopback, Assert.Single(await cache.ResolveAsync("other.lan", CancellationToken.None)));
+
+        Assert.Equal(1, cache.RetainedHosts);
+    }
+
+    [Fact]
+    public async Task Zero_lifetime_does_not_retain_the_name()
+    {
+        var cache = new ConsoleDnsCache(TimeProvider.System, TimeSpan.Zero, (_, _, _) => Task.FromResult<IPAddress[]>([IPAddress.Loopback]));
+
+        Assert.Equal(IPAddress.Loopback, Assert.Single(await cache.ResolveAsync("ps5.lan", CancellationToken.None)));
+        Assert.Equal(0, cache.RetainedHosts);
+    }
+
+    [Fact]
+    public async Task Invalidation_opens_a_new_socket()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var stop = new CancellationTokenSource();
+        var accepted = 0;
+        var workers = new List<Task>();
+        var serving = Task.Run(() => AcceptAsync(listener, () => Interlocked.Increment(ref accepted), stop.Token, workers));
+        var cache = new ConsoleDnsCache(TimeProvider.System, TimeSpan.FromMinutes(5), (_, _, _) => Task.FromResult<IPAddress[]>([IPAddress.Loopback]));
+        using var handler = cache.CreatePooledHandler(sockets => sockets.PooledConnectionLifetime = TimeSpan.FromMinutes(2));
+        using var client = new HttpClient(handler, disposeHandler: false) { BaseAddress = new Uri($"http://ps5.lan:{port}/"), Timeout = TimeSpan.FromSeconds(2) };
+
+        try
+        {
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("metrics")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("metrics")).StatusCode);
+            Assert.Equal(1, Volatile.Read(ref accepted));
+
+            cache.Invalidate("ps5.lan");
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("metrics")).StatusCode);
+            Assert.Equal(2, Volatile.Read(ref accepted));
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            listener.Stop();
+            await serving;
+            await Task.WhenAll(workers);
+        }
+    }
+
+    private static async Task AcceptAsync(TcpListener listener, Action accepted, CancellationToken cancellationToken, List<Task> workers)
+    {
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                var client = await listener.AcceptTcpClientAsync(cancellationToken);
+                accepted();
+                workers.Add(Task.Run(() => ServeAsync(client, cancellationToken), CancellationToken.None));
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException)
+        {
+            // The listener was stopped.
+        }
+    }
+
+    private static async Task ServeAsync(TcpClient client, CancellationToken cancellationToken)
+    {
+        using var _ = client;
+        var stream = client.GetStream();
+        var buffer = new byte[2048];
+        var pending = new List<byte>();
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                var read = await stream.ReadAsync(buffer, cancellationToken);
+                if (read == 0)
+                {
+                    return;
+                }
+
+                pending.AddRange(buffer.AsSpan(0, read).ToArray());
+                var text = Encoding.ASCII.GetString(pending.ToArray());
+                var end = text.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+                if (end < 0)
+                {
+                    continue;
+                }
+
+                await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n"u8.ToArray(), cancellationToken);
+                pending = [.. Encoding.ASCII.GetBytes(text[(end + 4)..])];
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException)
+        {
+            // The client or the test closed the socket.
+        }
     }
 }

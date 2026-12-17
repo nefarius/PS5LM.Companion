@@ -17,6 +17,7 @@ public sealed class ConsoleDnsCache : IDisposable
     private readonly TimeProvider _clock;
     private readonly Func<string, AddressFamily, CancellationToken, Task<IPAddress[]>> _lookup;
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
+    private int _handlerGeneration;
 
     public ConsoleDnsCache(TimeProvider clock, TimeSpan lifetime, Func<string, AddressFamily, CancellationToken, Task<IPAddress[]>>? lookup = null)
     {
@@ -27,6 +28,21 @@ public sealed class ConsoleDnsCache : IDisposable
     }
 
     public TimeSpan Lifetime { get; }
+
+    /// <summary>Bumps when a name is dropped, so pooled HTTP handlers open a new socket instead of keeping the old address.</summary>
+    internal int HandlerGeneration => Volatile.Read(ref _handlerGeneration);
+
+    /// <summary>Names still held. A failed, canceled, expired, or invalidated lookup does not count.</summary>
+    internal int RetainedHosts
+    {
+        get
+        {
+            lock (_entries)
+            {
+                return _entries.Count;
+            }
+        }
+    }
 
     public async Task<IPAddress[]> ResolveAsync(string host, CancellationToken token)
     {
@@ -63,10 +79,17 @@ public sealed class ConsoleDnsCache : IDisposable
         finally
         {
             entry.Gate.Release();
+            if (!Caches || Volatile.Read(ref entry.Current) is null)
+            {
+                Forget(host, entry);
+            }
         }
     }
 
-    /// <summary>Drops one name. The next lookup asks DNS again; other names are left alone.</summary>
+    /// <summary>
+    /// Drops one name so its next lookup asks DNS again. Other names keep their answers. Pooled HTTP sockets are
+    /// retired, because one host's socket cannot be dropped on its own.
+    /// </summary>
     public void Invalidate(string host)
     {
         if (string.IsNullOrWhiteSpace(host) || IPAddress.TryParse(host, out _))
@@ -76,13 +99,14 @@ public sealed class ConsoleDnsCache : IDisposable
 
         lock (_entries)
         {
-            if (!_entries.TryGetValue(host, out var entry))
+            if (_entries.Remove(host, out var entry))
             {
-                return;
+                Interlocked.Increment(ref entry.Generation);
+                Volatile.Write(ref entry.Current, null);
             }
 
-            Interlocked.Increment(ref entry.Generation);
-            Volatile.Write(ref entry.Current, null);
+            Interlocked.Increment(ref _handlerGeneration);
+            SweepUnlocked();
         }
     }
 
@@ -124,6 +148,13 @@ public sealed class ConsoleDnsCache : IDisposable
         await client.ConnectAsync(addresses, port, token);
     }
 
+    /// <summary>
+    /// A pooled handler that connects through this cache and drops its sockets when a name is invalidated.
+    /// The caller owns the handler. <paramref name="configure"/> runs for each new pool; the cache's connect
+    /// callback is applied after it.
+    /// </summary>
+    public HttpMessageHandler CreatePooledHandler(Action<SocketsHttpHandler> configure) => new RetiringHandler(this, configure);
+
     /// <summary>A pooled handler that connects through this cache. The caller owns the handler.</summary>
     public SocketsHttpHandler CreateHandler() => CreateHandler(TimeSpan.FromMinutes(2));
 
@@ -133,6 +164,7 @@ public sealed class ConsoleDnsCache : IDisposable
     /// </summary>
     public SocketsHttpHandler CreateHandler(TimeSpan pooledConnectionLifetime) => new()
     {
+        UseProxy = false,
         ConnectCallback = ConnectAsync,
         PooledConnectionLifetime = pooledConnectionLifetime,
     };
@@ -172,12 +204,47 @@ public sealed class ConsoleDnsCache : IDisposable
     {
         lock (_entries)
         {
+            SweepUnlocked();
             if (!_entries.TryGetValue(host, out var entry))
             {
                 _entries.Add(host, entry = new Entry());
             }
 
             return entry;
+        }
+    }
+
+    private void Forget(string host, Entry entry)
+    {
+        lock (_entries)
+        {
+            if (_entries.TryGetValue(host, out var current) && current == entry && Volatile.Read(ref entry.Current) is null)
+            {
+                _entries.Remove(host);
+            }
+        }
+    }
+
+    /// <summary>Drops idle names with no live answer. The caller holds <see cref="_entries"/>.</summary>
+    private void SweepUnlocked()
+    {
+        List<string>? stale = null;
+        foreach (var pair in _entries)
+        {
+            if (pair.Value.Gate.CurrentCount > 0 && Fresh(pair.Value) is null)
+            {
+                (stale ??= []).Add(pair.Key);
+            }
+        }
+
+        if (stale is null)
+        {
+            return;
+        }
+
+        foreach (var host in stale)
+        {
+            _entries.Remove(host);
         }
     }
 
