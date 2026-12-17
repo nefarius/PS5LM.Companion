@@ -201,7 +201,7 @@ Console-scoped routes live under `/api/consoles/{consoleId}`; an unknown id retu
 | `GET /api/consoles/{consoleId}/app-settings/auto-load` | Read `auto_load` and `default_model` from the app's `settings.json` |
 | `PUT /api/consoles/{consoleId}/app-settings/auto-load` | Replace only `auto_load` and `default_model` in `settings.json` |
 | `GET /api/consoles/{consoleId}/apps` | Whether PS5LM and PS5LM Plus are installed. The required VoidShell fork reports which one is running |
-| `POST /api/consoles/{consoleId}/apps/{ps5lm\|ps5lmplus}/launch` | Launch the app; `.../close` asks it to quit through its `quit` command file |
+| `POST /api/consoles/{consoleId}/apps/{ps5lm\|ps5lmplus}/launch` | Launch the app; `.../close` writes the shared `quit` file only after a fresh, direct VoidShell check on the FTP console confirms the requested app is running |
 | `GET /api/consoles/{consoleId}/models` | Models on the console and the storage locations that accept uploads |
 | `POST /api/consoles/{consoleId}/models/load` | `{ "path": "<appPath from models>" }`; only known model paths are accepted |
 | `POST /api/consoles/{consoleId}/models/unload` | Unload the current model |

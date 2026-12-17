@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Time.Testing;
 
+using PS5LM.Companion.Core.Abstractions;
 using PS5LM.Companion.Core.Discovery;
 using PS5LM.Companion.Core.Domain;
 using PS5LM.Companion.Core.Models;
@@ -12,13 +13,16 @@ public sealed class AppCloseServiceTests
 {
     private const string QuitFile = "/data/PS5LM/quit";
 
-    private static (AppCloseService Service, FakeFileSystem Fs, CompanionStatusStore Store) Harness()
+    private static (AppCloseService Service, FakeFileSystem Fs, CompanionStatusStore Store) Harness(
+        string? active = "PPSA99575", bool runningKnown = true)
     {
         var fs = ConsoleFixtures.PS5LMInstalled();
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 10, 25, 0, 0, 0, TimeSpan.Zero));
         var tracker = new LoadTracker(time);
+        var shell = new FakeAppProvider(AppProviderKind.VoidShell);
+        shell.SetUp(["PPSA99575", "PPSA99581"], runningKnown, active);
         var status = new CompanionStatusService(
-            new PS5Options { Host = "ps5" }, fs, new FakeLlamaProbe(), new FakeSensorProbe(), new FakePayloadCatalog(), new FakeElfldrProbe(), tracker, time);
+            new PS5Options { Host = "ps5" }, fs, new FakeLlamaProbe(), new FakeSensorProbe(), new FakePayloadCatalog(), new FakeElfldrProbe(), tracker, time, [shell]);
         var store = new CompanionStatusStore();
         return (new AppCloseService(fs, status, store, tracker, TimeSpan.FromMilliseconds(400), TimeSpan.FromMilliseconds(10)), fs, store);
     }
@@ -90,11 +94,7 @@ public sealed class AppCloseServiceTests
     [Fact]
     public async Task A_variant_known_not_to_run_writes_nothing()
     {
-        var (service, fs, store) = Harness();
-        store.Publish(CompanionStatus.Initial with
-        {
-            AppControl = AppControlEvaluator.Evaluate([new(PS5LM.Companion.Core.Abstractions.AppProviderKind.VoidShell, true, "v", ["PPSA99575"], true, null, null)]),
-        });
+        var (service, fs, _) = Harness(active: null);
 
         var result = await service.CloseAsync(PS5Variant.PS5LM, CancellationToken.None);
 
@@ -105,16 +105,40 @@ public sealed class AppCloseServiceTests
     [Fact]
     public async Task A_running_app_of_unknown_variant_is_not_closed()
     {
-        var (service, fs, store) = Harness();
-        store.Publish(CompanionStatus.Initial with
-        {
-            AppControl = AppControlEvaluator.Evaluate([new(PS5LM.Companion.Core.Abstractions.AppProviderKind.VoidShell, true, "v", ["PPSA99575", "PPSA99581"], true, "PPSA99", null)]),
-        });
+        var (service, fs, _) = Harness(active: "PPSA99");
 
         var result = await service.CloseAsync(PS5Variant.PS5LM, CancellationToken.None);
 
         Assert.Equal(OperationOutcome.Conflict, result.Outcome);
         Assert.DoesNotContain(QuitFile, fs.Files.Keys);
+    }
+
+    [Fact]
+    public async Task A_cached_running_title_cannot_authorize_quit_on_a_peer_running_plus()
+    {
+        var (service, fs, store) = Harness(active: "PPSA99581");
+        store.Publish(CompanionStatus.Initial with
+        {
+            AppControl = AppControlEvaluator.Evaluate([new(AppProviderKind.VoidShell, true, "v", ["PPSA99575"], true, "PPSA99575", null)]),
+        });
+
+        var result = await service.CloseAsync(PS5Variant.PS5LM, CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.NoChange, result.Outcome);
+        Assert.DoesNotContain(QuitFile, fs.Writes);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Close_requires_a_known_title_and_direct_peer(bool runningKnown, bool direct)
+    {
+        var (service, fs, _) = Harness(runningKnown: runningKnown);
+        fs.PeerVerified = direct;
+        var result = await service.CloseAsync(PS5Variant.PS5LM, CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Unavailable, result.Outcome);
+        Assert.DoesNotContain(QuitFile, fs.Writes);
     }
 
     [Fact]

@@ -31,18 +31,6 @@ public sealed class AppCloseService(
             return new OperationResult(OperationOutcome.Invalid, "Choose PS5LM or PS5LM Plus.");
         }
 
-        var state = store.Current.AppControl?.Apps.FirstOrDefault(a => a.Variant == variant)?.State;
-        if (state == AppRunState.NotRunning)
-        {
-            return new OperationResult(OperationOutcome.NoChange, $"{profile.DisplayName} is not running.");
-        }
-
-        if (state == AppRunState.RunningVariantUnknown)
-        {
-            // The quit file is shared by both apps, so it would end whichever one runs.
-            return new OperationResult(OperationOutcome.Conflict, "A PS5LM app is running, but the console does not say which one, so Close is not offered for either.");
-        }
-
         if (!await _gate.WaitAsync(0, cancellationToken))
         {
             return new OperationResult(OperationOutcome.Conflict, "Another command for this console is already in progress.");
@@ -53,14 +41,28 @@ public sealed class AppCloseService(
             // The quit file is checked, written, observed and withdrawn as one request. A connection test must
             // not move the later steps onto a different machine.
             await using var address = await fileSystem.HoldAddressAsync(cancellationToken);
-            if (status.LastInstallation is null)
+            // Discovery selects the FTP peer before VoidShell connects. Neither the cached root nor the
+            // dashboard's running title necessarily belongs to this machine after a DNS change.
+            var installation = await InstallationDetector.DetectAsync(fileSystem, variant, cancellationToken);
+            var state = await status.ReadRunningVariantAsync(variant, cancellationToken);
+            if (!fileSystem.HasDirectPeer || state == AppRunState.Unknown)
             {
-                await status.RefreshAsync(cancellationToken);
+                return new OperationResult(OperationOutcome.Unavailable, "Could not verify the running app. Check direct access to VoidShell on the FTP console.");
             }
 
-            if (status.LastInstallation?.StateRoot is not { } root)
+            if (state == AppRunState.NotRunning)
             {
-                return new OperationResult(OperationOutcome.Unavailable, status.LastInstallation?.Message ?? "The console's state folder is not reachable.");
+                return new OperationResult(OperationOutcome.NoChange, $"{profile.DisplayName} is not running.");
+            }
+
+            if (state != AppRunState.Running)
+            {
+                return new OperationResult(OperationOutcome.Conflict, "The console does not say which PS5LM app is running. Close would affect either app.");
+            }
+
+            if (installation.StateRoot is not { } root)
+            {
+                return new OperationResult(OperationOutcome.Unavailable, installation.Message ?? "The console's state folder is not reachable.");
             }
 
             var path = $"{root.FtpPath}/{VariantProfile.QuitCommandFile}";

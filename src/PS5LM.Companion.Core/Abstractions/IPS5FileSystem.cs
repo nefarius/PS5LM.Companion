@@ -69,6 +69,9 @@ public interface IPS5FileSystem
     ValueTask<IAsyncDisposable> HoldAddressAsync(CancellationToken cancellationToken) =>
         ValueTask.FromResult<IAsyncDisposable>(AddressHold.None);
 
+    /// <summary>Whether the current command's direct HTTP checks are bound to its selected FTP peer.</summary>
+    bool HasDirectPeer => false;
+
     /// <summary>Whether the command's loaded-model check can be attributed to its FTP peer.</summary>
     bool MatchesPeer(CompanionStatus status) => true;
 }

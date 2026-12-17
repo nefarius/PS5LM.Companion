@@ -210,6 +210,13 @@ public sealed class CompanionStatusService(
         return (true, label is null ? "VoidShell is answering." : $"VoidShell is answering ({label}).");
     }
 
+    // Close needs fresh title evidence, not the dashboard's inference from a live llama-server.
+    internal async Task<AppRunState> ReadRunningVariantAsync(PS5Variant variant, CancellationToken cancellationToken)
+    {
+        var snapshots = await ReadAppControlAsync(cancellationToken);
+        return AppControlEvaluator.Evaluate(snapshots ?? []).Apps.Single(app => app.Variant == variant).State;
+    }
+
     private async Task<AppProviderSnapshot[]?> ReadAppControlAsync(CancellationToken cancellationToken)
     {
         if (appControl is not { Count: > 0 })

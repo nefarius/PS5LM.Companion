@@ -531,6 +531,8 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
 
     internal IReadOnlyList<string>? PinnedTargets => _held.Value?.Targets;
 
+    public bool HasDirectPeer => _held.Value is { Direct: true, Targets: [_] };
+
     public bool MatchesPeer(CompanionStatus status)
     {
         if (_held.Value is not { Direct: true, Targets: [var peer] })
