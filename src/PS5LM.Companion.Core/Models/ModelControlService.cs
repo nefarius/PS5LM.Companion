@@ -184,19 +184,21 @@ public sealed class ModelControlService(
 
             // The stored snapshot can be a poll behind a load started on the console. Read it again before deciding.
             var status = await statusService.RefreshAsync(cancellationToken);
+            // Loading alone is enough to refuse deletion. No model identity is available yet.
+            if (status.Lifecycle == CompanionLifecycle.Loading)
+            {
+                store.Publish(status);
+                return new OperationResult(OperationOutcome.Conflict, "Wait until the console finishes loading before deleting a model.");
+            }
+
             if (!fileSystem.MatchesPeer(status))
             {
                 return new OperationResult(OperationOutcome.Unavailable, status.Lifecycle == CompanionLifecycle.AppAvailableNoModel
-                    ? "Close the app and wait for VoidShell to confirm that neither PS5LM nor PS5LM Plus is running, then retry Delete."
-                    : "Could not verify the loaded model on the FTP console.");
+                    ? "Close the app and check direct access to VoidShell. Retry Delete once it confirms neither PS5LM nor PS5LM Plus is running."
+                    : "Could not verify the loaded model on the FTP console. Check direct access to llama-server.");
             }
 
             store.Publish(status);
-
-            if (status.Lifecycle == CompanionLifecycle.Loading)
-            {
-                return new OperationResult(OperationOutcome.Conflict, "Wait until the console finishes loading before deleting a model.");
-            }
 
             var loading = loadTracker.IsLoading(loadGrace);
             if (model.IsProjector)

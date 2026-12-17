@@ -28,6 +28,10 @@ internal sealed class FakeFileSystem : IPS5FileSystem
 
     private int _holds;
 
+    public bool PeerVerified { get; set; } = true;
+
+    public bool MatchesPeer(CompanionStatus status) => PeerVerified;
+
     /// <summary>Makes uploads fail midway, after reporting some progress.</summary>
     public bool FailUploads { get; set; }
 

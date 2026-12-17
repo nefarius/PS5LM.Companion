@@ -66,6 +66,13 @@ If it stays open with “no model”, choose **Close** on the console's status p
 report both PS5LM and PS5LM Plus as **Not running**, then retry **Delete** on **Models**. “No model”
 alone is not enough: a connection failure can look the same as a successful unload.
 
+**If you use an HTTP proxy:** Delete needs a direct status check on the same console that accepted
+the FTP connection. While a model is serving, the companion checks llama-server's `/metrics` and
+`/v1/models`. With no model, it checks VoidShell for the running app. A proxy can report status
+without identifying the originating console. If your network policy permits direct access, add the
+configured console host to `NO_PROXY` for the companion process and restart it. Otherwise Delete
+returns `503` when it cannot verify the console, even if FTP and the dashboard work.
+
 ## The PS5 list updates on its own scan
 
 Neither app watches the disk. The library is built at startup and again after an in-app download or a planner rescan.
@@ -84,8 +91,9 @@ remains installed. Afterward, restart the PS5 app so its library matches the dis
 
 `DELETE /api/consoles/{consoleId}/models` with `{ "path": "<appPath>" }` does the same check. `appPath` is the value from
 `GET /api/consoles/{consoleId}/models`, for example `/data/PS5LM/models/mmproj-d1-omni-600M-BF16.gguf`. The call returns
-`200` only after a following listing no longer contains the file. `409` means the file is loaded, loading, pending a
-command, or being transferred. `400` means the location is read-only or the path is blank. `404` means that path is not
+`200` only after a following listing no longer contains the file. `409` means the console is loading a model,
+the file is in use, a command is pending, or the file is being transferred. Wait for loading to finish before
+retrying. `400` means the location is read-only or the path is blank. `404` means that path is not
 a listed model. `503` means FTP could not be reached, the companion could not verify model or app state on
 that console, or the file was still listed after the delete.
 
