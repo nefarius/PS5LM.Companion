@@ -380,4 +380,31 @@ public sealed class CompanionStatusServiceTests
         Assert.Equal(CompanionLifecycle.Disconnected, status.Lifecycle);
         Assert.Null(service.LastInstallation);
     }
+
+    [Fact]
+    public async Task A_refresh_lists_the_state_folder_once_for_commands_and_settings()
+    {
+        var fs = ConsoleFixtures.PS5LMInstalled(contentVersion: "01.009.001");
+        var service = Create(fs);
+
+        var first = await service.RefreshAsync(CancellationToken.None);
+        var listed = fs.Lists;
+        var second = await service.RefreshAsync(CancellationToken.None);
+
+        Assert.True(first.Capabilities.SettingsRead);
+        Assert.False(first.CommandPending);
+        Assert.True(second.Capabilities.SettingsRead);
+        Assert.Equal(0, fs.ExistsChecks);
+        Assert.Equal(listed + 1, fs.Lists);
+    }
+
+    [Fact]
+    public void A_directory_named_like_a_command_file_is_not_pending()
+    {
+        var entries = new[] { new RemoteEntry(VariantProfile.LoadCommandFile, "/data/PS5LM/load", true, 0, null) };
+
+        Assert.False(ConsoleCommandGate.HasPending(entries));
+        Assert.True(ConsoleCommandGate.HasPending([new RemoteEntry(VariantProfile.QuitCommandFile, "/data/PS5LM/quit", false, 1, null)]));
+        Assert.False(ConsoleCommandGate.HasPending(null));
+    }
 }

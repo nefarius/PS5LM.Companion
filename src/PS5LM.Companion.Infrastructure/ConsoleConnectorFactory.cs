@@ -17,7 +17,7 @@ namespace PS5LM.Companion.Infrastructure;
 /// Builds the FTP, HTTP and TCP clients for one console. The pooled <see cref="HttpClient"/> pipelines (with their
 /// timeouts) are shared, and only the base address differs per console.
 /// </summary>
-public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILoggerFactory loggers, IConfiguration configuration, TimeProvider time, IArtifactStore? sharedArtifacts = null) : IConsoleConnectorFactory
+public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILoggerFactory loggers, IConfiguration configuration, TimeProvider time, ConsoleDnsCache dns, IArtifactStore? sharedArtifacts = null) : IConsoleConnectorFactory
 {
     public const string ArtifactClient = "artifacts";
 
@@ -43,7 +43,7 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
             appControl.Add(voidShell);
         }
 
-        var files = new FtpFileSystem(options, loggers.CreateLogger<FtpFileSystem>());
+        var files = new FtpFileSystem(options, loggers.CreateLogger<FtpFileSystem>(), dns);
         var manifest = TryManifest();
         var artifacts = manifest is null ? null : Artifacts();
         return new ConsoleConnectors(
@@ -52,7 +52,7 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
             new ExporterSensorProbe(exporter),
             manager,
             manager,
-            new TcpElfldrProbe(options),
+            new TcpElfldrProbe(options, dns),
             appControl,
             Recovery(options, voidShell, manifest, artifacts),
             UpdateCheck(options, files, voidShell, manifest, artifacts),
@@ -94,9 +94,9 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
 
         return new PayloadManagerRecovery(
             new PayloadManagerAdminClient(Client(PayloadManagerClient, options.PayloadManagerBaseAddress()), loggers.CreateLogger<PayloadManagerAdminClient>()),
-            new ConsoleProbe(options.Host, httpClients.CreateClient()),
+            new ConsoleProbe(options.Host, httpClients.CreateClient(), dns),
             voidShell,
-            new ElfldrSender(options.Host, options.ElfldrPort),
+            new ElfldrSender(options.Host, options.ElfldrPort, dns),
             artifacts,
             manifest.PayloadManager);
     }
@@ -112,8 +112,8 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
             new PayloadManagerAdminClient(Client(PayloadManagerClient, options.PayloadManagerBaseAddress()), loggers.CreateLogger<PayloadManagerAdminClient>()),
             artifacts,
             files,
-            new ConsoleProbe(options.Host, httpClients.CreateClient()),
-            new ElfldrSender(options.Host, options.ElfldrPort),
+            new ConsoleProbe(options.Host, httpClients.CreateClient(), dns),
+            new ElfldrSender(options.Host, options.ElfldrPort, dns),
             voidShell,
             SilentSetupUi.Instance,
             time);

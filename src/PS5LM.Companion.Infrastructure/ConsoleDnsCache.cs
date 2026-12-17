@@ -1,53 +1,64 @@
 using System.Net;
 using System.Net.Sockets;
 
+using PS5LM.Companion.Core.Discovery;
+
 namespace PS5LM.Companion.Infrastructure;
 
-/// <summary>Share successful lookups across short-lived console connections, including parallel status probes.</summary>
-internal sealed class ConsoleDnsCache(TimeProvider clock, Func<string, CancellationToken, Task<IPAddress[]>> lookup)
+/// <summary>
+/// Reuses console host lookups for <see cref="Lifetime"/>. Each name is asked as IPv4 first; IPv6 is queried only when
+/// that name has no IPv4 address. IP literals never reach DNS. A failed lookup is not remembered.
+/// </summary>
+public sealed class ConsoleDnsCache : IDisposable
 {
+    /// <summary>Five minutes. Long enough that status polling does not talk to DNS, short enough that a renamed host recovers.</summary>
+    public static readonly TimeSpan DefaultLifetime = TimeSpan.FromMinutes(5);
+
+    private readonly TimeProvider _clock;
+    private readonly Func<string, AddressFamily, CancellationToken, Task<IPAddress[]>> _lookup;
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
 
-    private sealed class Entry
+    public ConsoleDnsCache(TimeProvider clock, TimeSpan lifetime, Func<string, AddressFamily, CancellationToken, Task<IPAddress[]>>? lookup = null)
     {
-        public SemaphoreSlim Gate { get; } = new(1);
-        public IPAddress[] Addresses { get; set; } = [];
-        public long Timestamp { get; set; }
+        ArgumentNullException.ThrowIfNull(clock);
+        _clock = clock;
+        Lifetime = lifetime;
+        _lookup = lookup ?? SystemLookup;
     }
 
-    internal async Task<IPAddress[]> ResolveAsync(string host, CancellationToken token)
+    public TimeSpan Lifetime { get; }
+
+    public async Task<IPAddress[]> ResolveAsync(string host, CancellationToken token)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(host);
         token.ThrowIfCancellationRequested();
-        if (IPAddress.TryParse(host, out var address))
+        if (IPAddress.TryParse(host, out var literal))
         {
-            return [address];
+            return [literal];
         }
 
-        Entry entry;
-        lock (_entries)
+        var entry = EntryFor(host);
+        if (Fresh(entry) is { } cached)
         {
-            if (!_entries.TryGetValue(host, out entry!))
-            {
-                _entries.Add(host, entry = new Entry());
-            }
+            return cached;
         }
 
         await entry.Gate.WaitAsync(token);
         try
         {
-            if (entry.Addresses.Length == 0 || clock.GetElapsedTime(entry.Timestamp) >= TimeSpan.FromSeconds(30))
+            if (Fresh(entry) is { } ready)
             {
-                var addresses = await lookup(host, token).WaitAsync(token);
-                if (addresses.Length == 0)
-                {
-                    throw new SocketException((int)SocketError.HostNotFound);
-                }
-
-                entry.Addresses = addresses;
-                entry.Timestamp = clock.GetTimestamp();
+                return ready;
             }
 
-            return entry.Addresses;
+            var generation = Volatile.Read(ref entry.Generation);
+            var addresses = await LookupAsync(host, token);
+            if (Caches && Volatile.Read(ref entry.Generation) == generation)
+            {
+                Volatile.Write(ref entry.Current, new Snapshot(addresses, _clock.GetTimestamp(), generation));
+            }
+
+            return addresses;
         }
         finally
         {
@@ -55,7 +66,42 @@ internal sealed class ConsoleDnsCache(TimeProvider clock, Func<string, Cancellat
         }
     }
 
-    internal async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken token)
+    /// <summary>Drops one name. The next lookup asks DNS again; other names are left alone.</summary>
+    public void Invalidate(string host)
+    {
+        if (string.IsNullOrWhiteSpace(host) || IPAddress.TryParse(host, out _))
+        {
+            return;
+        }
+
+        lock (_entries)
+        {
+            if (!_entries.TryGetValue(host, out var entry))
+            {
+                return;
+            }
+
+            Interlocked.Increment(ref entry.Generation);
+            Volatile.Write(ref entry.Current, null);
+        }
+    }
+
+    /// <summary>Drops the console host and a Payload Manager host when that URL names a different machine.</summary>
+    public void Invalidate(PS5Options options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        Invalidate(options.Host);
+        if (string.IsNullOrWhiteSpace(options.PayloadManagerUrl)
+            || !Uri.TryCreate(options.PayloadManagerUrl.Trim(), UriKind.Absolute, out var uri)
+            || string.IsNullOrEmpty(uri.IdnHost))
+        {
+            return;
+        }
+
+        Invalidate(uri.IdnHost);
+    }
+
+    public async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken token)
     {
         var endpoint = context.DnsEndPoint;
         var addresses = await ResolveAsync(endpoint.Host, token);
@@ -70,5 +116,114 @@ internal sealed class ConsoleDnsCache(TimeProvider clock, Func<string, Cancellat
             socket.Dispose();
             throw;
         }
+    }
+
+    public async Task ConnectTcpAsync(TcpClient client, string host, int port, CancellationToken token)
+    {
+        var addresses = await ResolveAsync(host, token);
+        await client.ConnectAsync(addresses, port, token);
+    }
+
+    /// <summary>A pooled handler that connects through this cache. The caller owns the handler.</summary>
+    public SocketsHttpHandler CreateHandler() => new()
+    {
+        ConnectCallback = ConnectAsync,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+    };
+
+    public void Dispose()
+    {
+        lock (_entries)
+        {
+            foreach (var entry in _entries.Values)
+            {
+                entry.Gate.Dispose();
+            }
+
+            _entries.Clear();
+        }
+    }
+
+    private bool Caches => Lifetime > TimeSpan.Zero;
+
+    private IPAddress[]? Fresh(Entry entry)
+    {
+        if (!Caches)
+        {
+            return null;
+        }
+
+        var current = Volatile.Read(ref entry.Current);
+        if (current is null || current.Generation != Volatile.Read(ref entry.Generation))
+        {
+            return null;
+        }
+
+        return _clock.GetElapsedTime(current.Timestamp) < Lifetime ? current.Addresses : null;
+    }
+
+    private Entry EntryFor(string host)
+    {
+        lock (_entries)
+        {
+            if (!_entries.TryGetValue(host, out var entry))
+            {
+                _entries.Add(host, entry = new Entry());
+            }
+
+            return entry;
+        }
+    }
+
+    private async Task<IPAddress[]> LookupAsync(string host, CancellationToken token)
+    {
+        IPAddress[] v4;
+        try
+        {
+            v4 = await _lookup(host, AddressFamily.InterNetwork, token).WaitAsync(token);
+        }
+        catch (SocketException ex) when (IsMissingAddress(ex))
+        {
+            v4 = [];
+        }
+
+        if (v4.Length > 0)
+        {
+            return v4;
+        }
+
+        token.ThrowIfCancellationRequested();
+        var v6 = await _lookup(host, AddressFamily.InterNetworkV6, token).WaitAsync(token);
+        if (v6.Length == 0)
+        {
+            throw new SocketException((int)SocketError.HostNotFound);
+        }
+
+        return v6;
+    }
+
+    /// <summary>No A record, or this machine has no IPv4. Anything else (a resolver that did not answer) is not hidden behind a second query.</summary>
+    private static bool IsMissingAddress(SocketException exception) =>
+        exception.SocketErrorCode is SocketError.HostNotFound or SocketError.NoData or SocketError.AddressFamilyNotSupported;
+
+    private static Task<IPAddress[]> SystemLookup(string host, AddressFamily family, CancellationToken token) =>
+        Dns.GetHostAddressesAsync(host, family, token);
+
+    private sealed class Entry
+    {
+        public SemaphoreSlim Gate { get; } = new(1, 1);
+
+        public Snapshot? Current;
+
+        public int Generation;
+    }
+
+    private sealed class Snapshot(IPAddress[] addresses, long timestamp, int generation)
+    {
+        public IPAddress[] Addresses { get; } = addresses;
+
+        public long Timestamp { get; } = timestamp;
+
+        public int Generation { get; } = generation;
     }
 }

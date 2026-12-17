@@ -152,6 +152,34 @@ public sealed class InstallationDetectorTests
     }
 
     [Fact]
+    public async Task Detection_lists_each_directory_once()
+    {
+        var older = ConsoleFixtures.PS5LMInstalled(contentVersion: "01.009.001");
+        var current = ConsoleFixtures.PS5LMInstalled(contentVersion: "01.011.000");
+
+        Assert.Equal("/data/PS5LM", (await Detect(older)).StateRoot?.FtpPath);
+        Assert.Equal(2, older.Lists);
+        Assert.Equal(0, older.ExistsChecks);
+
+        Assert.Equal("/data/PS5LM", (await Detect(current)).StateRoot?.FtpPath);
+        Assert.Equal(3, current.Lists);
+        Assert.Equal(0, current.ExistsChecks);
+    }
+
+    [Fact]
+    public async Task An_unlistable_state_folder_still_counts_when_its_parent_shows_it()
+    {
+        var fs = new FakeFileSystem()
+            .AddDirectory("/data/homebrew/PPSA99575")
+            .AddDirectory("/data/PS5LM");
+        fs.Unlistable.Add("/data/PS5LM");
+
+        var installation = await Detect(fs, PS5Variant.PS5LM);
+
+        Assert.Equal("/data/PS5LM", installation.StateRoot?.FtpPath);
+    }
+
+    [Fact]
     public async Task Unreachable_console_propagates()
     {
         var fs = ConsoleFixtures.PS5LMInstalled();

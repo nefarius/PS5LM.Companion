@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
 
 using PS5LM.Companion.Core.Inference;
+using PS5LM.Companion.Infrastructure;
 
 using Yarp.ReverseProxy.Forwarder;
 
@@ -13,7 +14,7 @@ namespace PS5LM.Companion.App.Inference;
 /// <summary>The upstream connection pool shared by every forwarded request. Retries and redirects are off on purpose.</summary>
 public sealed class InferenceUpstream : IDisposable
 {
-    public InferenceUpstream()
+    public InferenceUpstream(ConsoleDnsCache dns)
     {
         Invoker = new HttpMessageInvoker(new SocketsHttpHandler
         {
@@ -22,6 +23,7 @@ public sealed class InferenceUpstream : IDisposable
             AutomaticDecompression = DecompressionMethods.None,
             UseCookies = false,
             ConnectTimeout = TimeSpan.FromSeconds(10),
+            ConnectCallback = dns.ConnectAsync,
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
             PooledConnectionIdleTimeout = TimeSpan.FromSeconds(5),
             EnableMultipleHttp2Connections = false,

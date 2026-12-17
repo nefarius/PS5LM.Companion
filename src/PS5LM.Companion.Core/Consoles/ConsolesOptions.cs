@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations;
+
 using PS5LM.Companion.Core.Discovery;
 
 namespace PS5LM.Companion.Core.Consoles;
@@ -9,6 +11,13 @@ namespace PS5LM.Companion.Core.Consoles;
 public sealed class ConsolesOptions
 {
     public const string SectionName = "PS5";
+
+    /// <summary>
+    /// How long a console host lookup is reused, in seconds. 0 resolves on every connection. Lookups ask for IPv4
+    /// and try IPv6 only when the name has no IPv4 address.
+    /// </summary>
+    [Range(0, 86_400)]
+    public int DnsCacheSeconds { get; set; } = 300;
 
     /// <summary>Console settings keyed by a stable slug (lowercase letters, digits and hyphens).</summary>
     public Dictionary<string, PS5Options> Consoles { get; set; } = new(StringComparer.OrdinalIgnoreCase);

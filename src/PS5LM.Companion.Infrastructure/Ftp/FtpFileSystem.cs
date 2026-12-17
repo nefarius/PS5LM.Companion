@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -19,7 +20,7 @@ namespace PS5LM.Companion.Infrastructure.Ftp;
 /// connection: that avoids a stale control connection after the console sleeps. A console has two lanes, so a long
 /// upload does not hold up listings and small reads and writes. Callers never write one path from both lanes at once.
 /// </summary>
-public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> logger) : IPS5FileSystem, IDisposable
+public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> logger, ConsoleDnsCache? dns = null) : IPS5FileSystem, IDisposable
 {
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(5);
 
@@ -428,12 +429,12 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
         slot.Holder = new Holder(name, started);
         try
         {
-            await using var client = new AsyncFtpClient(options.Host, "anonymous", "anonymous", options.FtpPort, CreateConfig(readTimeoutMs));
             using var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             connectTimeout.CancelAfter(ConnectTimeout);
+            IReadOnlyList<string> targets;
             try
             {
-                await client.Connect(connectTimeout.Token);
+                targets = await ConnectTargetsAsync(connectTimeout.Token);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
@@ -443,7 +444,49 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
                 throw new ConsoleUnreachableException($"Timed out connecting to {options.Host}:{options.FtpPort}.");
             }
 
-            return await operation(client);
+            AsyncFtpClient? client = null;
+            try
+            {
+                for (var index = 0; index < targets.Count; index++)
+                {
+                    client = new AsyncFtpClient(targets[index], "anonymous", "anonymous", options.FtpPort, CreateConfig(readTimeoutMs));
+                    try
+                    {
+                        await client.Connect(connectTimeout.Token);
+                        break;
+                    }
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                    {
+                        logger.LogWarning(
+                            "FTP {Operation} on {Host}:{Port} timed out connecting after {ElapsedMs} ms",
+                            name, options.Host, options.FtpPort, (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                        throw new ConsoleUnreachableException($"Timed out connecting to {options.Host}:{options.FtpPort}.");
+                    }
+                    catch (Exception ex) when (ex is SocketException or TimeoutException or IOException && index < targets.Count - 1)
+                    {
+                        await client.DisposeAsync();
+                        client = null;
+                        logger.LogInformation(
+                            ex,
+                            "FTP {Operation} on {Host}:{Port} could not connect to {Address}; trying the next address",
+                            name, options.Host, options.FtpPort, targets[index]);
+                    }
+                }
+
+                if (client is null)
+                {
+                    throw new ConsoleUnreachableException($"FTP to {options.Host}:{options.FtpPort} failed before a connection was opened.");
+                }
+
+                return await operation(client);
+            }
+            finally
+            {
+                if (client is not null)
+                {
+                    await client.DisposeAsync();
+                }
+            }
         }
         catch (Exception ex) when (ex is FtpException or SocketException or TimeoutException or IOException
                                        && ex is not ConsoleUnreachableException)
@@ -470,6 +513,21 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
                 // Dispose ran while this operation was in flight.
             }
         }
+    }
+
+    /// <summary>
+    /// FluentFTP resolves a host name itself. Passing the address from the shared cache keeps a short-lived session
+    /// from asking DNS, and a later address is tried when the first one refuses the connection.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> ConnectTargetsAsync(CancellationToken cancellationToken)
+    {
+        if (dns is null)
+        {
+            return [options.Host];
+        }
+
+        var addresses = await dns.ResolveAsync(options.Host, cancellationToken);
+        return addresses.Select(address => address.ToString()).ToArray();
     }
 
     private static string LaneName(Lane lane) => lane == Lane.Bulk ? "bulk" : "control";

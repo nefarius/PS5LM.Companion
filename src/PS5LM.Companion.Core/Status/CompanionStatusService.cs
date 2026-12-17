@@ -293,8 +293,10 @@ public sealed class CompanionStatusService(
                 return new FtpView(true, _installation, false, false, null);
             }
 
-            var pending = await ConsoleCommandGate.IsPendingAsync(fileSystem, root, cancellationToken);
-            var settings = await fileSystem.FileExistsAsync($"{root.FtpPath}/{VariantProfile.SettingsFile}", cancellationToken);
+            // load, unload, quit and settings.json share this folder. One listing answers all four.
+            var entries = await fileSystem.TryListAsync(root.FtpPath, cancellationToken);
+            var pending = ConsoleCommandGate.HasPending(entries);
+            var settings = entries?.Any(entry => !entry.IsDirectory && entry.Name == VariantProfile.SettingsFile) == true;
             return new FtpView(true, _installation, pending, settings, null);
         }
         catch (ConsoleUnreachableException ex)

@@ -6,7 +6,7 @@ using PS5LM.Companion.Core.Domain;
 namespace PS5LM.Companion.Infrastructure;
 
 /// <summary>Runs each console check through the same connectors the companion uses, with a short timeout.</summary>
-public sealed class ConsoleConnectionProbe(IConsoleConnectorFactory factory) : IConsoleProbe
+public sealed class ConsoleConnectionProbe(IConsoleConnectorFactory factory, ConsoleDnsCache dns) : IConsoleProbe
 {
     /// <summary>Id passed to the connector factory. It is not stored and does not name a console.</summary>
     public const string ProbeId = "probe";
@@ -15,6 +15,8 @@ public sealed class ConsoleConnectionProbe(IConsoleConnectorFactory factory) : I
 
     public async Task<ConsoleProbeReport> TestAsync(PS5Options options, CancellationToken cancellationToken)
     {
+        // A saved host can still be the address from a minute ago. The test is how the user checks the name.
+        dns.Invalidate(options);
         ConsoleConnectors connectors;
         try
         {

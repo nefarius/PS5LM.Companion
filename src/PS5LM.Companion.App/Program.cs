@@ -85,6 +85,7 @@ public sealed class Program
             // Open Blazor circuits and SignalR sockets never end on their own, so the default 30 s grace period
             // is always spent in full. Nothing here needs more than a few seconds to stop.
             builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(3));
+            builder.Services.AddHostedService<ConsoleDnsInvalidator>();
             builder.Services.AddHostedService<StatusMonitor>();
             builder.Services.AddHostedService<ComponentUpdateMonitor>();
             builder.Services.AddHostedService<TransferWorker>();

@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 using PS5LM.Companion.Core.Discovery;
 using PS5LM.Companion.Core.Setup;
+using PS5LM.Companion.Infrastructure;
 using PS5LM.Companion.Infrastructure.Ftp;
 using PS5LM.Companion.Infrastructure.Http;
 using PS5LM.Companion.Infrastructure.Setup;
@@ -128,16 +129,17 @@ internal static class SetupCommand
             PayloadManagerPort = baseAddress.Port,
         };
 
-        using var managerHttp = new HttpClient { BaseAddress = baseAddress, Timeout = TimeSpan.FromMinutes(10) };
-        using var probeHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
-        using var voidShellHttp = new HttpClient { BaseAddress = new UriBuilder(Uri.UriSchemeHttp, host, options.VoidShellPort).Uri, Timeout = TimeSpan.FromSeconds(5) };
-        using var files = new FtpFileSystem(new PS5Options { Host = host, FtpPort = ftpPort }, NullLogger<FtpFileSystem>.Instance);
+        using var dns = new ConsoleDnsCache(TimeProvider.System, ConsoleDnsCache.DefaultLifetime);
+        using var managerHttp = new HttpClient(dns.CreateHandler()) { BaseAddress = baseAddress, Timeout = TimeSpan.FromMinutes(10) };
+        using var probeHttp = new HttpClient(dns.CreateHandler()) { Timeout = TimeSpan.FromSeconds(5) };
+        using var voidShellHttp = new HttpClient(dns.CreateHandler()) { BaseAddress = new UriBuilder(Uri.UriSchemeHttp, host, options.VoidShellPort).Uri, Timeout = TimeSpan.FromSeconds(5) };
+        using var files = new FtpFileSystem(new PS5Options { Host = host, FtpPort = ftpPort }, NullLogger<FtpFileSystem>.Instance, dns);
         var services = new SetupServices(
             new PayloadManagerAdminClient(managerHttp),
             store,
             files,
-            new ConsoleProbe(host, probeHttp),
-            new ElfldrSender(host, options.ElfldrPort),
+            new ConsoleProbe(host, probeHttp, dns),
+            new ElfldrSender(host, options.ElfldrPort, dns),
             new VoidShellClient(voidShellHttp),
             ui,
             TimeProvider.System);

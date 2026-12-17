@@ -30,6 +30,12 @@ internal sealed class FakeFileSystem : IPS5FileSystem
     /// <summary>How many times <see cref="ReadTextAsync"/> was called for each path.</summary>
     public Dictionary<string, int> ReadCounts { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>How many directory listings were requested.</summary>
+    public int Lists { get; private set; }
+
+    /// <summary>How many single-file existence checks were requested.</summary>
+    public int ExistsChecks { get; private set; }
+
     /// <summary>Runs before a text read looks the path up, so a test can create the file on a later read.</summary>
     public Action<string>? BeforeRead { get; set; }
 
@@ -92,14 +98,19 @@ internal sealed class FakeFileSystem : IPS5FileSystem
             return trimmed.Length == 0 || (!Unlistable.Contains(trimmed[..trimmed.LastIndexOf('/')]) && _directories.Contains(trimmed));
         });
 
-    public Task<bool> FileExistsAsync(string path, CancellationToken cancellationToken) =>
-        Run(() => _files.ContainsKey(path) && !Unlistable.Contains(path[..path.LastIndexOf('/')]));
+    public Task<bool> FileExistsAsync(string path, CancellationToken cancellationToken)
+    {
+        ExistsChecks++;
+        return Run(() => _files.ContainsKey(path) && !Unlistable.Contains(path[..path.LastIndexOf('/')]));
+    }
 
     public async Task<IReadOnlyList<RemoteEntry>> ListAsync(string path, CancellationToken cancellationToken) =>
         await TryListAsync(path, cancellationToken) ?? [];
 
-    public Task<IReadOnlyList<RemoteEntry>?> TryListAsync(string path, CancellationToken cancellationToken) =>
-        Run<IReadOnlyList<RemoteEntry>?>(() =>
+    public Task<IReadOnlyList<RemoteEntry>?> TryListAsync(string path, CancellationToken cancellationToken)
+    {
+        Lists++;
+        return Run<IReadOnlyList<RemoteEntry>?>(() =>
         {
             var trimmed = path.TrimEnd('/');
             if (Unlistable.Contains(trimmed) || (trimmed.Length > 0 && !_directories.Contains(trimmed)))
@@ -121,6 +132,7 @@ internal sealed class FakeFileSystem : IPS5FileSystem
                 .Select(d => new RemoteEntry(d[prefix.Length..], d, true, 0, null));
             return files.Concat(dirs).ToList();
         });
+    }
 
     public Task<string?> ReadTextAsync(string path, int maxBytes, CancellationToken cancellationToken)
     {

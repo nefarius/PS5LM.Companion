@@ -9,6 +9,8 @@ namespace PS5LM.Companion.Tests.Infrastructure;
 
 public sealed class ConsoleConnectionProbeTests
 {
+    private static readonly ConsoleDnsCache Dns = new(TimeProvider.System, TimeSpan.Zero);
+
     [Fact]
     public async Task A_reachable_console_passes_except_the_closed_llama_port()
     {
@@ -18,7 +20,7 @@ public sealed class ConsoleConnectionProbeTests
         fake.Elfldr.Listening = true;
         fake.VoidShell.SetUp([]);
         fake.Sensors.Sensors = new ConsoleSensors(40, null, null, null, []);
-        var probe = new ConsoleConnectionProbe(connectors);
+        var probe = new ConsoleConnectionProbe(connectors, Dns);
 
         var report = await probe.TestAsync(new PS5Options { Host = "10.0.0.8" }, CancellationToken.None);
 
@@ -37,7 +39,7 @@ public sealed class ConsoleConnectionProbeTests
     {
         var connectors = new FakeConnectorFactory();
         connectors[ConsoleConnectionProbe.ProbeId].FileSystem.Unreachable = true;
-        var probe = new ConsoleConnectionProbe(connectors);
+        var probe = new ConsoleConnectionProbe(connectors, Dns);
 
         var report = await probe.TestAsync(new PS5Options { Host = "10.0.0.9", VoidShellPort = 0 }, CancellationToken.None);
 
@@ -57,7 +59,7 @@ public sealed class ConsoleConnectionProbeTests
     [Fact]
     public async Task A_host_that_cannot_be_addressed_fails_before_any_connection()
     {
-        var probe = new ConsoleConnectionProbe(new ThrowingConnectorFactory());
+        var probe = new ConsoleConnectionProbe(new ThrowingConnectorFactory(), Dns);
 
         var report = await probe.TestAsync(new PS5Options { Host = "bad host" }, CancellationToken.None);
 
