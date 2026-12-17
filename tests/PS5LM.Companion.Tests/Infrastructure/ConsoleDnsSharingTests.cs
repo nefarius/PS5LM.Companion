@@ -38,6 +38,28 @@ public sealed class ConsoleDnsSharingTests
     }
 
     [Fact]
+    public async Task A_held_ftp_address_stays_after_the_cached_answer_is_dropped()
+    {
+        await using var server = FtpsrvStandIn.Start();
+        var calls = 0;
+        using var cache = Cache((_, _) =>
+        {
+            calls++;
+            return calls == 1 ? [IPAddress.Loopback] : [IPAddress.Parse("192.0.2.1")];
+        });
+        using var files = new FtpFileSystem(
+            new PS5Options { Host = "ps5.lan", FtpPort = server.Port },
+            NullLogger<FtpFileSystem>.Instance,
+            cache);
+
+        await using var hold = await files.HoldAddressAsync(CancellationToken.None);
+        cache.Invalidate("ps5.lan");
+
+        Assert.NotNull(await files.TryListAsync("/", CancellationToken.None));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
     public async Task Elfldr_probes_share_one_lookup()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);

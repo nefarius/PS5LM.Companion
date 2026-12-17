@@ -61,4 +61,19 @@ public interface IPS5FileSystem
     Task MoveDirectoryAsync(string from, string to, CancellationToken cancellationToken);
 
     Task DeleteAsync(string path, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Resolves the console once and keeps later connections on that address until the result is disposed.
+    /// A connection test can drop the shared DNS answer without moving a command already in progress onto another machine.
+    /// </summary>
+    ValueTask<IAsyncDisposable> HoldAddressAsync(CancellationToken cancellationToken) =>
+        ValueTask.FromResult<IAsyncDisposable>(AddressHold.None);
+}
+
+/// <summary>No address is pinned. The real file system replaces this for the duration of a command.</summary>
+public sealed class AddressHold : IAsyncDisposable
+{
+    public static readonly AddressHold None = new();
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

@@ -95,8 +95,8 @@ public sealed class ConsoleDnsCache : IDisposable
     }
 
     /// <summary>
-    /// Drops one name so its next lookup asks DNS again. Other names keep their answers. Pooled HTTP sockets are
-    /// retired, because one host's socket cannot be dropped on its own.
+    /// Drops one name so its next lookup asks DNS again. Other names keep their answers. Open HTTP sockets stay;
+    /// <see cref="RetireSockets"/> drops those, and only an edit or removal does that.
     /// </summary>
     public void Invalidate(string host)
     {

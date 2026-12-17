@@ -50,6 +50,9 @@ public sealed class AppCloseService(
 
         try
         {
+            // The quit file is checked, written, observed and withdrawn as one request. A connection test must
+            // not move the later steps onto a different machine.
+            await using var address = await fileSystem.HoldAddressAsync(cancellationToken);
             if (status.LastInstallation is null)
             {
                 await status.RefreshAsync(cancellationToken);

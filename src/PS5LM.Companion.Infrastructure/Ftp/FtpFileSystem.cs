@@ -519,8 +519,21 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
     /// FluentFTP resolves a host name itself. Passing the address from the shared cache keeps a short-lived session
     /// from asking DNS, and a later address is tried when the first one refuses the connection.
     /// </summary>
+    private volatile string[]? _heldTargets;
+
+    public async ValueTask<IAsyncDisposable> HoldAddressAsync(CancellationToken cancellationToken)
+    {
+        _heldTargets = (await ConnectTargetsAsync(cancellationToken)).ToArray();
+        return new HeldAddress(this);
+    }
+
     private async Task<IReadOnlyList<string>> ConnectTargetsAsync(CancellationToken cancellationToken)
     {
+        if (_heldTargets is { } held)
+        {
+            return held;
+        }
+
         if (dns is null)
         {
             return [options.Host];
@@ -528,6 +541,15 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
 
         var addresses = await dns.ResolveAsync(options.Host, cancellationToken);
         return addresses.Select(address => address.ToString()).ToArray();
+    }
+
+    private sealed class HeldAddress(FtpFileSystem files) : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync()
+        {
+            files._heldTargets = null;
+            return ValueTask.CompletedTask;
+        }
     }
 
     private static string LaneName(Lane lane) => lane == Lane.Bulk ? "bulk" : "control";
