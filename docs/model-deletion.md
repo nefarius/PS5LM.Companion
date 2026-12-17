@@ -53,13 +53,18 @@ The file stays in place when:
 - the console lifecycle is Loading on a fresh status check, including a load started on the TV, because the companion may not know which file the app has open
 - it is the loaded model, or a load of that model requested from the companion is still inside the load grace window (10 minutes by default). A full loaded path matches that path. A bare file name matches the one catalogued model with that name, or every non-projector copy when more than one model has it, until the console reports a full path or the model is unloaded
 - any model is loaded, or a companion load is in its grace window, and the selected file is a projector
-- a `load` or `unload` command is still waiting on the console
+- a `load`, `unload` or `quit` command is still waiting on the console
+- the companion cannot verify the loaded model on the FTP console or confirm through VoidShell that neither app is running
 - a transfer of the same file onto the same storage root is queued or running on this console
 - the file lives in a read-only root
 - the path is not one of the GGUF files the companion just listed
 
-A transfer to another console, a finished transfer, or a different file name does not block the delete. Unload the
-model first and wait until the console is back to "no model" before deleting the model that was loaded or its projector.
+A transfer to another console, a finished transfer, or a different file name does not block the delete.
+
+To remove the loaded model or a faulty projector, choose **Unload** and wait for the app to restart.
+If it stays open with “no model”, choose **Close** on the console's status page. Wait for VoidShell to
+report both PS5LM and PS5LM Plus as **Not running**, then retry **Delete** on **Models**. “No model”
+alone is not enough: a connection failure can look the same as a successful unload.
 
 ## The PS5 list updates on its own scan
 
@@ -70,7 +75,7 @@ own table drops the file on the next refresh.
 Unload and model switches already restart the app, because unloading in place leaks GPU memory
 ([PS5LM](https://github.com/cobanov/PS5LM/blob/ecbcb8cc54faf33b7987011b4708d5e0b9ee5f52/ps5/app/main.cpp#L1049-L1068),
 [PS5LM Plus](https://github.com/abhi245y/PS5LM-Plus/blob/6729b4acbaf65e23b2e8bc8708b2acba524a7aa8/README.md#L142-L149)).
-There is no defined result for deleting a GGUF that llama-server still has open. Unload or close the app first.
+There is no defined result for deleting a GGUF that llama-server still has open.
 
 ## Companion
 
@@ -81,7 +86,8 @@ remains installed. Afterward, restart the PS5 app so its library matches the dis
 `GET /api/consoles/{consoleId}/models`, for example `/data/PS5LM/models/mmproj-d1-omni-600M-BF16.gguf`. The call returns
 `200` only after a following listing no longer contains the file. `409` means the file is loaded, loading, pending a
 command, or being transferred. `400` means the location is read-only or the path is blank. `404` means that path is not
-a listed model. `503` means FTP could not be reached or the file was still listed after the delete.
+a listed model. `503` means FTP could not be reached, the companion could not verify model or app state on
+that console, or the file was still listed after the delete.
 
 ## Manual FTP
 

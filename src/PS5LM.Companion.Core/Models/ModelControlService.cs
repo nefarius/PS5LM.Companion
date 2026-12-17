@@ -186,7 +186,9 @@ public sealed class ModelControlService(
             var status = await statusService.RefreshAsync(cancellationToken);
             if (!fileSystem.MatchesPeer(status))
             {
-                return new OperationResult(OperationOutcome.Unavailable, "Could not verify the loaded model on the FTP console.");
+                return new OperationResult(OperationOutcome.Unavailable, status.Lifecycle == CompanionLifecycle.AppAvailableNoModel
+                    ? "Close the app and wait for VoidShell to confirm that neither PS5LM nor PS5LM Plus is running, then retry Delete."
+                    : "Could not verify the loaded model on the FTP console.");
             }
 
             store.Publish(status);

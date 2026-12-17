@@ -116,6 +116,9 @@ public sealed class ConsoleDnsSharingTests
         Assert.False(files.MatchesPeer(status with { LlamaPeerAddress = null }));
         var unknown = CompanionStatus.Initial with { Lifecycle = CompanionLifecycle.AppAvailableNoModel };
         Assert.False(files.MatchesPeer(unknown));
+        var running = PS5LM.Companion.Core.Status.AppControlEvaluator.Evaluate(
+            [new(PS5LM.Companion.Core.Abstractions.AppProviderKind.VoidShell, true, "v", ["PPSA99575"], true, "PPSA99575", null)]);
+        Assert.False(files.MatchesPeer(unknown with { AppControl = running }));
         var stopped = PS5LM.Companion.Core.Status.AppControlEvaluator.Evaluate(
             [new(PS5LM.Companion.Core.Abstractions.AppProviderKind.VoidShell, true, "v", ["PPSA99575"], true, null, null)]);
         Assert.True(files.MatchesPeer(unknown with { AppControl = stopped }));
