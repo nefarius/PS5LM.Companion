@@ -203,20 +203,23 @@ so a failed start is a warning; that does not make the companion work without Vo
 ## ftpsrv fork build
 
 The manifest pins the reproducible fork build
-[nefarius/ftpsrv `v0.22-nefarius.2`](https://github.com/nefarius/ftpsrv/releases/tag/v0.22-nefarius.2):
-upstream master (v0.22 plus the kernel offsets for firmware 14.00 to 14.23) with BFS-accelerated uploads from
+[nefarius/ftpsrv `v0.23-nefarius.2`](https://github.com/nefarius/ftpsrv/releases/tag/v0.23-nefarius.2):
+upstream [v0.23](https://github.com/ps5-payload-dev/ftpsrv/releases/tag/v0.23) (kernel offsets for firmware 14.00 to
+14.23, active-mode transfers, `PASV`/`PORT` switching, FTP bounce rejection, `APPE` creating a missing file, and
+partial-transfer recovery) with BFS-accelerated uploads from
 [ps5-payload-dev/ftpsrv#34](https://github.com/ps5-payload-dev/ftpsrv/pull/34), `fsync` durability on internal SSD
 `STOR`/`APPE`/`RNTO` mutations and their parent directories, and graceful `SIGTERM` self-replace handoff.
 `sceFsBfsExtendFile` is resolved with `dlopen`/`dlsym` so a missing `libSceFsInternalForVsh` export does not prevent
-`ftpsrv` from starting. Built with ps5-payload-sdk v0.45 in Docker.
+`ftpsrv` from starting. BFS preallocation stays on by default for a new empty file on the internal SSD. `APPE`
+without `REST` starts at the size of the opened file, and a failed upload does not extend a file when `REST` is past
+EOF. Built with ps5-payload-sdk v0.45 in Docker.
 
-Upstream v0.22 already includes the `addr_len` `accept()` fix from
-[ps5-payload-dev/ftpsrv#31](https://github.com/ps5-payload-dev/ftpsrv/pull/31). The fork stays pinned because #34 is not
-merged yet: internal SSD `STOR` of a new empty file (the companion's `{model}.part` uploads) preallocates on BFS and
-overlaps TCP reception with disk writes. Uploads to the app sandbox, M.2 and USB still use ordinary writes. The MLSD,
-`RETR` and `DELE` behaviour the companion relies on is unchanged, and the recorded fixtures under
-`Fixtures/ftpsrv/0.22-nefarius.2` are captured from the pinned release. Unlike VoidShell, the fork is not a hard requirement: upstream ftpsrv works, it
-is just slower on internal storage.
+The fork stays pinned because #34 is not merged yet: internal SSD `STOR` of a new empty file (the companion's
+`{model}.part` uploads) preallocates on BFS and overlaps TCP reception with disk writes. Uploads to the app sandbox,
+M.2 and USB still use ordinary writes. The MLSD, `RETR` and `DELE` behaviour the companion relies on is unchanged.
+The recorded fixtures under `Fixtures/ftpsrv/0.22-nefarius.2` were captured from `v0.22-nefarius.2`; MLSD is unchanged
+in this pin. Unlike VoidShell, the fork is not a hard requirement: upstream ftpsrv works, it is just slower on
+internal storage.
 
 To put the pinned build on a console that already runs another ftpsrv, run [`update --restart`](update.md). ftpsrv
 stops any other `ftpsrv.elf` when it starts, so the new copy takes over without a reboot and without waiting for a
