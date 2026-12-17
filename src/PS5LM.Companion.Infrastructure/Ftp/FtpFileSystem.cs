@@ -431,10 +431,11 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
         {
             using var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             connectTimeout.CancelAfter(ConnectTimeout);
+            var hold = lane == Lane.Control ? _held.Value : null;
             IReadOnlyList<string> targets;
             try
             {
-                targets = await ConnectTargetsAsync(connectTimeout.Token);
+                targets = hold?.Targets ?? await ConnectTargetsAsync(connectTimeout.Token);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
@@ -453,11 +454,11 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
                     try
                     {
                         await client.Connect(connectTimeout.Token);
-                        if (_heldTargets is not null)
+                        if (hold is not null)
                         {
                             // The command stays on the peer that accepted this session. A later failure must not
                             // continue on a different address from the list captured when the hold began.
-                            _heldTargets = [targets[index]];
+                            hold.Choose(targets[index]);
                         }
 
                         break;
@@ -526,23 +527,26 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
     /// FluentFTP resolves a host name itself. Passing the address from the shared cache keeps a short-lived session
     /// from asking DNS, and a later address is tried when the first one refuses the connection.
     /// </summary>
-    private volatile string[]? _heldTargets;
+    private readonly AsyncLocal<HeldAddress?> _held = new();
 
-    internal IReadOnlyList<string>? PinnedTargets => _heldTargets;
+    internal IReadOnlyList<string>? PinnedTargets => _held.Value?.Targets;
 
-    public async ValueTask<IAsyncDisposable> HoldAddressAsync(CancellationToken cancellationToken)
+    public bool MatchesPeer(CompanionStatus status) =>
+        dns is null || (_held.Value is { Direct: true, Targets: [var peer] } &&
+            (status.Lifecycle is not (CompanionLifecycle.Ready or CompanionLifecycle.Generating)
+                || (status.LlamaPeerAddress == peer && !string.IsNullOrWhiteSpace(status.LoadedModel))));
+
+    public ValueTask<IAsyncDisposable> HoldAddressAsync(CancellationToken cancellationToken)
     {
-        _heldTargets = (await ConnectTargetsAsync(cancellationToken)).ToArray();
-        return new HeldAddress(this);
+        cancellationToken.ThrowIfCancellationRequested();
+        // Install synchronously in the caller's execution context. DNS stays inside the connect budget.
+        var hold = new HeldAddress(this, _held.Value, dns?.HoldHost(options.Host));
+        _held.Value = hold;
+        return ValueTask.FromResult<IAsyncDisposable>(hold);
     }
 
     private async Task<IReadOnlyList<string>> ConnectTargetsAsync(CancellationToken cancellationToken)
     {
-        if (_heldTargets is { } held)
-        {
-            return held;
-        }
-
         if (dns is null)
         {
             return [options.Host];
@@ -552,11 +556,21 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
         return addresses.Select(address => address.ToString()).ToArray();
     }
 
-    private sealed class HeldAddress(FtpFileSystem files) : IAsyncDisposable
+    private sealed class HeldAddress(FtpFileSystem files, HeldAddress? previous, ConsoleDnsCache.HostPin? pin) : IAsyncDisposable
     {
+        public string[]? Targets { get; private set; }
+        public bool Direct => pin is { Indirect: false };
+
+        public void Choose(string target)
+        {
+            pin?.Choose(System.Net.IPAddress.Parse(target));
+            Targets = [target];
+        }
+
         public ValueTask DisposeAsync()
         {
-            files._heldTargets = null;
+            files._held.Value = previous;
+            pin?.Dispose();
             return ValueTask.CompletedTask;
         }
     }

@@ -19,12 +19,10 @@ public sealed class ConsoleDnsCache : IDisposable
     private readonly Func<string, AddressFamily, CancellationToken, Task<IPAddress[]>> _lookup;
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> _hostGeneration = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<int, int> _pinnedGenerations = new();
     private readonly object _generations = new();
     private int _handlerGeneration;
     private int _floor;
-    private static readonly AsyncLocal<HostPin?> Held = new();
-    private static readonly HttpRequestOptionsKey<HostPin> PinKey = new("PS5LM.HostPin");
+    private readonly AsyncLocal<HostPin?> _held = new();
 
     public ConsoleDnsCache(TimeProvider clock, TimeSpan lifetime, Func<string, AddressFamily, CancellationToken, Task<IPAddress[]>>? lookup = null)
     {
@@ -47,28 +45,6 @@ public sealed class ConsoleDnsCache : IDisposable
             return !string.IsNullOrWhiteSpace(host) && _hostGeneration.TryGetValue(host, out var generation)
                 ? generation
                 : _floor;
-        }
-    }
-
-    /// <summary>Whether a pool generation still has a host or a launch that is using it.</summary>
-    internal bool GenerationLive(int generation)
-    {
-        lock (_generations)
-        {
-            if (generation == _floor || _pinnedGenerations.ContainsKey(generation))
-            {
-                return true;
-            }
-
-            foreach (var value in _hostGeneration.Values)
-            {
-                if (value == generation)
-                {
-                    return true;
-                }
-            }
-
-            return false;
         }
     }
 
@@ -215,58 +191,26 @@ public sealed class ConsoleDnsCache : IDisposable
     }
 
     /// <summary>
-    /// Runs <paramref name="action"/> with HTTP connections for <paramref name="host"/> held on the address and socket
-    /// generation observed now. The pin is set here, around the action, because a value stored inside a called method
-    /// does not flow back to its caller.
+    /// The first direct connection chooses the peer. Proxy routing happens before any origin lookup.
     /// </summary>
     public async Task RunWithHostAsync(string host, Func<Task> action, CancellationToken token)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(host);
         ArgumentNullException.ThrowIfNull(action);
-        var addresses = await ResolveAsync(host, token);
-        var pin = new HostPin(host, GenerationFor(host), addresses);
-        lock (_generations)
-        {
-            _pinnedGenerations[pin.Generation] = _pinnedGenerations.GetValueOrDefault(pin.Generation) + 1;
-        }
-
-        var previous = Held.Value;
-        Held.Value = pin;
-        try
-        {
-            await action();
-        }
-        finally
-        {
-            if (ReferenceEquals(Held.Value, pin))
-            {
-                Held.Value = previous;
-            }
-
-            ReleasePin(pin.Generation);
-        }
+        token.ThrowIfCancellationRequested();
+        using var pin = HoldHost(host);
+        await action();
     }
 
-    internal int HeldGeneration(string host)
+    internal HostPin HoldHost(string host)
     {
-        var pin = Held.Value;
-        return pin is not null && string.Equals(pin.Host, host, StringComparison.OrdinalIgnoreCase)
-            ? pin.Generation
-            : GenerationFor(host);
+        var pin = new HostPin(new UriBuilder("http", host).Uri.IdnHost, _held);
+        _held.Value = pin;
+        return pin;
     }
 
-    /// <summary>
-    /// Copies the caller's host pin onto the request. The connect callback reads it from the request, because that
-    /// callback does not see the caller's async-local value.
-    /// </summary>
-    internal void Stamp(HttpRequestMessage request)
-    {
-        var host = request.RequestUri?.IdnHost;
-        if (Held.Value is { } pin && host is not null && string.Equals(pin.Host, host, StringComparison.OrdinalIgnoreCase))
-        {
-            request.Options.Set(PinKey, pin);
-        }
-    }
+    internal HostPin? HeldFor(string host) =>
+        _held.Value is { } pin && pin.Matches(host) ? pin : null;
 
     /// <summary>Drops the console host and a Payload Manager host when that URL names a different machine.</summary>
     public void Invalidate(PS5Options options)
@@ -283,18 +227,20 @@ public sealed class ConsoleDnsCache : IDisposable
         Invalidate(uri.IdnHost);
     }
 
-    public async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken token)
+    public ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken token) =>
+        ConnectAsync(context, token, null);
+
+    internal async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken token, HostPin? pin)
     {
         var endpoint = context.DnsEndPoint;
-        HostPin? pin = null;
-        if (context.InitialRequestMessage?.Options.TryGetValue(PinKey, out var stamped) == true)
+        var pinned = pin?.Matches(endpoint.Host) == true;
+        if (pin is not null && !pinned)
         {
-            pin = stamped;
+            // The proxy can resolve the origin, but its address cannot verify a destructive FTP operation.
+            pin.Indirect = true;
         }
 
-        pin ??= Held.Value;
-        var pinned = pin is not null && string.Equals(pin.Host, endpoint.Host, StringComparison.OrdinalIgnoreCase);
-        var addresses = pinned ? pin!.Addresses : await ResolveAsync(endpoint.Host, token);
+        IPAddress[] addresses = pinned && pin!.Address is { } peer ? [peer] : await ResolveAsync(endpoint.Host, token);
         var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
         try
         {
@@ -469,54 +415,24 @@ public sealed class ConsoleDnsCache : IDisposable
         }
     }
 
-    private void ReleasePin(int generation)
-    {
-        lock (_generations)
-        {
-            if (!_pinnedGenerations.TryGetValue(generation, out var count))
-            {
-                return;
-            }
-
-            if (count == 1)
-            {
-                _pinnedGenerations.Remove(generation);
-            }
-            else
-            {
-                _pinnedGenerations[generation] = count - 1;
-            }
-        }
-    }
-
     private static Task<IPAddress[]> SystemLookup(string host, AddressFamily family, CancellationToken token) =>
         Dns.GetHostAddressesAsync(host, family, token);
 
-    private sealed class HostPin(string host, int generation, IPAddress[] addresses)
+    internal sealed class HostPin(string host, AsyncLocal<HostPin?> scope) : IDisposable
     {
-        private readonly object _gate = new();
-        private IPAddress[] _addresses = addresses;
-
-        public string Host { get; } = host;
-
-        public int Generation { get; } = generation;
-
-        public IPAddress[] Addresses
-        {
-            get
-            {
-                lock (_gate)
-                {
-                    return _addresses;
-                }
-            }
-        }
+        private readonly HostPin? _previous = scope.Value;
+        private IPAddress? _address;
+        public volatile bool Indirect;
+        public IPAddress? Address => Volatile.Read(ref _address);
+        public bool Matches(string name) => host.Equals(name, StringComparison.OrdinalIgnoreCase);
+        public void Dispose() => scope.Value = _previous;
 
         public void Choose(IPAddress address)
         {
-            lock (_gate)
+            address = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+            if (Interlocked.CompareExchange(ref _address, address, null) is { } chosen && !chosen.Equals(address))
             {
-                _addresses = [address];
+                throw new IOException("The console peer changed during the command.");
             }
         }
     }

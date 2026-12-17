@@ -184,6 +184,11 @@ public sealed class ModelControlService(
 
             // The stored snapshot can be a poll behind a load started on the console. Read it again before deciding.
             var status = await statusService.RefreshAsync(cancellationToken);
+            if (!fileSystem.MatchesPeer(status))
+            {
+                return new OperationResult(OperationOutcome.Unavailable, "Could not verify the loaded model on the FTP console.");
+            }
+
             store.Publish(status);
 
             if (status.Lifecycle == CompanionLifecycle.Loading)

@@ -16,18 +16,17 @@ public sealed class InferenceUpstream : IDisposable
 {
     public InferenceUpstream(ConsoleDnsCache dns)
     {
-        Invoker = new HttpMessageInvoker(dns.CreatePooledHandler(handler =>
-        {
-            handler.UseProxy = false;
-            handler.AllowAutoRedirect = false;
-            handler.AutomaticDecompression = DecompressionMethods.None;
-            handler.UseCookies = false;
-            handler.ConnectTimeout = TimeSpan.FromSeconds(10);
-            handler.PooledConnectionLifetime = TimeSpan.FromMinutes(5);
-            handler.PooledConnectionIdleTimeout = TimeSpan.FromSeconds(5);
-            handler.EnableMultipleHttp2Connections = false;
-            handler.ActivityHeadersPropagator = null;
-        }));
+        // The destination is already a literal, so the native pools are keyed by the verified peer.
+        var handler = dns.CreateHandler(TimeSpan.FromMinutes(5));
+        handler.UseProxy = false;
+        handler.AllowAutoRedirect = false;
+        handler.AutomaticDecompression = DecompressionMethods.None;
+        handler.UseCookies = false;
+        handler.ConnectTimeout = TimeSpan.FromSeconds(10);
+        handler.PooledConnectionIdleTimeout = TimeSpan.FromSeconds(5);
+        handler.EnableMultipleHttp2Connections = false;
+        handler.ActivityHeadersPropagator = null;
+        Invoker = new HttpMessageInvoker(handler);
     }
 
     public HttpMessageInvoker Invoker { get; }
@@ -149,7 +148,14 @@ internal static class InferenceGateway
         try
         {
             var console = lease.Console;
-            var destination = new UriBuilder(Uri.UriSchemeHttp, console.Host, console.Options.LlamaPort).Uri.ToString();
+            // Never resolve the predecessor's name again after admission. A literal needs no DNS observation.
+            if (!IPAddress.TryParse(lease.PeerAddress ?? console.Host, out var peer))
+            {
+                await WriteError(context, StatusCodes.Status503ServiceUnavailable, "overloaded_error", "The serving peer could not be verified.");
+                return;
+            }
+
+            var destination = new UriBuilder(Uri.UriSchemeHttp, peer.ToString(), console.Options.LlamaPort).Uri.ToString();
             context.Response.Headers[ConsoleHeader] = console.Id;
             if (admission.Pool is { } poolAlias)
             {

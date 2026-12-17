@@ -13,6 +13,8 @@ namespace PS5LM.Companion.Core.Abstractions;
 public sealed record LlamaProbeResult(LlamaServerState State, string? MetricsText, string? LoadedModel, DateTimeOffset? MetricsObservedAt = null)
 {
     public static LlamaProbeResult Closed { get; } = new(LlamaServerState.Closed, null, null);
+
+    public string? PeerAddress { get; init; }
 }
 
 /// <summary>Probes the llama-server the app starts on port 8081 once a model is loaded.</summary>

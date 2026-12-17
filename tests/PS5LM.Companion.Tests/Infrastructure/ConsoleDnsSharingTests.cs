@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using PS5LM.Companion.App.Monitoring;
 using PS5LM.Companion.Core.Consoles;
 using PS5LM.Companion.Core.Discovery;
+using PS5LM.Companion.Core.Domain;
 using PS5LM.Companion.Infrastructure;
 using PS5LM.Companion.Infrastructure.Ftp;
 using PS5LM.Companion.Infrastructure.Http;
@@ -53,10 +54,40 @@ public sealed class ConsoleDnsSharingTests
             cache);
 
         await using var hold = await files.HoldAddressAsync(CancellationToken.None);
+        Assert.NotNull(await files.TryListAsync("/", CancellationToken.None));
         cache.Invalidate("ps5.lan");
 
         Assert.NotNull(await files.TryListAsync("/", CancellationToken.None));
         Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task Independent_ftp_calls_do_not_inherit_or_change_a_commands_peer()
+    {
+        await using var server = FtpsrvStandIn.Start();
+        var calls = 0;
+        using var cache = Cache((_, _) =>
+        {
+            calls++;
+            return [IPAddress.Loopback];
+        });
+        using var files = new FtpFileSystem(new PS5Options { Host = "ps5.lan", FtpPort = server.Port },
+            NullLogger<FtpFileSystem>.Instance, cache);
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var independent = Task.Run(async () =>
+        {
+            await start.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Null(files.PinnedTargets);
+            Assert.NotNull(await files.TryListAsync("/", CancellationToken.None));
+        });
+
+        await using var hold = await files.HoldAddressAsync(CancellationToken.None);
+        Assert.NotNull(await files.TryListAsync("/", CancellationToken.None));
+        cache.Invalidate("ps5.lan");
+        start.SetResult();
+        await independent;
+        Assert.Equal(2, calls);
+        Assert.Equal(["127.0.0.1"], files.PinnedTargets);
     }
 
     [Fact]
@@ -73,6 +104,15 @@ public sealed class ConsoleDnsSharingTests
         Assert.NotNull(await files.TryListAsync("/", CancellationToken.None));
 
         Assert.Equal([IPAddress.Loopback.ToString()], files.PinnedTargets);
+        var status = CompanionStatus.Initial with
+        {
+            Lifecycle = CompanionLifecycle.Ready,
+            LoadedModel = "a.gguf",
+            LlamaPeerAddress = "127.0.0.1",
+        };
+        Assert.True(files.MatchesPeer(status));
+        Assert.False(files.MatchesPeer(status with { LlamaPeerAddress = "127.0.0.2" }));
+        Assert.False(files.MatchesPeer(status with { LlamaPeerAddress = null }));
         Assert.NotNull(await files.TryListAsync("/", CancellationToken.None));
     }
 

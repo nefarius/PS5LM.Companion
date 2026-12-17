@@ -129,7 +129,7 @@ public sealed class CompanionStatusService(
             appSnapshots?.FirstOrDefault(snapshot => snapshot is { Available: true, Kind: AppProviderKind.VoidShell, Firmware: { Length: > 0 } })?.Firmware,
             FormatInstalledVersion(ftp.Installation),
             MergeUpdates(catalog.ManagerVersion, VoidShellSemVer(appSnapshots)),
-            catalog.ManagerVersion);
+            catalog.ManagerVersion) { LlamaPeerAddress = probe.PeerAddress };
     }
 
     private static async Task ObserveAsync(Task[] tasks)

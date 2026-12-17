@@ -4,14 +4,15 @@ namespace PS5LM.Companion.Infrastructure;
 
 /// <summary>
 /// Pooled HTTP connections for console hosts. Retiring one host opens a new socket for that host only. A request
-/// already on the old socket is left to finish, and a launch that pinned the host stays on the pool it started with.
+/// already on the old socket is left to finish. Command pins never share ordinary sockets.
 /// </summary>
 internal sealed class RetiringHandler : HttpMessageHandler
 {
     private readonly ConsoleDnsCache _dns;
     private readonly Action<SocketsHttpHandler> _configure;
     private readonly object _gate = new();
-    private readonly Dictionary<int, State> _pools = [];
+    private readonly Dictionary<(int Generation, string Host), State> _pools = [];
+    internal static readonly HttpRequestOptionsKey<string> Peer = new("PS5LM.Peer");
     private bool _direct;
 
     public RetiringHandler(ConsoleDnsCache dns, Action<SocketsHttpHandler> configure)
@@ -24,11 +25,18 @@ internal sealed class RetiringHandler : HttpMessageHandler
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        _dns.Stamp(request);
-        var state = Borrow(request.RequestUri?.IdnHost ?? string.Empty);
+        var host = request.RequestUri!.IdnHost;
+        var pin = _dns.HeldFor(host);
+        var state = Borrow(host, pin);
         try
         {
-            return await state.Invoker.SendAsync(request, cancellationToken);
+            var response = await state.Invoker.SendAsync(request, cancellationToken);
+            if (state.ObservedPeer is { } address)
+            {
+                request.Options.Set(Peer, address);
+            }
+
+            return response;
         }
         finally
         {
@@ -54,32 +62,38 @@ internal sealed class RetiringHandler : HttpMessageHandler
         }
     }
 
-    private State Borrow(string host)
+    private State Borrow(string host, ConsoleDnsCache.HostPin? pin)
     {
         lock (_gate)
         {
-            var generation = _dns.HeldGeneration(host);
-            if (!_pools.TryGetValue(generation, out var state))
+            // A held request must never borrow or seed an ordinary pool, even within one generation.
+            if (pin is not null)
             {
-                state = Open(generation);
-                _pools[generation] = state;
+                var isolated = Open(host, pin);
+                isolated.Borrow();
+                isolated.Retire();
+                return isolated;
             }
 
-            List<int>? drop = null;
+            var key = (_dns.GenerationFor(host), host);
+            if (_pools.TryGetValue(key, out var existing) && existing.MixedPeers)
+            {
+                _pools.Remove(key);
+                existing.Retire();
+            }
+
+            if (!_pools.TryGetValue(key, out var state))
+            {
+                state = Open(host, null);
+                _pools[key] = state;
+            }
+
             foreach (var pair in _pools)
             {
-                if (pair.Key != generation && !_dns.GenerationLive(pair.Key))
+                if (pair.Value != state && pair.Key.Generation != _dns.GenerationFor(pair.Key.Host))
                 {
-                    (drop ??= []).Add(pair.Key);
-                }
-            }
-
-            if (drop is not null)
-            {
-                foreach (var key in drop)
-                {
-                    _pools[key].Retire();
-                    _pools.Remove(key);
+                    pair.Value.Retire();
+                    _pools.Remove(pair.Key);
                 }
             }
 
@@ -108,20 +122,38 @@ internal sealed class RetiringHandler : HttpMessageHandler
         }
     }
 
-    private State Open(int generation)
+    private State Open(string host, ConsoleDnsCache.HostPin? pin)
     {
         var sockets = new SocketsHttpHandler();
         _configure(sockets);
+        if (pin is not null)
+        {
+            sockets.AllowAutoRedirect = false;
+        }
         if (_direct)
         {
             sockets.UseProxy = false;
         }
 
-        sockets.ConnectCallback = _dns.ConnectAsync;
-        return new State(new HttpMessageInvoker(sockets), generation);
+        var state = new State(new HttpMessageInvoker(sockets));
+        sockets.ConnectCallback = async (context, token) =>
+        {
+            var stream = await _dns.ConnectAsync(context, token, pin);
+            if (stream is System.Net.Sockets.NetworkStream network &&
+                network.Socket.RemoteEndPoint is System.Net.IPEndPoint remote)
+            {
+                var ip = remote.Address;
+                state.Observe(host.Equals(context.DnsEndPoint.Host, StringComparison.OrdinalIgnoreCase)
+                    ? (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString()
+                    : string.Empty);
+            }
+
+            return stream;
+        };
+        return state;
     }
 
-    private sealed class State(HttpMessageInvoker invoker, int generation)
+    private sealed class State(HttpMessageInvoker invoker)
     {
         private int _users;
         private int _retired;
@@ -129,7 +161,18 @@ internal sealed class RetiringHandler : HttpMessageHandler
 
         public HttpMessageInvoker Invoker { get; } = invoker;
 
-        public int Generation { get; } = generation;
+        private string? _peer;
+        public string? ObservedPeer => Volatile.Read(ref _peer);
+        public volatile bool MixedPeers;
+
+        public void Observe(string peer)
+        {
+            if (Interlocked.CompareExchange(ref _peer, peer, null) is { } previous && previous != peer)
+            {
+                Volatile.Write(ref _peer, string.Empty);
+                MixedPeers = true;
+            }
+        }
 
         public void Borrow() => Interlocked.Increment(ref _users);
 

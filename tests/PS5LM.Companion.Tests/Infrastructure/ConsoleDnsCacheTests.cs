@@ -1,4 +1,5 @@
 using System.Net;
+using PS5LM.Companion.Infrastructure.Http;
 using System.Net.Sockets;
 using System.Text;
 
@@ -293,9 +294,10 @@ public sealed class ConsoleDnsCacheTests
         using var stop = new CancellationTokenSource();
         var acceptedFirst = 0;
         var acceptedSecond = 0;
-        var workers = new List<Task>();
-        var servingFirst = Task.Run(() => AcceptAsync(first, () => Interlocked.Increment(ref acceptedFirst), stop.Token, workers));
-        var servingSecond = Task.Run(() => AcceptAsync(second, () => Interlocked.Increment(ref acceptedSecond), stop.Token, workers));
+        var firstWorkers = new List<Task>();
+        var secondWorkers = new List<Task>();
+        var servingFirst = Task.Run(() => AcceptAsync(first, () => Interlocked.Increment(ref acceptedFirst), stop.Token, firstWorkers));
+        var servingSecond = Task.Run(() => AcceptAsync(second, () => Interlocked.Increment(ref acceptedSecond), stop.Token, secondWorkers));
         var cache = new ConsoleDnsCache(TimeProvider.System, TimeSpan.FromMinutes(5), (_, _, _) => Task.FromResult<IPAddress[]>([IPAddress.Loopback]));
         using var handler = cache.CreatePooledHandler(sockets =>
         {
@@ -325,8 +327,37 @@ public sealed class ConsoleDnsCacheTests
             await stop.CancelAsync();
             first.Stop();
             second.Stop();
-            await servingFirst;
-            await servingSecond;
+            await Task.WhenAll(servingFirst, servingSecond);
+            await Task.WhenAll(firstWorkers.Concat(secondWorkers));
+        }
+    }
+
+    [Fact]
+    public async Task Held_proxy_request_does_not_resolve_the_origin()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var stop = new CancellationTokenSource();
+        var workers = new List<Task>();
+        var serving = AcceptAsync(listener, () => { }, stop.Token, workers);
+        using var cache = new ConsoleDnsCache(TimeProvider.System, TimeSpan.Zero, (_, _, _) =>
+            throw new InvalidOperationException("Only the proxy knows the origin."));
+        using var client = new HttpClient(cache.CreatePooledHandler(sockets =>
+            sockets.Proxy = new WebProxy($"http://127.0.0.1:{port}"))) { Timeout = TimeSpan.FromSeconds(3) };
+        try
+        {
+            await cache.RunWithHostAsync("console.invalid", async () =>
+            {
+                using var response = await client.GetAsync("http://console.invalid/api/library");
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            }, CancellationToken.None);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            listener.Stop();
+            await serving;
             await Task.WhenAll(workers);
         }
     }
@@ -353,14 +384,20 @@ public sealed class ConsoleDnsCacheTests
 
         try
         {
+            var probe = new LlamaServerProbe(Refit.RestService.For<ILlamaServerApi>(client));
+            var status = await probe.ProbeAsync(CancellationToken.None);
+            Assert.Equal("a.gguf", status.LoadedModel);
+            Assert.Equal("127.0.0.1", status.PeerAddress);
             await cache.RunWithHostAsync("ps5.lan", async () =>
             {
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("library")).StatusCode);
+                Assert.Equal(2, Volatile.Read(ref accepted));
                 loopback = false;
                 cache.Invalidate("ps5.lan");
                 cache.RetireSockets(["ps5.lan"]);
 
                 Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("metrics")).StatusCode);
-                Assert.Equal(1, Volatile.Read(ref accepted));
+                Assert.Equal(3, Volatile.Read(ref accepted));
             }, CancellationToken.None);
         }
         finally
@@ -413,7 +450,10 @@ public sealed class ConsoleDnsCacheTests
                     continue;
                 }
 
-                await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n"u8.ToArray(), cancellationToken);
+                var body = text.StartsWith("GET /v1/models ", StringComparison.Ordinal)
+                    ? """{"data":[{"id":"a.gguf"}]}"""
+                    : "tokens_predicted_total 1\n";
+                await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Length: {body.Length}\r\nConnection: keep-alive\r\n\r\n{body}"), cancellationToken);
                 pending = [.. Encoding.ASCII.GetBytes(text[(end + 4)..])];
             }
         }
