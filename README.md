@@ -107,7 +107,7 @@ stored in `data/consoles.json` and apply without a restart. A stored console who
 | `PS5:Consoles:{id}:PayloadManagerUrl` | `http://{Host}:8084` | Payload Manager base URL when it is not on port 8084 of the console |
 | `PS5:Consoles:{id}:Variant` | auto | `PS5LM` or `PS5LMPlus`; required when both apps are installed |
 | `PS5:Consoles:{id}:PollIntervalSeconds` | 3 | Status refresh interval in seconds. HTTP probes keep their connections between refreshes |
-| `PS5:DnsCacheSeconds` | 300 | How long a console host lookup is reused, in seconds. `0` resolves on every connection. Lookups ask for an IPv4 address and try IPv6 only when the name has no IPv4 address. Editing a console, removing it, or testing its connection drops the cached answer and the HTTP connections opened with it |
+| `PS5:DnsCacheSeconds` | 300 | How long a console host lookup is reused, in seconds. `0` resolves on every connection. Lookups ask for an IPv4 address and try IPv6 only when the name has no IPv4 address. Editing or removing a console drops the cached answer and the HTTP connections opened with it, before the replacement can be used. Testing a connection drops the cached answer for that check only |
 | `PS5:Consoles:{id}:DiscoveryCacheSeconds` / `LoadGraceSeconds` | 30 / 600 | How long an app installation lookup is reused; how long the status stays "loading" after a load request while port 8081 is closed |
 | `PS5:Consoles:{id}:UpdateCheckIntervalMinutes` | 360 | Background hash check for pinned payloads; `0` disables scheduled checks (the status page can still run one) |
 | `Companion:AccessToken` | none | Shared secret for the dashboard and `/api` (bearer token or login cookie) |

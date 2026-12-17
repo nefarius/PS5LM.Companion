@@ -215,6 +215,8 @@ public sealed class ConsoleNavigationActionTests
     {
         public IReadOnlyList<ConsoleRuntime> All { get; } = consoles;
 
+        public event Action<ConsoleChange>? Changing { add { } remove { } }
+
         public event Action<ConsoleChange>? Changed { add { } remove { } }
 
         public ConsoleRuntime? Find(string? id) =>
@@ -235,6 +237,8 @@ public sealed class ConsoleNavigationActionTests
 
         public IReadOnlyList<ConsoleRuntime> All => _consoles;
 
+        public event Action<ConsoleChange>? Changing;
+
         public event Action<ConsoleChange>? Changed;
 
         public ConsoleRuntime? Find(string? id) =>
@@ -247,6 +251,7 @@ public sealed class ConsoleNavigationActionTests
         public ConsoleEditResult Remove(string id)
         {
             var console = Find(id) ?? throw new InvalidOperationException(id);
+            Changing?.Invoke(new ConsoleChange(ConsoleChangeKind.Removed, console, null));
             _consoles.Remove(console);
             Removals++;
             Changed?.Invoke(new ConsoleChange(ConsoleChangeKind.Removed, console, null));

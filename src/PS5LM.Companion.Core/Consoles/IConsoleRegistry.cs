@@ -49,6 +49,12 @@ public interface IConsoleRegistry
 {
     IReadOnlyList<ConsoleRuntime> All { get; }
 
+    /// <summary>
+    /// Raised before a console is added, removed or replaced, while that change is still private.
+    /// A subscriber retires transports here and must not call back into the registry. Not raised for a rejected edit.
+    /// </summary>
+    event Action<ConsoleChange>? Changing;
+
     /// <summary>Raised after a console is added, removed or replaced. Not raised for a rejected edit.</summary>
     event Action<ConsoleChange>? Changed;
 

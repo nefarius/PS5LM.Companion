@@ -420,6 +420,8 @@ public sealed class DownloadsPageTests
     {
         public IReadOnlyList<ConsoleRuntime> All { get; } = [console];
 
+        public event Action<ConsoleChange>? Changing { add { } remove { } }
+
         public event Action<ConsoleChange>? Changed { add { } remove { } }
 
         public ConsoleRuntime? Find(string? id) =>

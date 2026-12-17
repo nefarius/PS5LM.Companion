@@ -217,6 +217,8 @@ public sealed class ConsoleDnsCacheTests
         Assert.Equal(1, cache.RetainedHosts);
         cache.Invalidate("keep.lan");
         Assert.Equal(0, cache.RetainedHosts);
+        Assert.Equal(0, cache.HandlerGeneration);
+        cache.RetireSockets();
         Assert.Equal(1, cache.HandlerGeneration);
     }
 
@@ -253,7 +255,11 @@ public sealed class ConsoleDnsCacheTests
         var workers = new List<Task>();
         var serving = Task.Run(() => AcceptAsync(listener, () => Interlocked.Increment(ref accepted), stop.Token, workers));
         var cache = new ConsoleDnsCache(TimeProvider.System, TimeSpan.FromMinutes(5), (_, _, _) => Task.FromResult<IPAddress[]>([IPAddress.Loopback]));
-        using var handler = cache.CreatePooledHandler(sockets => sockets.PooledConnectionLifetime = TimeSpan.FromMinutes(2));
+        using var handler = cache.CreatePooledHandler(sockets =>
+        {
+            sockets.UseProxy = false;
+            sockets.PooledConnectionLifetime = TimeSpan.FromMinutes(2);
+        });
         using var client = new HttpClient(handler, disposeHandler: false) { BaseAddress = new Uri($"http://ps5.lan:{port}/"), Timeout = TimeSpan.FromSeconds(2) };
 
         try
@@ -262,7 +268,7 @@ public sealed class ConsoleDnsCacheTests
             Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("metrics")).StatusCode);
             Assert.Equal(1, Volatile.Read(ref accepted));
 
-            cache.Invalidate("ps5.lan");
+            cache.RetireSockets();
             Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("metrics")).StatusCode);
             Assert.Equal(2, Volatile.Read(ref accepted));
         }

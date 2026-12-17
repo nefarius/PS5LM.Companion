@@ -125,6 +125,25 @@ public sealed class ConsoleDnsSharingTests
     }
 
     [Fact]
+    public async Task An_edit_retires_sockets_before_the_console_is_visible()
+    {
+        using var cache = Cache((_, _) => [IPAddress.Loopback]);
+        var registry = new ConsoleRegistry(new ConsolesOptions(), new FakeConnectorFactory(), TimeProvider.System);
+        var invalidator = new ConsoleDnsInvalidator(registry, cache);
+        registry.Changing += _ =>
+        {
+            Assert.Null(registry.Find("ps5"));
+            Assert.Equal(1, cache.HandlerGeneration);
+        };
+
+        var added = registry.Add("ps5", new PS5Options { Host = "ps5.lan" });
+
+        Assert.Equal(ConsoleEditStatus.Ok, added.Status);
+        Assert.NotNull(registry.Find("ps5"));
+        await invalidator.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
     public async Task Testing_a_connection_drops_the_cached_console_hosts()
     {
         var calls = new List<string>();
@@ -144,6 +163,7 @@ public sealed class ConsoleDnsSharingTests
             CancellationToken.None);
 
         Assert.Equal(6, report.Checks.Count);
+        Assert.Equal(0, cache.HandlerGeneration);
         Assert.Empty(calls);
         Assert.Single(await cache.ResolveAsync("ps5.lan", CancellationToken.None));
         Assert.Single(await cache.ResolveAsync("mgr.lan", CancellationToken.None));

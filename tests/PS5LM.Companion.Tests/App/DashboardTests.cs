@@ -921,6 +921,8 @@ public sealed class DashboardTests
     {
         public IReadOnlyList<ConsoleRuntime> All { get; } = consoles;
 
+        public event Action<ConsoleChange>? Changing { add { } remove { } }
+
         public event Action<ConsoleChange>? Changed { add { } remove { } }
 
         public ConsoleRuntime? Find(string? id) =>
@@ -936,6 +938,8 @@ public sealed class DashboardTests
     private sealed class EmptyRegistry : IConsoleRegistry
     {
         public IReadOnlyList<ConsoleRuntime> All { get; } = [];
+
+        public event Action<ConsoleChange>? Changing { add { } remove { } }
 
         public event Action<ConsoleChange>? Changed { add { } remove { } }
 

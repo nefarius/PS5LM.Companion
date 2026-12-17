@@ -154,6 +154,10 @@ public sealed class ConsoleConnectionProbeTests
                 {
                     handler.UseProxy = false;
                 }
+                else if (builder.PrimaryHandler is RetiringHandler retiring)
+                {
+                    retiring.UseDirectConnection();
+                }
             });
         });
     }

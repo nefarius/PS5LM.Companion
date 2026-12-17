@@ -16,24 +16,24 @@ internal sealed class ConsoleDnsInvalidator : IHostedService
     {
         _registry = registry;
         _cache = cache;
-        _registry.Changed += OnChanged;
+        _registry.Changing += OnChanging;
     }
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
         // The constructor already subscribed, so a test that never starts the host still sees edits. Start is idempotent.
-        _registry.Changed -= OnChanged;
-        _registry.Changed += OnChanged;
+        _registry.Changing -= OnChanging;
+        _registry.Changing += OnChanging;
         return Task.CompletedTask;
     }
 
     public Task StopAsync(CancellationToken cancellationToken)
     {
-        _registry.Changed -= OnChanged;
+        _registry.Changing -= OnChanging;
         return Task.CompletedTask;
     }
 
-    private void OnChanged(ConsoleChange change)
+    private void OnChanging(ConsoleChange change)
     {
         if (change.Previous is { } previous)
         {
@@ -44,5 +44,8 @@ internal sealed class ConsoleDnsInvalidator : IHostedService
         {
             _cache.Invalidate(current.Options);
         }
+
+        // Before the registry publishes the replacement, so a command cannot take a socket from the previous address.
+        _cache.RetireSockets();
     }
 }

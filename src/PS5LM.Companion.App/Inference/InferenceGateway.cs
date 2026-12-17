@@ -18,6 +18,7 @@ public sealed class InferenceUpstream : IDisposable
     {
         Invoker = new HttpMessageInvoker(dns.CreatePooledHandler(handler =>
         {
+            handler.UseProxy = false;
             handler.AllowAutoRedirect = false;
             handler.AutomaticDecompression = DecompressionMethods.None;
             handler.UseCookies = false;

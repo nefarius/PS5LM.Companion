@@ -13,6 +13,7 @@ internal sealed class RetiringHandler : HttpMessageHandler
     private readonly Action<SocketsHttpHandler> _configure;
     private readonly object _gate = new();
     private State _current;
+    private bool _direct;
 
     public RetiringHandler(ConsoleDnsCache dns, Action<SocketsHttpHandler> configure)
     {
@@ -66,10 +67,32 @@ internal sealed class RetiringHandler : HttpMessageHandler
         }
     }
 
+    /// <summary>Tests call this before the first request so a machine proxy cannot sit in front of the loopback listener.</summary>
+    internal void UseDirectConnection()
+    {
+        lock (_gate)
+        {
+            if (_direct)
+            {
+                return;
+            }
+
+            _direct = true;
+            var previous = _current;
+            _current = Open(_current.Generation);
+            previous.Retire();
+        }
+    }
+
     private State Open(int generation)
     {
-        var sockets = new SocketsHttpHandler { UseProxy = false };
+        var sockets = new SocketsHttpHandler();
         _configure(sockets);
+        if (_direct)
+        {
+            sockets.UseProxy = false;
+        }
+
         sockets.ConnectCallback = _dns.ConnectAsync;
         return new State(new HttpMessageInvoker(sockets), generation);
     }

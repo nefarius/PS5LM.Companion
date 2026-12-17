@@ -113,10 +113,15 @@ public sealed class ConsoleDnsCache : IDisposable
                 Volatile.Write(ref entry.Current, null);
             }
 
-            Interlocked.Increment(ref _handlerGeneration);
             SweepUnlocked();
         }
     }
+
+    /// <summary>
+    /// Drops pooled HTTP sockets. An edit or removal does this before the new runtime can be observed. A connection
+    /// test does not: it only drops the cached answer, so inference keeps the sockets that match the last status.
+    /// </summary>
+    public void RetireSockets() => Interlocked.Increment(ref _handlerGeneration);
 
     /// <summary>Drops the console host and a Payload Manager host when that URL names a different machine.</summary>
     public void Invalidate(PS5Options options)
@@ -172,7 +177,6 @@ public sealed class ConsoleDnsCache : IDisposable
     /// </summary>
     public SocketsHttpHandler CreateHandler(TimeSpan pooledConnectionLifetime) => new()
     {
-        UseProxy = false,
         ConnectCallback = ConnectAsync,
         PooledConnectionLifetime = pooledConnectionLifetime,
     };
