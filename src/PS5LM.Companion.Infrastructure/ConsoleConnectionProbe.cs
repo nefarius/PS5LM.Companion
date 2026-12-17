@@ -16,11 +16,15 @@ public sealed class ConsoleConnectionProbe(IConsoleConnectorFactory factory, Con
     public async Task<ConsoleProbeReport> TestAsync(PS5Options options, CancellationToken cancellationToken)
     {
         // A saved host can still be the address from a minute ago. The test is how the user checks the name.
+        // Drop the cached answer and use handlers that open a new socket, so a keep-alive connection from the
+        // status poll cannot answer for the previous address.
         dns.Invalidate(options);
         ConsoleConnectors connectors;
         try
         {
-            connectors = factory.Create(ProbeId, options);
+            connectors = factory is ConsoleConnectorFactory real
+                ? real.CreateFresh(ProbeId, options)
+                : factory.Create(ProbeId, options);
         }
         catch (Exception ex) when (ex is UriFormatException or InvalidOperationException or ArgumentOutOfRangeException)
         {

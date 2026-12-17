@@ -78,7 +78,9 @@ public sealed class ConsoleDnsSharingTests
             Assert.Equal(AddressFamily.InterNetwork, family);
             return [IPAddress.Loopback];
         });
-        using var client = new HttpClient(cache.CreateHandler())
+        var handler = cache.CreateHandler();
+        handler.UseProxy = false;
+        using var client = new HttpClient(handler)
         {
             BaseAddress = new Uri($"http://ps5.lan:{port}/"),
             Timeout = TimeSpan.FromSeconds(2),

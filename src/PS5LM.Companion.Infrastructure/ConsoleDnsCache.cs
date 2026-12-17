@@ -125,10 +125,16 @@ public sealed class ConsoleDnsCache : IDisposable
     }
 
     /// <summary>A pooled handler that connects through this cache. The caller owns the handler.</summary>
-    public SocketsHttpHandler CreateHandler() => new()
+    public SocketsHttpHandler CreateHandler() => CreateHandler(TimeSpan.FromMinutes(2));
+
+    /// <summary>
+    /// A handler that connects through this cache. A <paramref name="pooledConnectionLifetime"/> of
+    /// <see cref="TimeSpan.Zero"/> opens a new socket for every request. The caller owns the handler.
+    /// </summary>
+    public SocketsHttpHandler CreateHandler(TimeSpan pooledConnectionLifetime) => new()
     {
         ConnectCallback = ConnectAsync,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        PooledConnectionLifetime = pooledConnectionLifetime,
     };
 
     public void Dispose()

@@ -1,3 +1,10 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
 using PS5LM.Companion.Core.Abstractions;
 using PS5LM.Companion.Core.Consoles;
 using PS5LM.Companion.Core.Discovery;
@@ -66,6 +73,106 @@ public sealed class ConsoleConnectionProbeTests
         var check = Assert.Single(report.Checks);
         Assert.Equal("Settings", check.Name);
         Assert.Equal(ProbeOutcome.Fail, check.Outcome);
+    }
+
+    [Fact]
+    public async Task A_connection_test_opens_a_new_socket_after_the_status_pool_is_warm()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var stop = new CancellationTokenSource();
+        var accepted = 0;
+        var serving = Task.Run(() => AcceptAsync(listener, () => Interlocked.Increment(ref accepted), stop.Token));
+        var cache = new ConsoleDnsCache(TimeProvider.System, TimeSpan.FromMinutes(5), (_, _, _) => Task.FromResult<IPAddress[]>([IPAddress.Loopback]));
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Companion:DataDirectory"] = Path.Combine(Path.GetTempPath(), "ps5lm-tests", Guid.NewGuid().ToString("N")),
+            })
+            .Build();
+        var services = new ServiceCollection()
+            .AddLogging()
+            .AddSingleton<IConfiguration>(configuration)
+            .AddPS5Connectivity(configuration);
+        services.AddSingleton(cache);
+        await using var provider = services.BuildServiceProvider(validateScopes: true);
+
+        var pooled = provider.GetRequiredService<IHttpClientFactory>().CreateClient(ConsoleConnectorFactory.LlamaClient);
+        pooled.BaseAddress = new Uri($"http://ps5.lan:{port}/");
+        pooled.Timeout = TimeSpan.FromSeconds(2);
+        Assert.Equal(HttpStatusCode.OK, (await pooled.GetAsync("metrics")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await pooled.GetAsync("metrics")).StatusCode);
+        Assert.Equal(1, Volatile.Read(ref accepted));
+
+        await provider.GetRequiredService<IConsoleProbe>().TestAsync(
+            new PS5Options
+            {
+                Host = "ps5.lan",
+                LlamaPort = port,
+                FtpPort = 1,
+                ExporterPort = 1,
+                ElfldrPort = 1,
+                VoidShellPort = 1,
+                PayloadManagerUrl = "http://ps5.lan:1/",
+            },
+            CancellationToken.None);
+
+        Assert.True(Volatile.Read(ref accepted) > 1);
+        await stop.CancelAsync();
+        listener.Stop();
+        await serving;
+    }
+
+    private static async Task AcceptAsync(TcpListener listener, Action accepted, CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                var client = await listener.AcceptTcpClientAsync(cancellationToken);
+                accepted();
+                _ = Task.Run(() => ServeAsync(client, cancellationToken), CancellationToken.None);
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException)
+        {
+            // The listener was stopped.
+        }
+    }
+
+    private static async Task ServeAsync(TcpClient client, CancellationToken cancellationToken)
+    {
+        using var _ = client;
+        var stream = client.GetStream();
+        var buffer = new byte[2048];
+        var pending = new List<byte>();
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                var read = await stream.ReadAsync(buffer, cancellationToken);
+                if (read == 0)
+                {
+                    return;
+                }
+
+                pending.AddRange(buffer.AsSpan(0, read).ToArray());
+                var text = Encoding.ASCII.GetString(pending.ToArray());
+                var end = text.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+                if (end < 0)
+                {
+                    continue;
+                }
+
+                await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n"u8.ToArray(), cancellationToken);
+                pending = [.. Encoding.ASCII.GetBytes(text[(end + 4)..])];
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException)
+        {
+            // The client or the test closed the socket.
+        }
     }
 
     private sealed class ThrowingConnectorFactory : IConsoleConnectorFactory

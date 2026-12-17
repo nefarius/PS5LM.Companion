@@ -14,8 +14,8 @@ using Refit;
 namespace PS5LM.Companion.Infrastructure;
 
 /// <summary>
-/// Builds the FTP, HTTP and TCP clients for one console. The pooled <see cref="HttpClient"/> pipelines (with their
-/// timeouts) are shared, and only the base address differs per console.
+/// Builds the FTP, HTTP and TCP clients for one console. Status polling shares pooled HTTP pipelines and only the
+/// base address differs per console. A connection test uses a separate pipeline that does not keep those sockets.
 /// </summary>
 public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILoggerFactory loggers, IConfiguration configuration, TimeProvider time, ConsoleDnsCache dns, IArtifactStore? sharedArtifacts = null) : IConsoleConnectorFactory
 {
@@ -29,17 +29,28 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
     public const string PayloadManagerClient = "payload-manager";
     public const string VoidShellHttpClient = "voidshell";
 
-    public ConsoleConnectors Create(string consoleId, PS5Options options)
+    /// <summary>Appended to a client name for the connection test, whose sockets are not reused.</summary>
+    public const string FreshSuffix = "-check";
+
+    public ConsoleConnectors Create(string consoleId, PS5Options options) => Create(options, freshHttp: false);
+
+    /// <summary>
+    /// Connectors for a connection test. HTTP uses handlers that do not keep the status poll's sockets, so a DNS
+    /// change is visible while ordinary polling still reuses its connections.
+    /// </summary>
+    internal ConsoleConnectors CreateFresh(string consoleId, PS5Options options) => Create(options, freshHttp: true);
+
+    private ConsoleConnectors Create(PS5Options options, bool freshHttp)
     {
-        var llama = RestService.For<ILlamaServerApi>(Client(LlamaClient, new UriBuilder(Uri.UriSchemeHttp, options.Host, options.LlamaPort).Uri));
-        var exporter = RestService.For<IPS5ExporterApi>(Client(ExporterClient, new UriBuilder(Uri.UriSchemeHttp, options.Host, options.ExporterPort).Uri));
-        var manager = new Http.PayloadManagerClient(RestService.For<IPayloadManagerApi>(Client(PayloadManagerClient, options.PayloadManagerBaseAddress())));
+        var llama = RestService.For<ILlamaServerApi>(Client(LlamaClient, new UriBuilder(Uri.UriSchemeHttp, options.Host, options.LlamaPort).Uri, freshHttp));
+        var exporter = RestService.For<IPS5ExporterApi>(Client(ExporterClient, new UriBuilder(Uri.UriSchemeHttp, options.Host, options.ExporterPort).Uri, freshHttp));
+        var manager = new Http.PayloadManagerClient(RestService.For<IPayloadManagerApi>(Client(PayloadManagerClient, options.PayloadManagerBaseAddress(), freshHttp)));
 
         var appControl = new List<IAppControlProvider>();
         VoidShellClient? voidShell = null;
         if (options.VoidShellPort > 0)
         {
-            voidShell = new VoidShellClient(Client(VoidShellHttpClient, new UriBuilder(Uri.UriSchemeHttp, options.Host, options.VoidShellPort).Uri));
+            voidShell = new VoidShellClient(Client(VoidShellHttpClient, new UriBuilder(Uri.UriSchemeHttp, options.Host, options.VoidShellPort).Uri, freshHttp));
             appControl.Add(voidShell);
         }
 
@@ -54,8 +65,8 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
             manager,
             new TcpElfldrProbe(options, dns),
             appControl,
-            Recovery(options, voidShell, manifest, artifacts),
-            UpdateCheck(options, files, voidShell, manifest, artifacts),
+            Recovery(options, voidShell, manifest, artifacts, freshHttp),
+            UpdateCheck(options, files, voidShell, manifest, artifacts, freshHttp),
             manifest);
     }
 
@@ -85,7 +96,7 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
             loggers.CreateLogger<HttpArtifactStore>());
     }
 
-    private PayloadManagerRecovery? Recovery(PS5Options options, VoidShellClient? voidShell, SetupManifest? manifest, IArtifactStore? artifacts)
+    private PayloadManagerRecovery? Recovery(PS5Options options, VoidShellClient? voidShell, SetupManifest? manifest, IArtifactStore? artifacts, bool freshHttp)
     {
         if (manifest is null || artifacts is null)
         {
@@ -93,7 +104,7 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
         }
 
         return new PayloadManagerRecovery(
-            new PayloadManagerAdminClient(Client(PayloadManagerClient, options.PayloadManagerBaseAddress()), loggers.CreateLogger<PayloadManagerAdminClient>()),
+            new PayloadManagerAdminClient(Client(PayloadManagerClient, options.PayloadManagerBaseAddress(), freshHttp), loggers.CreateLogger<PayloadManagerAdminClient>()),
             new ConsoleProbe(options.Host, httpClients.CreateClient(), dns),
             voidShell,
             new ElfldrSender(options.Host, options.ElfldrPort, dns),
@@ -101,7 +112,7 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
             manifest.PayloadManager);
     }
 
-    private SetupServices? UpdateCheck(PS5Options options, IPS5FileSystem files, VoidShellClient? voidShell, SetupManifest? manifest, IArtifactStore? artifacts)
+    private SetupServices? UpdateCheck(PS5Options options, IPS5FileSystem files, VoidShellClient? voidShell, SetupManifest? manifest, IArtifactStore? artifacts, bool freshHttp)
     {
         if (manifest is null || artifacts is null)
         {
@@ -109,7 +120,7 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
         }
 
         return new SetupServices(
-            new PayloadManagerAdminClient(Client(PayloadManagerClient, options.PayloadManagerBaseAddress()), loggers.CreateLogger<PayloadManagerAdminClient>()),
+            new PayloadManagerAdminClient(Client(PayloadManagerClient, options.PayloadManagerBaseAddress(), freshHttp), loggers.CreateLogger<PayloadManagerAdminClient>()),
             artifacts,
             files,
             new ConsoleProbe(options.Host, httpClients.CreateClient(), dns),
@@ -119,9 +130,9 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
             time);
     }
 
-    private HttpClient Client(string name, Uri baseAddress)
+    private HttpClient Client(string name, Uri baseAddress, bool freshHttp)
     {
-        var client = httpClients.CreateClient(name);
+        var client = httpClients.CreateClient(freshHttp ? name + FreshSuffix : name);
         client.BaseAddress = baseAddress;
         return client;
     }

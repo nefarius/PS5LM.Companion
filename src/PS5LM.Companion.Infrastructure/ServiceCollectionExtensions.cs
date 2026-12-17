@@ -67,6 +67,24 @@ public static class ServiceCollectionExtensions
             .AddHttpClient(ConsoleConnectorFactory.VoidShellHttpClient)
             .ConfigurePrimaryHttpMessageHandler(ConsoleHandler)
             .AddResilienceHandler("voidshell", builder => builder.AddTimeout(ProbeTimeout));
+
+        // Connection tests must not reuse a keep-alive socket from the status poll after DNS changes.
+        services
+            .AddHttpClient(ConsoleConnectorFactory.LlamaClient + ConsoleConnectorFactory.FreshSuffix)
+            .ConfigurePrimaryHttpMessageHandler(UnpooledConsoleHandler)
+            .AddResilienceHandler("llama-probe-check", builder => builder.AddTimeout(ProbeTimeout));
+        services
+            .AddHttpClient(ConsoleConnectorFactory.ExporterClient + ConsoleConnectorFactory.FreshSuffix)
+            .ConfigurePrimaryHttpMessageHandler(UnpooledConsoleHandler)
+            .AddResilienceHandler("exporter-probe-check", builder => builder.AddTimeout(ProbeTimeout));
+        services
+            .AddHttpClient(ConsoleConnectorFactory.PayloadManagerClient + ConsoleConnectorFactory.FreshSuffix)
+            .ConfigurePrimaryHttpMessageHandler(UnpooledConsoleHandler)
+            .AddResilienceHandler("payload-manager-check", builder => builder.AddTimeout(ProbeTimeout));
+        services
+            .AddHttpClient(ConsoleConnectorFactory.VoidShellHttpClient + ConsoleConnectorFactory.FreshSuffix)
+            .ConfigurePrimaryHttpMessageHandler(UnpooledConsoleHandler)
+            .AddResilienceHandler("voidshell-check", builder => builder.AddTimeout(ProbeTimeout));
         // Pinned payload and app downloads: first hash check fills setup-cache, then Recovery reuses it.
         services.AddHttpClient(ConsoleConnectorFactory.ArtifactClient, client => client.Timeout = TimeSpan.FromMinutes(30));
 
@@ -131,6 +149,9 @@ public static class ServiceCollectionExtensions
 
     private static SocketsHttpHandler ConsoleHandler(IServiceProvider services) =>
         services.GetRequiredService<ConsoleDnsCache>().CreateHandler();
+
+    private static SocketsHttpHandler UnpooledConsoleHandler(IServiceProvider services) =>
+        services.GetRequiredService<ConsoleDnsCache>().CreateHandler(TimeSpan.Zero);
 
     /// <summary>Registers the model-aware inference router. It is inert unless <c>Inference:Pools</c> is configured.</summary>
     public static IServiceCollection AddInferenceRouting(this IServiceCollection services, IConfiguration configuration)
