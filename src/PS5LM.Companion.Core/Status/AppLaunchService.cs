@@ -13,7 +13,8 @@ namespace PS5LM.Companion.Core.Status;
 public sealed class AppLaunchService(
     IReadOnlyList<IAppControlProvider> providers,
     CompanionStatusService status,
-    CompanionStatusStore store)
+    CompanionStatusStore store,
+    IPeerPin? peer = null)
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -31,52 +32,66 @@ public sealed class AppLaunchService(
 
         try
         {
-            var reachable = false;
-            foreach (var provider in providers.OrderBy(p => p.Kind))
+            // The library check and the launch POST stay on the peer this call started with. A console edit during
+            // the launch must not deliver the POST to a machine whose library was not the one just read.
+            if (peer is null)
             {
-                var snapshot = await provider.ProbeAsync(cancellationToken);
-                if (!snapshot.Available)
-                {
-                    continue;
-                }
-
-                reachable = true;
-                if (!snapshot.InstalledTitleIds.Contains(profile.TitleId, StringComparer.OrdinalIgnoreCase))
-                {
-                    if (provider.Kind == AppProviderKind.VoidShell)
-                    {
-                        return new OperationResult(OperationOutcome.NotFound, $"{profile.DisplayName} ({profile.TitleId}) is not installed on the console.");
-                    }
-
-                    continue;
-                }
-
-                var result = await provider.LaunchAsync(profile.TitleId, cancellationToken);
-                if (!result.Dispatched)
-                {
-                    reachable = false;
-                    continue;
-                }
-
-                if (!result.Accepted)
-                {
-                    return new OperationResult(OperationOutcome.Unavailable, $"{ProviderLabel(provider.Kind)} could not launch {profile.DisplayName}: {result.Message}");
-                }
-
-                store.Publish(await status.RefreshAsync(cancellationToken));
-                return new OperationResult(
-                    OperationOutcome.Accepted,
-                    $"{ProviderLabel(provider.Kind)} accepted the launch of {profile.DisplayName} ({profile.TitleId}). {result.Message}".TrimEnd());
+                return await LaunchCoreAsync(profile, cancellationToken);
             }
 
-            return reachable
-                ? new OperationResult(OperationOutcome.NotFound, $"{profile.DisplayName} ({profile.TitleId}) is not installed on the console.")
-                : new OperationResult(OperationOutcome.Unavailable, "The fixed VoidShell fork is not reachable.");
+            OperationResult? pinned = null;
+            await peer.RunAsync(async token => pinned = await LaunchCoreAsync(profile, token), cancellationToken);
+            return pinned ?? new OperationResult(OperationOutcome.Unavailable, "The fixed VoidShell fork is not reachable.");
         }
         finally
         {
             _gate.Release();
         }
+    }
+
+    private async Task<OperationResult> LaunchCoreAsync(VariantProfile profile, CancellationToken cancellationToken)
+    {
+        var reachable = false;
+        foreach (var provider in providers.OrderBy(p => p.Kind))
+        {
+            var snapshot = await provider.ProbeAsync(cancellationToken);
+            if (!snapshot.Available)
+            {
+                continue;
+            }
+
+            reachable = true;
+            if (!snapshot.InstalledTitleIds.Contains(profile.TitleId, StringComparer.OrdinalIgnoreCase))
+            {
+                if (provider.Kind == AppProviderKind.VoidShell)
+                {
+                    return new OperationResult(OperationOutcome.NotFound, $"{profile.DisplayName} ({profile.TitleId}) is not installed on the console.");
+                }
+
+                continue;
+            }
+
+            var result = await provider.LaunchAsync(profile.TitleId, cancellationToken);
+            if (!result.Dispatched)
+            {
+                reachable = false;
+                continue;
+            }
+
+            if (!result.Accepted)
+            {
+                return new OperationResult(OperationOutcome.Unavailable, $"{ProviderLabel(provider.Kind)} could not launch {profile.DisplayName}: {result.Message}");
+            }
+
+            store.Publish(await status.RefreshAsync(cancellationToken));
+            return new OperationResult(
+                OperationOutcome.Accepted,
+                $"{ProviderLabel(provider.Kind)} accepted the launch of {profile.DisplayName} ({profile.TitleId}). {result.Message}".TrimEnd());
+        }
+
+        return reachable
+            ? new OperationResult(OperationOutcome.NotFound, $"{profile.DisplayName} ({profile.TitleId}) is not installed on the console.")
+            : new OperationResult(OperationOutcome.Unavailable, "The fixed VoidShell fork is not reachable.");
     }
 
     private static string ProviderLabel(AppProviderKind kind) => kind.ToString();

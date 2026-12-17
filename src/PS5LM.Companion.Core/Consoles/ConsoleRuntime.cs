@@ -53,7 +53,7 @@ public sealed class ConsoleRuntime : IDisposable
             connectors.UpdateCheck);
         ManagerRestart = new PayloadManagerRestartService(options, connectors.Recovery, connectors.Elfldr, Status, Store, time);
         Closer = new AppCloseService(connectors.FileSystem, Status, Store, LoadTracker, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(1), CommandGate, time);
-        Apps = new AppLaunchService(connectors.AppControl ?? [], Status, Store);
+        Apps = new AppLaunchService(connectors.AppControl ?? [], Status, Store, connectors.Peer);
     }
 
     /// <summary>Shared by model control and the close service, which write the same command files.</summary>

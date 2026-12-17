@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Threading;
 
 using PS5LM.Companion.Core.Discovery;
 
@@ -17,7 +18,13 @@ public sealed class ConsoleDnsCache : IDisposable
     private readonly TimeProvider _clock;
     private readonly Func<string, AddressFamily, CancellationToken, Task<IPAddress[]>> _lookup;
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> _hostGeneration = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<int, int> _pinnedGenerations = new();
+    private readonly object _generations = new();
     private int _handlerGeneration;
+    private int _floor;
+    private static readonly AsyncLocal<HostPin?> Held = new();
+    private static readonly HttpRequestOptionsKey<HostPin> PinKey = new("PS5LM.HostPin");
 
     public ConsoleDnsCache(TimeProvider clock, TimeSpan lifetime, Func<string, AddressFamily, CancellationToken, Task<IPAddress[]>>? lookup = null)
     {
@@ -29,8 +36,41 @@ public sealed class ConsoleDnsCache : IDisposable
 
     public TimeSpan Lifetime { get; }
 
-    /// <summary>Bumps when a name is dropped, so pooled HTTP handlers open a new socket instead of keeping the old address.</summary>
+    /// <summary>Bumps when sockets are retired. One console's edit does not change another console's generation.</summary>
     internal int HandlerGeneration => Volatile.Read(ref _handlerGeneration);
+
+    /// <summary>The socket generation for one host. A host that was not retired stays on the original pool.</summary>
+    internal int GenerationFor(string host)
+    {
+        lock (_generations)
+        {
+            return !string.IsNullOrWhiteSpace(host) && _hostGeneration.TryGetValue(host, out var generation)
+                ? generation
+                : _floor;
+        }
+    }
+
+    /// <summary>Whether a pool generation still has a host or a launch that is using it.</summary>
+    internal bool GenerationLive(int generation)
+    {
+        lock (_generations)
+        {
+            if (generation == _floor || _pinnedGenerations.ContainsKey(generation))
+            {
+                return true;
+            }
+
+            foreach (var value in _hostGeneration.Values)
+            {
+                if (value == generation)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
 
     /// <summary>Runs after a caller has an entry and before it takes that entry's gate. Tests use it to sweep in that gap.</summary>
     internal Action? BeforeWaiting { get; set; }
@@ -118,10 +158,115 @@ public sealed class ConsoleDnsCache : IDisposable
     }
 
     /// <summary>
-    /// Drops pooled HTTP sockets. An edit or removal does this before the new runtime can be observed. A connection
-    /// test does not: it only drops the cached answer, so inference keeps the sockets that match the last status.
+    /// Drops pooled HTTP sockets for every host. Tests use this. An edit uses <see cref="RetireSockets(IEnumerable{string})"/>
+    /// so another console keeps the connections that match its last status.
     /// </summary>
-    public void RetireSockets() => Interlocked.Increment(ref _handlerGeneration);
+    public void RetireSockets()
+    {
+        lock (_generations)
+        {
+            _floor = ++_handlerGeneration;
+            _hostGeneration.Clear();
+        }
+    }
+
+    /// <summary>Drops pooled HTTP sockets for these hosts only. Other hosts keep theirs.</summary>
+    public void RetireSockets(IEnumerable<string> hosts)
+    {
+        ArgumentNullException.ThrowIfNull(hosts);
+        var names = hosts.Where(static host => !string.IsNullOrWhiteSpace(host)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (names.Length == 0)
+        {
+            return;
+        }
+
+        lock (_generations)
+        {
+            var generation = ++_handlerGeneration;
+            foreach (var name in names)
+            {
+                _hostGeneration[name] = generation;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Drops the cached answers and the HTTP sockets of the consoles being edited or removed. Called before the
+    /// registry publishes the replacement, and only for those consoles' hosts.
+    /// </summary>
+    public void DropDestinations(PS5Options? previous, PS5Options? current)
+    {
+        var hosts = new List<string>();
+        Collect(previous);
+        Collect(current);
+        RetireSockets(hosts);
+        return;
+
+        void Collect(PS5Options? options)
+        {
+            if (options is null)
+            {
+                return;
+            }
+
+            Invalidate(options);
+            hosts.AddRange(Names(options));
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="action"/> with HTTP connections for <paramref name="host"/> held on the address and socket
+    /// generation observed now. The pin is set here, around the action, because a value stored inside a called method
+    /// does not flow back to its caller.
+    /// </summary>
+    public async Task RunWithHostAsync(string host, Func<Task> action, CancellationToken token)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(host);
+        ArgumentNullException.ThrowIfNull(action);
+        var addresses = await ResolveAsync(host, token);
+        var pin = new HostPin(host, GenerationFor(host), addresses);
+        lock (_generations)
+        {
+            _pinnedGenerations[pin.Generation] = _pinnedGenerations.GetValueOrDefault(pin.Generation) + 1;
+        }
+
+        var previous = Held.Value;
+        Held.Value = pin;
+        try
+        {
+            await action();
+        }
+        finally
+        {
+            if (ReferenceEquals(Held.Value, pin))
+            {
+                Held.Value = previous;
+            }
+
+            ReleasePin(pin.Generation);
+        }
+    }
+
+    internal int HeldGeneration(string host)
+    {
+        var pin = Held.Value;
+        return pin is not null && string.Equals(pin.Host, host, StringComparison.OrdinalIgnoreCase)
+            ? pin.Generation
+            : GenerationFor(host);
+    }
+
+    /// <summary>
+    /// Copies the caller's host pin onto the request. The connect callback reads it from the request, because that
+    /// callback does not see the caller's async-local value.
+    /// </summary>
+    internal void Stamp(HttpRequestMessage request)
+    {
+        var host = request.RequestUri?.IdnHost;
+        if (Held.Value is { } pin && host is not null && string.Equals(pin.Host, host, StringComparison.OrdinalIgnoreCase))
+        {
+            request.Options.Set(PinKey, pin);
+        }
+    }
 
     /// <summary>Drops the console host and a Payload Manager host when that URL names a different machine.</summary>
     public void Invalidate(PS5Options options)
@@ -141,11 +286,24 @@ public sealed class ConsoleDnsCache : IDisposable
     public async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken token)
     {
         var endpoint = context.DnsEndPoint;
-        var addresses = await ResolveAsync(endpoint.Host, token);
+        HostPin? pin = null;
+        if (context.InitialRequestMessage?.Options.TryGetValue(PinKey, out var stamped) == true)
+        {
+            pin = stamped;
+        }
+
+        pin ??= Held.Value;
+        var pinned = pin is not null && string.Equals(pin.Host, endpoint.Host, StringComparison.OrdinalIgnoreCase);
+        var addresses = pinned ? pin!.Addresses : await ResolveAsync(endpoint.Host, token);
         var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
         try
         {
             await socket.ConnectAsync(addresses, endpoint.Port, token);
+            if (pinned && socket.RemoteEndPoint is IPEndPoint remote)
+            {
+                pin!.Choose(remote.Address);
+            }
+
             return new NetworkStream(socket, ownsSocket: true);
         }
         catch
@@ -296,8 +454,72 @@ public sealed class ConsoleDnsCache : IDisposable
     private static bool IsMissingAddress(SocketException exception) =>
         exception.SocketErrorCode is SocketError.HostNotFound or SocketError.NoData or SocketError.AddressFamilyNotSupported;
 
+    private static IEnumerable<string> Names(PS5Options options)
+    {
+        if (!string.IsNullOrWhiteSpace(options.Host))
+        {
+            yield return options.Host.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(options.PayloadManagerUrl)
+            && Uri.TryCreate(options.PayloadManagerUrl.Trim(), UriKind.Absolute, out var uri)
+            && !string.IsNullOrEmpty(uri.IdnHost))
+        {
+            yield return uri.IdnHost;
+        }
+    }
+
+    private void ReleasePin(int generation)
+    {
+        lock (_generations)
+        {
+            if (!_pinnedGenerations.TryGetValue(generation, out var count))
+            {
+                return;
+            }
+
+            if (count == 1)
+            {
+                _pinnedGenerations.Remove(generation);
+            }
+            else
+            {
+                _pinnedGenerations[generation] = count - 1;
+            }
+        }
+    }
+
     private static Task<IPAddress[]> SystemLookup(string host, AddressFamily family, CancellationToken token) =>
         Dns.GetHostAddressesAsync(host, family, token);
+
+    private sealed class HostPin(string host, int generation, IPAddress[] addresses)
+    {
+        private readonly object _gate = new();
+        private IPAddress[] _addresses = addresses;
+
+        public string Host { get; } = host;
+
+        public int Generation { get; } = generation;
+
+        public IPAddress[] Addresses
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _addresses;
+                }
+            }
+        }
+
+        public void Choose(IPAddress address)
+        {
+            lock (_gate)
+            {
+                _addresses = [address];
+            }
+        }
+    }
 
     private sealed class Entry
     {

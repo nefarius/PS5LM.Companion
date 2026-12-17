@@ -453,6 +453,13 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
                     try
                     {
                         await client.Connect(connectTimeout.Token);
+                        if (_heldTargets is not null)
+                        {
+                            // The command stays on the peer that accepted this session. A later failure must not
+                            // continue on a different address from the list captured when the hold began.
+                            _heldTargets = [targets[index]];
+                        }
+
                         break;
                     }
                     catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -520,6 +527,8 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
     /// from asking DNS, and a later address is tried when the first one refuses the connection.
     /// </summary>
     private volatile string[]? _heldTargets;
+
+    internal IReadOnlyList<string>? PinnedTargets => _heldTargets;
 
     public async ValueTask<IAsyncDisposable> HoldAddressAsync(CancellationToken cancellationToken)
     {

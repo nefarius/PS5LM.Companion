@@ -33,6 +33,8 @@ public sealed class ModelControlServiceTests
 
         Assert.Equal(OperationOutcome.Accepted, result.Outcome);
         Assert.Equal("/data/PS5LM/models/a.gguf\n", fs.Text("/data/PS5LM/load"));
+        Assert.Equal(1, fs.AddressHolds);
+        Assert.Equal(1, fs.WritesDuringHold);
         Assert.True(_tracker.IsLoading(TimeSpan.FromMinutes(1)));
         Assert.Equal("/data/PS5LM/models/a.gguf", _tracker.RequestedModel);
     }

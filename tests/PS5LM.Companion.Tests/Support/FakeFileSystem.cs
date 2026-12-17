@@ -18,6 +18,16 @@ internal sealed class FakeFileSystem : IPS5FileSystem
     /// <summary>Leaves the file in place, as a console that accepted DELE but still lists it.</summary>
     public bool IgnoreDeletes { get; set; }
 
+    /// <summary>Makes a delete fail before the file is removed.</summary>
+    public bool FailDeletes { get; set; }
+
+    /// <summary>How many commands pinned the console address, and how many writes ran while a pin was held.</summary>
+    public int AddressHolds { get; private set; }
+
+    public int WritesDuringHold { get; private set; }
+
+    private int _holds;
+
     /// <summary>Makes uploads fail midway, after reporting some progress.</summary>
     public bool FailUploads { get; set; }
 
@@ -149,6 +159,11 @@ internal sealed class FakeFileSystem : IPS5FileSystem
         {
             AddFile(path, content);
             Writes.Add(path);
+            if (_holds > 0)
+            {
+                WritesDuringHold++;
+            }
+
             return true;
         });
 
@@ -274,9 +289,30 @@ internal sealed class FakeFileSystem : IPS5FileSystem
             return true;
         });
 
+    public ValueTask<IAsyncDisposable> HoldAddressAsync(CancellationToken cancellationToken)
+    {
+        AddressHolds++;
+        _holds++;
+        return ValueTask.FromResult<IAsyncDisposable>(new Hold(this));
+    }
+
+    private sealed class Hold(FakeFileSystem files) : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync()
+        {
+            files._holds--;
+            return ValueTask.CompletedTask;
+        }
+    }
+
     public Task DeleteAsync(string path, CancellationToken cancellationToken) =>
         Run(() =>
         {
+            if (FailDeletes)
+            {
+                throw new ConsoleUnreachableException("Delete failed.");
+            }
+
             Operations.Add(("Delete", path));
             return IgnoreDeletes || _files.Remove(path);
         });

@@ -12,10 +12,17 @@ internal sealed class FakeAppProvider(AppProviderKind kind) : IAppControlProvide
 
     public List<string> Launched { get; } = [];
 
-    public Task<AppProviderSnapshot> ProbeAsync(CancellationToken cancellationToken) => Task.FromResult(Snapshot);
+    public Action? OnUse { get; set; }
+
+    public Task<AppProviderSnapshot> ProbeAsync(CancellationToken cancellationToken)
+    {
+        OnUse?.Invoke();
+        return Task.FromResult(Snapshot);
+    }
 
     public Task<AppLaunchResult> LaunchAsync(string titleId, CancellationToken cancellationToken)
     {
+        OnUse?.Invoke();
         Launched.Add(titleId);
         return Task.FromResult(Result);
     }

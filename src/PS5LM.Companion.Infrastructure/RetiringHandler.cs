@@ -3,16 +3,15 @@ using System.Net.Http;
 namespace PS5LM.Companion.Infrastructure;
 
 /// <summary>
-/// Pooled HTTP connections for console hosts. When <see cref="ConsoleDnsCache"/> drops a name, the next request
-/// opens a new socket instead of reusing one that still points at the previous address. A request already on the
-/// old socket is left to finish.
+/// Pooled HTTP connections for console hosts. Retiring one host opens a new socket for that host only. A request
+/// already on the old socket is left to finish, and a launch that pinned the host stays on the pool it started with.
 /// </summary>
 internal sealed class RetiringHandler : HttpMessageHandler
 {
     private readonly ConsoleDnsCache _dns;
     private readonly Action<SocketsHttpHandler> _configure;
     private readonly object _gate = new();
-    private State _current;
+    private readonly Dictionary<int, State> _pools = [];
     private bool _direct;
 
     public RetiringHandler(ConsoleDnsCache dns, Action<SocketsHttpHandler> configure)
@@ -21,12 +20,12 @@ internal sealed class RetiringHandler : HttpMessageHandler
         ArgumentNullException.ThrowIfNull(configure);
         _dns = dns;
         _configure = configure;
-        _current = Open(dns.HandlerGeneration);
     }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        var state = Borrow();
+        _dns.Stamp(request);
+        var state = Borrow(request.RequestUri?.IdnHost ?? string.Empty);
         try
         {
             return await state.Invoker.SendAsync(request, cancellationToken);
@@ -46,24 +45,46 @@ internal sealed class RetiringHandler : HttpMessageHandler
 
         lock (_gate)
         {
-            _current.Retire();
+            foreach (var state in _pools.Values)
+            {
+                state.Retire();
+            }
+
+            _pools.Clear();
         }
     }
 
-    private State Borrow()
+    private State Borrow(string host)
     {
         lock (_gate)
         {
-            var generation = _dns.HandlerGeneration;
-            if (_current.Generation != generation)
+            var generation = _dns.HeldGeneration(host);
+            if (!_pools.TryGetValue(generation, out var state))
             {
-                var previous = _current;
-                _current = Open(generation);
-                previous.Retire();
+                state = Open(generation);
+                _pools[generation] = state;
             }
 
-            _current.Borrow();
-            return _current;
+            List<int>? drop = null;
+            foreach (var pair in _pools)
+            {
+                if (pair.Key != generation && !_dns.GenerationLive(pair.Key))
+                {
+                    (drop ??= []).Add(pair.Key);
+                }
+            }
+
+            if (drop is not null)
+            {
+                foreach (var key in drop)
+                {
+                    _pools[key].Retire();
+                    _pools.Remove(key);
+                }
+            }
+
+            state.Borrow();
+            return state;
         }
     }
 
@@ -78,9 +99,12 @@ internal sealed class RetiringHandler : HttpMessageHandler
             }
 
             _direct = true;
-            var previous = _current;
-            _current = Open(_current.Generation);
-            previous.Retire();
+            foreach (var state in _pools.Values)
+            {
+                state.Retire();
+            }
+
+            _pools.Clear();
         }
     }
 

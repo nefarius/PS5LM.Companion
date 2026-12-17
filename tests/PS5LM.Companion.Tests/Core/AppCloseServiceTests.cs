@@ -48,6 +48,19 @@ public sealed class AppCloseServiceTests
     }
 
     [Fact]
+    public async Task A_quit_file_that_cannot_be_removed_is_not_reported_as_withdrawn()
+    {
+        var (service, fs, _) = Harness();
+        fs.FailDeletes = true;
+
+        var result = await service.CloseAsync(PS5Variant.PS5LM, CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Unavailable, result.Outcome);
+        Assert.Contains(QuitFile, fs.Files.Keys);
+        Assert.DoesNotContain("withdrawn", result.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task A_request_nobody_takes_is_withdrawn()
     {
         var (service, fs, _) = Harness();

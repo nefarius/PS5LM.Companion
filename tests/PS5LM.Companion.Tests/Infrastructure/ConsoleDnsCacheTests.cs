@@ -281,6 +281,97 @@ public sealed class ConsoleDnsCacheTests
         }
     }
 
+    [Fact]
+    public async Task Retiring_one_host_leaves_another_hosts_socket_open()
+    {
+        using var first = new TcpListener(IPAddress.Loopback, 0);
+        using var second = new TcpListener(IPAddress.Loopback, 0);
+        first.Start();
+        second.Start();
+        var firstPort = ((IPEndPoint)first.LocalEndpoint).Port;
+        var secondPort = ((IPEndPoint)second.LocalEndpoint).Port;
+        using var stop = new CancellationTokenSource();
+        var acceptedFirst = 0;
+        var acceptedSecond = 0;
+        var workers = new List<Task>();
+        var servingFirst = Task.Run(() => AcceptAsync(first, () => Interlocked.Increment(ref acceptedFirst), stop.Token, workers));
+        var servingSecond = Task.Run(() => AcceptAsync(second, () => Interlocked.Increment(ref acceptedSecond), stop.Token, workers));
+        var cache = new ConsoleDnsCache(TimeProvider.System, TimeSpan.FromMinutes(5), (_, _, _) => Task.FromResult<IPAddress[]>([IPAddress.Loopback]));
+        using var handler = cache.CreatePooledHandler(sockets =>
+        {
+            sockets.UseProxy = false;
+            sockets.PooledConnectionLifetime = TimeSpan.FromMinutes(2);
+        });
+        using var ps5 = new HttpClient(handler, disposeHandler: false) { BaseAddress = new Uri($"http://ps5.lan:{firstPort}/"), Timeout = TimeSpan.FromSeconds(2) };
+        using var other = new HttpClient(handler, disposeHandler: false) { BaseAddress = new Uri($"http://other.lan:{secondPort}/"), Timeout = TimeSpan.FromSeconds(2) };
+
+        try
+        {
+            Assert.Equal(HttpStatusCode.OK, (await ps5.GetAsync("metrics")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await other.GetAsync("metrics")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await ps5.GetAsync("metrics")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await other.GetAsync("metrics")).StatusCode);
+            Assert.Equal(1, Volatile.Read(ref acceptedFirst));
+            Assert.Equal(1, Volatile.Read(ref acceptedSecond));
+
+            cache.RetireSockets(["ps5.lan"]);
+            Assert.Equal(HttpStatusCode.OK, (await other.GetAsync("metrics")).StatusCode);
+            Assert.Equal(1, Volatile.Read(ref acceptedSecond));
+            Assert.Equal(HttpStatusCode.OK, (await ps5.GetAsync("metrics")).StatusCode);
+            Assert.Equal(2, Volatile.Read(ref acceptedFirst));
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            first.Stop();
+            second.Stop();
+            await servingFirst;
+            await servingSecond;
+            await Task.WhenAll(workers);
+        }
+    }
+
+    [Fact]
+    public async Task A_held_host_stays_on_its_address_after_that_host_is_retired()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var stop = new CancellationTokenSource();
+        var accepted = 0;
+        var workers = new List<Task>();
+        var serving = Task.Run(() => AcceptAsync(listener, () => Interlocked.Increment(ref accepted), stop.Token, workers));
+        var loopback = true;
+        var cache = new ConsoleDnsCache(TimeProvider.System, TimeSpan.FromMinutes(5), (_, _, _) =>
+            Task.FromResult<IPAddress[]>([loopback ? IPAddress.Loopback : IPAddress.Parse("192.0.2.1")]));
+        using var handler = cache.CreatePooledHandler(sockets =>
+        {
+            sockets.UseProxy = false;
+            sockets.PooledConnectionLifetime = TimeSpan.FromMinutes(2);
+        });
+        using var client = new HttpClient(handler, disposeHandler: false) { BaseAddress = new Uri($"http://ps5.lan:{port}/"), Timeout = TimeSpan.FromSeconds(2) };
+
+        try
+        {
+            await cache.RunWithHostAsync("ps5.lan", async () =>
+            {
+                loopback = false;
+                cache.Invalidate("ps5.lan");
+                cache.RetireSockets(["ps5.lan"]);
+
+                Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("metrics")).StatusCode);
+                Assert.Equal(1, Volatile.Read(ref accepted));
+            }, CancellationToken.None);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            listener.Stop();
+            await serving;
+            await Task.WhenAll(workers);
+        }
+    }
+
     private static async Task AcceptAsync(TcpListener listener, Action accepted, CancellationToken cancellationToken, List<Task> workers)
     {
         try

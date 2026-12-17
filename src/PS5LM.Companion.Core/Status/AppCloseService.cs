@@ -72,6 +72,7 @@ public sealed class AppCloseService(
             await fileSystem.WriteTextAsync(path, "quit\n", cancellationToken);
 
             var taken = false;
+            var withdrawn = false;
             try
             {
                 var deadline = _time.GetUtcNow() + pickupWait;
@@ -95,13 +96,16 @@ public sealed class AppCloseService(
                 if (!taken)
                 {
                     // Also on cancellation or an FTP failure: a stale quit file would end the next launch.
-                    await WithdrawAsync(path);
+                    withdrawn = await WithdrawAsync(path);
                 }
             }
 
             if (!taken)
             {
-                return new OperationResult(OperationOutcome.Unavailable, $"{profile.DisplayName} did not take the quit request (is it running, and not busy loading?). The request was withdrawn.");
+                var message = withdrawn
+                    ? $"{profile.DisplayName} did not take the quit request (is it running, and not busy loading?). The request was withdrawn."
+                    : $"{profile.DisplayName} did not take the quit request (is it running, and not busy loading?). The quit file could not be removed and may still be on the console.";
+                return new OperationResult(OperationOutcome.Unavailable, message);
             }
 
             loadTracker.Clear();
@@ -114,16 +118,18 @@ public sealed class AppCloseService(
         }
     }
 
-    private async Task WithdrawAsync(string path)
+    private async Task<bool> WithdrawAsync(string path)
     {
-        // Independent of the caller's token, but bounded.
+        // Independent of the caller's token, but bounded. A delete that does not finish is not a withdrawal.
         using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5), _time);
         try
         {
             await fileSystem.DeleteAsync(path, cleanup.Token);
+            return true;
         }
         catch (Exception ex) when (ex is ConsoleUnreachableException or OperationCanceledException)
         {
+            return false;
         }
     }
 }

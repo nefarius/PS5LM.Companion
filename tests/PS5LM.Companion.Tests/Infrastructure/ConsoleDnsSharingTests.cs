@@ -60,6 +60,23 @@ public sealed class ConsoleDnsSharingTests
     }
 
     [Fact]
+    public async Task A_held_ftp_session_stays_on_the_peer_that_accepted_it()
+    {
+        await using var server = FtpsrvStandIn.Start();
+        using var cache = Cache((_, _) => [IPAddress.Parse("127.0.0.2"), IPAddress.Loopback]);
+        using var files = new FtpFileSystem(
+            new PS5Options { Host = "ps5.lan", FtpPort = server.Port },
+            NullLogger<FtpFileSystem>.Instance,
+            cache);
+
+        await using var hold = await files.HoldAddressAsync(CancellationToken.None);
+        Assert.NotNull(await files.TryListAsync("/", CancellationToken.None));
+
+        Assert.Equal([IPAddress.Loopback.ToString()], files.PinnedTargets);
+        Assert.NotNull(await files.TryListAsync("/", CancellationToken.None));
+    }
+
+    [Fact]
     public async Task Elfldr_probes_share_one_lookup()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -156,6 +173,8 @@ public sealed class ConsoleDnsSharingTests
         {
             Assert.Null(registry.Find("ps5"));
             Assert.Equal(1, cache.HandlerGeneration);
+            Assert.Equal(1, cache.GenerationFor("ps5.lan"));
+            Assert.Equal(0, cache.GenerationFor("other.lan"));
         };
 
         var added = registry.Add("ps5", new PS5Options { Host = "ps5.lan" });

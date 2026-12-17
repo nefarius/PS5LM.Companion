@@ -35,17 +35,8 @@ internal sealed class ConsoleDnsInvalidator : IHostedService
 
     private void OnChanging(ConsoleChange change)
     {
-        if (change.Previous is { } previous)
-        {
-            _cache.Invalidate(previous.Options);
-        }
-
-        if (change.Current is { } current)
-        {
-            _cache.Invalidate(current.Options);
-        }
-
-        // Before the registry publishes the replacement, so a command cannot take a socket from the previous address.
-        _cache.RetireSockets();
+        // Before the registry publishes the replacement, and only for the console that is changing. Another console
+        // keeps the sockets that match the status already observed for it.
+        _cache.DropDestinations(change.Previous?.Options, change.Current?.Options);
     }
 }

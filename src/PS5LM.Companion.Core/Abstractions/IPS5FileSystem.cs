@@ -63,7 +63,7 @@ public interface IPS5FileSystem
     Task DeleteAsync(string path, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Resolves the console once and keeps later connections on that address until the result is disposed.
+    /// Resolves the console once and, after the first connection succeeds, keeps later connections on that peer until the result is disposed.
     /// A connection test can drop the shared DNS answer without moving a command already in progress onto another machine.
     /// </summary>
     ValueTask<IAsyncDisposable> HoldAddressAsync(CancellationToken cancellationToken) =>

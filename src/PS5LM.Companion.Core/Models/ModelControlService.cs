@@ -74,6 +74,9 @@ public sealed class ModelControlService(
         await _commandGate.WaitAsync(cancellationToken);
         try
         {
+            // The pending check, the model check and the write are one request. A connection test must not move the
+            // write onto a different machine from the one that was checked.
+            await using var address = await fileSystem.HoldAddressAsync(cancellationToken);
             // A pending command (say an unload) may still change what is loaded, so it outranks the no-op.
             if (await CommandPendingAsync(root, cancellationToken))
             {
@@ -113,6 +116,7 @@ public sealed class ModelControlService(
         await _commandGate.WaitAsync(cancellationToken);
         try
         {
+            await using var address = await fileSystem.HoldAddressAsync(cancellationToken);
             if (await CommandPendingAsync(root, cancellationToken))
             {
                 return new OperationResult(OperationOutcome.Conflict, "A previous command has not been picked up yet.");
@@ -167,6 +171,7 @@ public sealed class ModelControlService(
         await _commandGate.WaitAsync(cancellationToken);
         try
         {
+            await using var address = await fileSystem.HoldAddressAsync(cancellationToken);
             if (await CommandPendingAsync(root, cancellationToken))
             {
                 return new OperationResult(OperationOutcome.Conflict, "A previous command has not been picked up yet.");

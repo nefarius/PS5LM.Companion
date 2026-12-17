@@ -67,7 +67,8 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
             appControl,
             Recovery(options, voidShell, manifest, artifacts, freshHttp),
             UpdateCheck(options, files, voidShell, manifest, artifacts, freshHttp),
-            manifest);
+            manifest,
+            freshHttp ? null : new HostPeerPin(dns, options.Host));
     }
 
     private SetupManifest? TryManifest()
@@ -128,6 +129,12 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
             voidShell,
             SilentSetupUi.Instance,
             time);
+    }
+
+    private sealed class HostPeerPin(ConsoleDnsCache dns, string host) : IPeerPin
+    {
+        public Task RunAsync(Func<CancellationToken, Task> action, CancellationToken cancellationToken) =>
+            dns.RunWithHostAsync(host, () => action(cancellationToken), cancellationToken);
     }
 
     private HttpClient Client(string name, Uri baseAddress, bool freshHttp)
