@@ -120,6 +120,9 @@ public sealed record CompanionStatus(
     /// <summary>The text from Payload Manager <c>/version</c>, when it parsed as a version.</summary>
     string? PayloadManagerVersion = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? LlamaPeerAddress { get; init; }
+
     public static CompanionStatus Initial { get; } = new(
         CompanionLifecycle.Disconnected,
         PS5Variant.Unknown,

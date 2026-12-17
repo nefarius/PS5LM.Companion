@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 using PS5LM.Companion.Core.Discovery;
 using PS5LM.Companion.Core.Setup;
+using PS5LM.Companion.Infrastructure;
 using PS5LM.Companion.Infrastructure.Ftp;
 using PS5LM.Companion.Infrastructure.Http;
 using PS5LM.Companion.Infrastructure.Setup;
@@ -257,16 +258,17 @@ internal static class UpdateCommand
         };
 
         using var downloads = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
-        using var managerHttp = new HttpClient { BaseAddress = baseAddress, Timeout = TimeSpan.FromMinutes(10) };
-        using var probeHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
-        using var voidShellHttp = new HttpClient { BaseAddress = new UriBuilder(Uri.UriSchemeHttp, target.Host, options.VoidShellPort).Uri, Timeout = TimeSpan.FromSeconds(5) };
-        using var files = new FtpFileSystem(new PS5Options { Host = target.Host, FtpPort = options.FtpPort }, NullLogger<FtpFileSystem>.Instance);
+        using var dns = new ConsoleDnsCache(TimeProvider.System, ConsoleDnsCache.DefaultLifetime);
+        using var managerHttp = new HttpClient(dns.CreateHandler()) { BaseAddress = baseAddress, Timeout = TimeSpan.FromMinutes(10) };
+        using var probeHttp = new HttpClient(dns.CreateHandler()) { Timeout = TimeSpan.FromSeconds(5) };
+        using var voidShellHttp = new HttpClient(dns.CreateHandler()) { BaseAddress = new UriBuilder(Uri.UriSchemeHttp, target.Host, options.VoidShellPort).Uri, Timeout = TimeSpan.FromSeconds(5) };
+        using var files = new FtpFileSystem(new PS5Options { Host = target.Host, FtpPort = options.FtpPort }, NullLogger<FtpFileSystem>.Instance, dns);
         var services = new SetupServices(
             new PayloadManagerAdminClient(managerHttp),
             new HttpArtifactStore(downloads, cache),
             files,
-            new ConsoleProbe(target.Host, probeHttp),
-            new ElfldrSender(target.Host, options.ElfldrPort),
+            new ConsoleProbe(target.Host, probeHttp, dns),
+            new ElfldrSender(target.Host, options.ElfldrPort, dns),
             new VoidShellClient(voidShellHttp),
             new ConsoleUi(),
             TimeProvider.System);

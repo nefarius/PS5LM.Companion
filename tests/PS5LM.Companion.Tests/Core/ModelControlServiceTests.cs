@@ -33,6 +33,8 @@ public sealed class ModelControlServiceTests
 
         Assert.Equal(OperationOutcome.Accepted, result.Outcome);
         Assert.Equal("/data/PS5LM/models/a.gguf\n", fs.Text("/data/PS5LM/load"));
+        Assert.Equal(1, fs.AddressHolds);
+        Assert.Equal(1, fs.WritesDuringHold);
         Assert.True(_tracker.IsLoading(TimeSpan.FromMinutes(1)));
         Assert.Equal("/data/PS5LM/models/a.gguf", _tracker.RequestedModel);
     }
@@ -323,6 +325,7 @@ public sealed class ModelControlServiceTests
     public async Task Delete_refreshes_a_stale_idle_snapshot_when_the_console_is_loading()
     {
         var fs = ConsoleFixtures.PS5LMInstalled().AddFile("/data/PS5LM/models/a.gguf", new byte[1]);
+        fs.PeerVerified = false;
         _store.Publish(CompanionStatus.Initial with { Lifecycle = CompanionLifecycle.AppAvailableNoModel });
         _llama.Result = new LlamaProbeResult(LlamaServerState.Loading, null, null);
 
@@ -331,6 +334,22 @@ public sealed class ModelControlServiceTests
         Assert.Equal(OperationOutcome.Conflict, result.Outcome);
         Assert.Equal(CompanionLifecycle.Loading, _store.Current.Lifecycle);
         Assert.True(fs.Files.ContainsKey("/data/PS5LM/models/a.gguf"));
+    }
+
+    [Theory]
+    [InlineData(LlamaServerState.Closed)]
+    [InlineData(LlamaServerState.Serving)]
+    public async Task Delete_refuses_unverified_status_even_for_an_unused_file(LlamaServerState state)
+    {
+        const string path = "/data/PS5LM/models/a.gguf";
+        var fs = ConsoleFixtures.PS5LMInstalled().AddFile(path, new byte[1]);
+        fs.PeerVerified = false;
+        _llama.Result = new LlamaProbeResult(state, null, state == LlamaServerState.Serving ? "b.gguf" : null);
+
+        var result = await Create(fs).DeleteAsync(path, CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Unavailable, result.Outcome);
+        Assert.True(fs.Has(path));
     }
 
     [Fact]

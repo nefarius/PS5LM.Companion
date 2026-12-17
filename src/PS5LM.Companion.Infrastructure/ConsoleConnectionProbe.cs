@@ -6,7 +6,7 @@ using PS5LM.Companion.Core.Domain;
 namespace PS5LM.Companion.Infrastructure;
 
 /// <summary>Runs each console check through the same connectors the companion uses, with a short timeout.</summary>
-public sealed class ConsoleConnectionProbe(IConsoleConnectorFactory factory) : IConsoleProbe
+public sealed class ConsoleConnectionProbe(IConsoleConnectorFactory factory, ConsoleDnsCache dns) : IConsoleProbe
 {
     /// <summary>Id passed to the connector factory. It is not stored and does not name a console.</summary>
     public const string ProbeId = "probe";
@@ -15,10 +15,14 @@ public sealed class ConsoleConnectionProbe(IConsoleConnectorFactory factory) : I
 
     public async Task<ConsoleProbeReport> TestAsync(PS5Options options, CancellationToken cancellationToken)
     {
+        // Fresh HTTP clients bypass the live cache. FTP and TCP share only this test's lookup.
+        using var local = dns.Isolated(CheckTimeout);
         ConsoleConnectors connectors;
         try
         {
-            connectors = factory.Create(ProbeId, options);
+            connectors = factory is ConsoleConnectorFactory real
+                ? real.CreateFresh(options, local)
+                : factory.Create(ProbeId, options);
         }
         catch (Exception ex) when (ex is UriFormatException or InvalidOperationException or ArgumentOutOfRangeException)
         {

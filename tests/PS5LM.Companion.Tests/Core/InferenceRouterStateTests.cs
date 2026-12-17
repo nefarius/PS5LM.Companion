@@ -32,6 +32,28 @@ public sealed class InferenceRouterStateTests
         registry.Find(id)!.Store.Publish(CompanionStatus.Initial with { Lifecycle = CompanionLifecycle.Ready, LoadedModel = "/data/PS5LM/models/qwen.gguf" });
 
     [Fact]
+    public async Task Lease_keeps_the_observed_peer_across_a_same_name_edit()
+    {
+        var (router, registry, _, _) = Create("den");
+        var options = new PS5Options { Host = "den.lan" };
+        Assert.True(registry.Update("den", options).Succeeded);
+        Serve(registry, "den");
+        var store = registry.Find("den")!.Store;
+        store.Publish(store.Current with { LlamaPeerAddress = "192.0.2.1" });
+        var lease = (await router.AcquireAsync("chat", CancellationToken.None)).Lease!;
+        try
+        {
+            Assert.True(registry.Update("den", options).Succeeded);
+            store.Publish(store.Current with { LlamaPeerAddress = "192.0.2.2" });
+            Assert.Equal("192.0.2.1", lease.PeerAddress);
+        }
+        finally
+        {
+            lease.Release();
+        }
+    }
+
+    [Fact]
     public async Task A_lease_held_over_a_rename_still_frees_its_slot()
     {
         var (router, registry, _, _) = Create("den");

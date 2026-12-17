@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
 
 using PS5LM.Companion.Core.Inference;
+using PS5LM.Companion.Infrastructure;
+using PS5LM.Companion.Infrastructure.Http;
 
 using Yarp.ReverseProxy.Forwarder;
 
@@ -13,23 +15,42 @@ namespace PS5LM.Companion.App.Inference;
 /// <summary>The upstream connection pool shared by every forwarded request. Retries and redirects are off on purpose.</summary>
 public sealed class InferenceUpstream : IDisposable
 {
-    public InferenceUpstream()
+    private readonly ConsoleDnsCache _dns;
+
+    public InferenceUpstream(ConsoleDnsCache dns)
     {
-        Invoker = new HttpMessageInvoker(new SocketsHttpHandler
-        {
-            UseProxy = false,
-            AllowAutoRedirect = false,
-            AutomaticDecompression = DecompressionMethods.None,
-            UseCookies = false,
-            ConnectTimeout = TimeSpan.FromSeconds(10),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-            PooledConnectionIdleTimeout = TimeSpan.FromSeconds(5),
-            EnableMultipleHttp2Connections = false,
-            ActivityHeadersPropagator = null,
-        });
+        _dns = dns;
+        // The destination is already a literal, so the native pools are keyed by the verified peer.
+        var handler = dns.CreateHandler(TimeSpan.FromMinutes(5));
+        handler.UseProxy = false;
+        handler.AllowAutoRedirect = false;
+        handler.AutomaticDecompression = DecompressionMethods.None;
+        handler.UseCookies = false;
+        handler.ConnectTimeout = TimeSpan.FromSeconds(10);
+        handler.PooledConnectionIdleTimeout = TimeSpan.FromSeconds(5);
+        handler.EnableMultipleHttp2Connections = false;
+        handler.ActivityHeadersPropagator = null;
+        Invoker = new HttpMessageInvoker(handler);
     }
 
     public HttpMessageInvoker Invoker { get; }
+
+    internal async Task<(Uri Destination, string Authority)?> TargetAsync(InferenceLease lease, CancellationToken token)
+    {
+        var console = lease.Console;
+        var origin = new UriBuilder(Uri.UriSchemeHttp, console.Host, console.Options.LlamaPort).Uri;
+        if (!IPAddress.TryParse(lease.PeerAddress ?? console.Host, out var peer))
+        {
+            peer = await LlamaServerProbe.VerifyDirectAsync(_dns, origin, lease.ObservedModel, token);
+            if (peer is null)
+            {
+                return null;
+            }
+        }
+
+        var authority = new UriBuilder(origin) { Host = origin.IdnHost }.Uri.Authority;
+        return (new UriBuilder(origin) { Host = peer.ToString() }.Uri, authority);
+    }
 
     public void Dispose() => Invoker.Dispose();
 }
@@ -38,10 +59,8 @@ public sealed class InferenceUpstream : IDisposable
 /// Forwards the request to the console and drops the companion's own credentials on the way,
 /// so the access token never reaches the PS5.
 /// </summary>
-internal sealed class GatewayTransformer : HttpTransformer
+internal sealed class GatewayTransformer(string authority) : HttpTransformer
 {
-    public static GatewayTransformer Instance { get; } = new();
-
     public override async ValueTask TransformRequestAsync(HttpContext httpContext, HttpRequestMessage proxyRequest, string destinationPrefix, CancellationToken cancellationToken)
     {
         await base.TransformRequestAsync(httpContext, proxyRequest, destinationPrefix, cancellationToken);
@@ -50,7 +69,7 @@ internal sealed class GatewayTransformer : HttpTransformer
         proxyRequest.Headers.Remove("Cookie");
         proxyRequest.Headers.Remove("Proxy-Authorization");
         proxyRequest.Headers.Remove(InferenceGateway.SessionHeader);
-        proxyRequest.Headers.Host = null;
+        proxyRequest.Headers.Host = authority;
     }
 }
 
@@ -148,7 +167,13 @@ internal static class InferenceGateway
         try
         {
             var console = lease.Console;
-            var destination = new UriBuilder(Uri.UriSchemeHttp, console.Host, console.Options.LlamaPort).Uri.ToString();
+            if (await upstream.TargetAsync(lease, cancellation) is not { } target)
+            {
+                await WriteError(context, StatusCodes.Status503ServiceUnavailable, "overloaded_error", "The serving peer could not be verified.");
+                return;
+            }
+
+            var destination = target.Destination.ToString();
             context.Response.Headers[ConsoleHeader] = console.Id;
             if (admission.Pool is { } poolAlias)
             {
@@ -172,7 +197,7 @@ internal static class InferenceGateway
                     VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
                     AllowResponseBuffering = false,
                 },
-                GatewayTransformer.Instance);
+                new GatewayTransformer(target.Authority));
 
             if (error != ForwarderError.None && !cancellation.IsCancellationRequested)
             {

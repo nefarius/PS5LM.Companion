@@ -151,7 +151,9 @@ public sealed class InferenceSelfTest(InferenceRouter router, InferenceUpstream 
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
             try
             {
-                return await SendAsync(lease.Console, kind, linked.Token);
+                return await upstream.TargetAsync(lease, linked.Token) is { } target
+                    ? await SendAsync(lease.Console, target, kind, linked.Token)
+                    : Failure(consoleId, CheckOutcome.Skipped, "The serving peer could not be verified.");
             }
             catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
@@ -173,7 +175,7 @@ public sealed class InferenceSelfTest(InferenceRouter router, InferenceUpstream 
         }
     }
 
-    private async Task<ConsoleCheck> SendAsync(ConsoleRuntime console, SelfTestKind kind, CancellationToken cancellationToken)
+    private async Task<ConsoleCheck> SendAsync(ConsoleRuntime console, (Uri Destination, string Authority) target, SelfTestKind kind, CancellationToken cancellationToken)
     {
         var stream = kind == SelfTestKind.Benchmark;
         // Whole-number temperature as an integer: older PS5LM builds stop on "0.0".
@@ -191,8 +193,9 @@ public sealed class InferenceSelfTest(InferenceRouter router, InferenceUpstream 
         }
 
         var body = JsonSerializer.Serialize(payload);
-        var address = new UriBuilder(Uri.UriSchemeHttp, console.Host, console.Options.LlamaPort, "/v1/chat/completions").Uri;
+        var address = new Uri(target.Destination, "/v1/chat/completions");
         using var request = new HttpRequestMessage(HttpMethod.Post, address) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        request.Headers.Host = target.Authority;
 
         var clock = Stopwatch.StartNew();
         using var response = await upstream.Invoker.SendAsync(request, cancellationToken);

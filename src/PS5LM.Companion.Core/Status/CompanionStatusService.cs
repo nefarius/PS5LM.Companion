@@ -129,7 +129,7 @@ public sealed class CompanionStatusService(
             appSnapshots?.FirstOrDefault(snapshot => snapshot is { Available: true, Kind: AppProviderKind.VoidShell, Firmware: { Length: > 0 } })?.Firmware,
             FormatInstalledVersion(ftp.Installation),
             MergeUpdates(catalog.ManagerVersion, VoidShellSemVer(appSnapshots)),
-            catalog.ManagerVersion);
+            catalog.ManagerVersion) { LlamaPeerAddress = probe.PeerAddress };
     }
 
     private static async Task ObserveAsync(Task[] tasks)
@@ -208,6 +208,13 @@ public sealed class CompanionStatusService(
         }
 
         return (true, label is null ? "VoidShell is answering." : $"VoidShell is answering ({label}).");
+    }
+
+    // Close needs fresh title evidence, not the dashboard's inference from a live llama-server.
+    internal async Task<AppRunState> ReadRunningVariantAsync(PS5Variant variant, CancellationToken cancellationToken)
+    {
+        var snapshots = await ReadAppControlAsync(cancellationToken);
+        return AppControlEvaluator.Evaluate(snapshots ?? []).Apps.Single(app => app.Variant == variant).State;
     }
 
     private async Task<AppProviderSnapshot[]?> ReadAppControlAsync(CancellationToken cancellationToken)
@@ -293,8 +300,10 @@ public sealed class CompanionStatusService(
                 return new FtpView(true, _installation, false, false, null);
             }
 
-            var pending = await ConsoleCommandGate.IsPendingAsync(fileSystem, root, cancellationToken);
-            var settings = await fileSystem.FileExistsAsync($"{root.FtpPath}/{VariantProfile.SettingsFile}", cancellationToken);
+            // load, unload, quit and settings.json share this folder. One listing answers all four.
+            var entries = await fileSystem.TryListAsync(root.FtpPath, cancellationToken);
+            var pending = ConsoleCommandGate.HasPending(entries);
+            var settings = entries?.Any(entry => !entry.IsDirectory && entry.Name == VariantProfile.SettingsFile) == true;
             return new FtpView(true, _installation, pending, settings, null);
         }
         catch (ConsoleUnreachableException ex)

@@ -5,8 +5,9 @@ namespace PS5LM.Companion.Core.Consoles;
 /// <summary>
 /// One runtime per console. Configuration consoles are fixed; user consoles can be added, edited and removed,
 /// and are written through <see cref="IConsoleStore"/>. A stored console that repeats a configuration id is ignored.
-/// Edits are serialized and <see cref="Changed"/> is raised in commit order, outside the state lock, so a subscriber may
-/// read the registry; it must not wait on another thread that edits the registry.
+/// Edits are serialized. <see cref="Changing"/> runs before the replacement can be observed, and <see cref="Changed"/>
+/// is raised afterwards, outside the state lock. A subscriber may read the registry from <see cref="Changed"/>; it must
+/// not call back into the registry from <see cref="Changing"/>, and it must not wait on another thread that edits.
 /// </summary>
 public sealed class ConsoleRegistry : IConsoleRegistry, IDisposable
 {
@@ -74,6 +75,8 @@ public sealed class ConsoleRegistry : IConsoleRegistry, IDisposable
         }
     }
 
+    public event Action<ConsoleChange>? Changing;
+
     public event Action<ConsoleChange>? Changed;
 
     public ConsoleRuntime? Find(string? id)
@@ -129,25 +132,15 @@ public sealed class ConsoleRegistry : IConsoleRegistry, IDisposable
                 return new ConsoleEditResult(ConsoleEditStatus.ReadOnly, $"'{current.Name}' comes from configuration and cannot be removed.");
             }
 
-            var backup = _state;
             removed = current;
-            try
-            {
-                _state = State.From(_state.All.Where(runtime => !string.Equals(runtime.Id, key, StringComparison.Ordinal)));
-                Persist();
-            }
-            catch
-            {
-                _state = backup;
-                removed = null;
-                throw;
-            }
         }
 
         if (removed is null)
         {
             return new ConsoleEditResult(ConsoleEditStatus.NotFound, $"The console '{key}' is not configured.");
         }
+
+        Commit(new ConsoleChange(ConsoleChangeKind.Removed, removed, null));
 
         try
         {
@@ -206,19 +199,16 @@ public sealed class ConsoleRegistry : IConsoleRegistry, IDisposable
 
             created = Create(target, options, ConsoleSource.User);
             created.Predecessor = previous;
-            var backup = _state;
-            try
-            {
-                var kept = _state.All.Where(runtime => !string.Equals(runtime.Id, key, StringComparison.Ordinal));
-                _state = State.From(kept.Append(created));
-                Persist();
-            }
-            catch
-            {
-                _state = backup;
-                created.Dispose();
-                throw;
-            }
+        }
+
+        try
+        {
+            Commit(new ConsoleChange(replacing ? ConsoleChangeKind.Replaced : ConsoleChangeKind.Added, previous, created));
+        }
+        catch
+        {
+            created.Dispose();
+            throw;
         }
 
         try
@@ -238,7 +228,29 @@ public sealed class ConsoleRegistry : IConsoleRegistry, IDisposable
     private ConsoleRuntime Create(string id, PS5Options options, ConsoleSource source) =>
         new(id, options, _factory.Create(id, options), _time, source);
 
-    private void Persist() => _store?.Save(_state.All
+    // The caller holds _order. Keep the old snapshot readable until both persistence and retirement succeed.
+    private void Commit(ConsoleChange change)
+    {
+        var kept = _state.All.Where(runtime => runtime != change.Previous).ToArray();
+        var next = State.From(change.Current is { } current ? kept.Append(current) : kept);
+        Persist(next);
+        try
+        {
+            Changing?.Invoke(change with { UnchangedOptions = kept.Select(runtime => runtime.Options).ToArray() });
+        }
+        catch
+        {
+            Persist(_state);
+            throw;
+        }
+
+        lock (_gate)
+        {
+            _state = next;
+        }
+    }
+
+    private void Persist(State state) => _store?.Save(state.All
         .Where(runtime => runtime.Source == ConsoleSource.User)
         .Select(runtime => new StoredConsole(runtime.Id, runtime.Options))
         .ToList());

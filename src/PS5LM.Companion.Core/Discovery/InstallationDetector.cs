@@ -30,17 +30,11 @@ public static class InstallationDetector
         CancellationToken cancellationToken)
     {
         var profile = configured != PS5Variant.Unknown ? VariantProfile.For(configured) : null;
+        // Both title folders are entries of this one directory. A per-title existence check would list it twice.
+        var homebrew = await fs.TryListAsync(VariantProfile.HomebrewRoot, cancellationToken);
         if (profile is null)
         {
-            var installed = new List<VariantProfile>();
-            foreach (var candidate in VariantProfile.All)
-            {
-                if (await fs.DirectoryExistsAsync(candidate.InstallPath, cancellationToken))
-                {
-                    installed.Add(candidate);
-                }
-            }
-
+            var installed = VariantProfile.All.Where(candidate => HasDirectory(homebrew, candidate.TitleId)).ToList();
             switch (installed.Count)
             {
                 case 0:
@@ -55,8 +49,7 @@ public static class InstallationDetector
                     break;
             }
         }
-
-        if (configured != PS5Variant.Unknown && !await fs.DirectoryExistsAsync(profile.InstallPath, cancellationToken))
+        else if (!HasDirectory(homebrew, profile.TitleId))
         {
             return new Installation(null, null, $"{profile.DisplayName} is configured (PS5:Consoles:{{id}}:Variant) but is not installed at {profile.InstallPath}.");
         }
@@ -88,21 +81,25 @@ public static class InstallationDetector
         var roots = profile.StateRoots.Where(root => Supports(root, installed)).ToList();
 
         // The root with a log or settings file is the one the app really uses. Both apps may be in
-        // their own storage when the HEN keeps /data closed.
-        var withState = new List<StorageRoot>();
+        // their own storage when the HEN keeps /data closed. One listing per root sees the files and the log time.
+        var listings = new List<(StorageRoot Root, IReadOnlyList<RemoteEntry>? Entries)>(roots.Count);
         foreach (var root in roots)
         {
-            if (await HasStateAsync(fs, root, cancellationToken))
-            {
-                withState.Add(root);
-            }
+            listings.Add((root, await fs.TryListAsync(root.FtpPath, cancellationToken)));
         }
 
+        var withState = listings.Where(item => HasState(item.Entries)).ToList();
         switch (withState.Count)
         {
             case 0:
-                foreach (var root in roots)
+                foreach (var (root, entries) in listings)
                 {
+                    if (entries is not null)
+                    {
+                        return root;
+                    }
+
+                    // A folder ftpsrv will not list can still be the state root when its parent shows it.
                     if (await fs.DirectoryExistsAsync(root.FtpPath, cancellationToken))
                     {
                         return root;
@@ -111,31 +108,30 @@ public static class InstallationDetector
 
                 return null;
             case 1:
-                return withState[0];
+                return withState[0].Root;
             default:
                 // Stale files can sit in /data/PS5LM after the app moved. The newer app.log is the live one;
                 // missing or equal times keep the earlier root, which is /data/PS5LM.
-                return await FreshestAsync(fs, withState, cancellationToken);
+                return Freshest(withState);
         }
     }
+
+    private static bool HasDirectory(IReadOnlyList<RemoteEntry>? entries, string name) =>
+        entries?.Any(entry => entry.IsDirectory && string.Equals(entry.Name, name, StringComparison.Ordinal)) == true;
 
     private static bool Supports(StorageRoot root, SemanticVersion? installed) =>
         installed is null || root.Since is not SemanticVersion since || installed.Value.CompareTo(since) >= 0;
 
-    private static async Task<bool> HasStateAsync(IPS5FileSystem fs, StorageRoot root, CancellationToken cancellationToken) =>
-        await fs.FileExistsAsync($"{root.FtpPath}/{VariantProfile.SettingsFile}", cancellationToken)
-        || await fs.FileExistsAsync($"{root.FtpPath}/app.log", cancellationToken);
+    private static bool HasState(IReadOnlyList<RemoteEntry>? entries) =>
+        entries?.Any(entry => !entry.IsDirectory && entry.Name is VariantProfile.SettingsFile or "app.log") == true;
 
-    private static async Task<StorageRoot> FreshestAsync(
-        IPS5FileSystem fs,
-        IReadOnlyList<StorageRoot> candidates,
-        CancellationToken cancellationToken)
+    private static StorageRoot Freshest(IReadOnlyList<(StorageRoot Root, IReadOnlyList<RemoteEntry>? Entries)> candidates)
     {
         var best = candidates[0];
-        var bestTime = await LogModifiedAsync(fs, best, cancellationToken);
+        var bestTime = LogModified(best.Entries);
         for (var index = 1; index < candidates.Count; index++)
         {
-            var time = await LogModifiedAsync(fs, candidates[index], cancellationToken);
+            var time = LogModified(candidates[index].Entries);
             if (time is not null && (bestTime is null || time > bestTime))
             {
                 best = candidates[index];
@@ -143,15 +139,9 @@ public static class InstallationDetector
             }
         }
 
-        return best;
+        return best.Root;
     }
 
-    private static async Task<DateTimeOffset?> LogModifiedAsync(
-        IPS5FileSystem fs,
-        StorageRoot root,
-        CancellationToken cancellationToken)
-    {
-        var entries = await fs.TryListAsync(root.FtpPath, cancellationToken);
-        return entries?.FirstOrDefault(entry => entry.Name == "app.log")?.Modified;
-    }
+    private static DateTimeOffset? LogModified(IReadOnlyList<RemoteEntry>? entries) =>
+        entries?.FirstOrDefault(entry => !entry.IsDirectory && entry.Name == "app.log")?.Modified;
 }

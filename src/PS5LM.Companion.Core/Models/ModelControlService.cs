@@ -74,6 +74,9 @@ public sealed class ModelControlService(
         await _commandGate.WaitAsync(cancellationToken);
         try
         {
+            // The pending check, the model check and the write are one request. A connection test must not move the
+            // write onto a different machine from the one that was checked.
+            await using var address = await fileSystem.HoldAddressAsync(cancellationToken);
             // A pending command (say an unload) may still change what is loaded, so it outranks the no-op.
             if (await CommandPendingAsync(root, cancellationToken))
             {
@@ -113,6 +116,7 @@ public sealed class ModelControlService(
         await _commandGate.WaitAsync(cancellationToken);
         try
         {
+            await using var address = await fileSystem.HoldAddressAsync(cancellationToken);
             if (await CommandPendingAsync(root, cancellationToken))
             {
                 return new OperationResult(OperationOutcome.Conflict, "A previous command has not been picked up yet.");
@@ -167,6 +171,7 @@ public sealed class ModelControlService(
         await _commandGate.WaitAsync(cancellationToken);
         try
         {
+            await using var address = await fileSystem.HoldAddressAsync(cancellationToken);
             if (await CommandPendingAsync(root, cancellationToken))
             {
                 return new OperationResult(OperationOutcome.Conflict, "A previous command has not been picked up yet.");
@@ -179,12 +184,21 @@ public sealed class ModelControlService(
 
             // The stored snapshot can be a poll behind a load started on the console. Read it again before deciding.
             var status = await statusService.RefreshAsync(cancellationToken);
-            store.Publish(status);
-
+            // Loading alone is enough to refuse deletion. No model identity is available yet.
             if (status.Lifecycle == CompanionLifecycle.Loading)
             {
+                store.Publish(status);
                 return new OperationResult(OperationOutcome.Conflict, "Wait until the console finishes loading before deleting a model.");
             }
+
+            if (!fileSystem.MatchesPeer(status))
+            {
+                return new OperationResult(OperationOutcome.Unavailable, status.Lifecycle == CompanionLifecycle.AppAvailableNoModel
+                    ? "Close the app and check direct access to VoidShell. Retry Delete once it confirms neither PS5LM nor PS5LM Plus is running."
+                    : "Could not verify the loaded model on the FTP console. Check direct access to llama-server.");
+            }
+
+            store.Publish(status);
 
             var loading = loadTracker.IsLoading(loadGrace);
             if (model.IsProjector)

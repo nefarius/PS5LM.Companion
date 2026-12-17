@@ -128,10 +128,13 @@ public sealed class ConsoleRegistryTests
         var store = new MemoryConsoleStore();
         using var registry = Registry(store);
         Assert.True(registry.Add("den", new PS5Options { Host = "10.0.0.8" }).Succeeded);
+        var retirements = 0;
+        registry.Changing += _ => retirements++;
         store.FailNextSave = true;
 
         Assert.Throws<IOException>(() => registry.Update("den", new PS5Options { Host = "10.0.0.9" }, "living-room"));
 
+        Assert.Equal(0, retirements);
         Assert.Equal("den", Assert.Single(registry.All).Id);
         Assert.Equal("10.0.0.8", registry.Find("den")!.Host);
         Assert.Equal("den", Assert.Single(store.Consoles).Id);

@@ -15,6 +15,24 @@ public sealed class LlamaServerProbe(ILlamaServerApi api, TimeProvider? time = n
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
+    /// <summary>Verify proxy-reported readiness on the direct inference route before sending any request body.</summary>
+    public static async Task<IPAddress?> VerifyDirectAsync(ConsoleDnsCache dns, Uri origin, string? model, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(model))
+        {
+            return null;
+        }
+
+        using var client = new HttpClient(dns.CreatePooledHandler(handler =>
+        {
+            handler.UseProxy = false;
+            handler.AllowAutoRedirect = false;
+        })) { BaseAddress = origin, Timeout = TimeSpan.FromSeconds(3) };
+        var direct = await new LlamaServerProbe(RestService.For<ILlamaServerApi>(client)).ProbeAsync(token);
+        return direct.State == LlamaServerState.Serving && direct.LoadedModel == model
+            && IPAddress.TryParse(direct.PeerAddress, out var address) ? address : null;
+    }
+
     public async Task<LlamaProbeResult> ProbeAsync(CancellationToken cancellationToken)
     {
         try
@@ -41,7 +59,7 @@ public sealed class LlamaServerProbe(ILlamaServerApi api, TimeProvider? time = n
                 // llama-server answers 404 (or 501) when metrics are not enabled: serving, without telemetry. Any other
                 // status (401, 403, 500, ...) is something else on that port, or a server that is failing: not a model to use.
                 return metrics.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.NotImplemented
-                    ? new LlamaProbeResult(LlamaServerState.Serving, null, await LoadedModelAsync(cancellationToken))
+                    ? await ServingAsync(metrics, null, null, cancellationToken)
                     : LlamaProbeResult.Closed;
             }
 
@@ -51,7 +69,7 @@ public sealed class LlamaServerProbe(ILlamaServerApi api, TimeProvider? time = n
                 return new LlamaProbeResult(LlamaServerState.Loading, null, null);
             }
 
-            return new LlamaProbeResult(LlamaServerState.Serving, metrics.Content, await LoadedModelAsync(cancellationToken), observedAt);
+            return await ServingAsync(metrics, metrics.Content, observedAt, cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
@@ -61,16 +79,26 @@ public sealed class LlamaServerProbe(ILlamaServerApi api, TimeProvider? time = n
         }
     }
 
-    private async Task<string?> LoadedModelAsync(CancellationToken cancellationToken)
+    private async Task<LlamaProbeResult> ServingAsync(IApiResponse<string> metrics, string? text, DateTimeOffset? observedAt, CancellationToken cancellationToken)
     {
+        var serving = new LlamaProbeResult(LlamaServerState.Serving, text, null, observedAt);
         try
         {
             using var models = await api.GetModelsAsync(cancellationToken);
-            return models.IsSuccessStatusCode ? models.Content?.Data?.FirstOrDefault()?.Id : null;
+            var ready = PeerOf(metrics.RequestMessage);
+            var peer = PeerOf(models.RequestMessage);
+            return serving with
+            {
+                LoadedModel = models.IsSuccessStatusCode ? models.Content?.Data?.FirstOrDefault()?.Id : null,
+                PeerAddress = ready == peer ? peer : string.Empty,
+            };
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            return null;
+            return serving;
         }
     }
+
+    private static string? PeerOf(HttpRequestMessage? request) =>
+        request?.Options.TryGetValue(RetiringHandler.Peer, out var peer) == true ? peer : null;
 }

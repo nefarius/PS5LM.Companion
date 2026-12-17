@@ -151,6 +151,47 @@ public sealed class AppControlTests
     }
 
     [Fact]
+    public async Task A_launch_checks_and_posts_while_its_peer_is_pinned()
+    {
+        var pin = new RecordingPeer();
+        var voidShell = new FakeAppProvider(AppProviderKind.VoidShell);
+        voidShell.SetUp([Lm]);
+        voidShell.OnUse = () => Assert.True(pin.Held);
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 10, 25, 0, 0, 0, TimeSpan.Zero));
+        var status = new CompanionStatusService(
+            new PS5Options { Host = "ps5" }, ConsoleFixtures.PS5LMInstalled(), new FakeLlamaProbe(), new FakeSensorProbe(),
+            new FakePayloadCatalog(), new FakeElfldrProbe(), new LoadTracker(time), time, [voidShell]);
+        var service = new AppLaunchService([voidShell], status, new CompanionStatusStore(), pin);
+
+        var result = await service.LaunchAsync(PS5Variant.PS5LM, CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Accepted, result.Outcome);
+        Assert.Equal(1, pin.Holds);
+        Assert.False(pin.Held);
+    }
+
+    private sealed class RecordingPeer : IPeerPin
+    {
+        public int Holds { get; private set; }
+
+        public bool Held { get; private set; }
+
+        public async Task RunAsync(Func<CancellationToken, Task> action, CancellationToken cancellationToken)
+        {
+            Holds++;
+            Held = true;
+            try
+            {
+                await action(cancellationToken);
+            }
+            finally
+            {
+                Held = false;
+            }
+        }
+    }
+
+    [Fact]
     public async Task A_launch_that_never_reaches_VoidShell_is_unavailable()
     {
         var (service, voidShell) = Harness();

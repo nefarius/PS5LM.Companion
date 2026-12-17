@@ -41,36 +41,53 @@ public static class ServiceCollectionExtensions
             .ValidateOnStart();
         services.AddSingleton<IValidateOptions<ConsolesOptions>, ConsolesOptionsValidator>();
         services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton(sp =>
+        {
+            var seconds = sp.GetRequiredService<IOptions<ConsolesOptions>>().Value.DnsCacheSeconds;
+            return new ConsoleDnsCache(sp.GetRequiredService<TimeProvider>(), TimeSpan.FromSeconds(seconds));
+        });
         QuietTimeoutTelemetry(services);
 
         // One pipeline per probe kind; ConsoleConnectorFactory sets the base address for each console.
+        // The handlers live for the process and reuse connections. DNS goes through the shared cache.
         services
             .AddHttpClient(ConsoleConnectorFactory.LlamaClient)
-            .ConfigurePrimaryHttpMessageHandler(ConsolePolling.CreateHandler)
+            .ConfigurePrimaryHttpMessageHandler(ConsoleHandler)
             .AddResilienceHandler("llama-probe", builder => builder.AddTimeout(ProbeTimeout));
         services
             .AddHttpClient(ConsoleConnectorFactory.ExporterClient)
-            .ConfigurePrimaryHttpMessageHandler(ConsolePolling.CreateHandler)
+            .ConfigurePrimaryHttpMessageHandler(ConsoleHandler)
             .AddResilienceHandler("exporter-probe", builder => builder.AddTimeout(ProbeTimeout));
         services
             .AddHttpClient(ConsoleConnectorFactory.PayloadManagerClient)
-            .ConfigurePrimaryHttpMessageHandler(ConsolePolling.CreateHandler)
+            .ConfigurePrimaryHttpMessageHandler(ConsoleHandler)
             .AddResilienceHandler("payload-manager", builder => builder.AddTimeout(ProbeTimeout));
 
         services
             .AddHttpClient(ConsoleConnectorFactory.VoidShellHttpClient)
-            .ConfigurePrimaryHttpMessageHandler(ConsolePolling.CreateHandler)
+            .ConfigurePrimaryHttpMessageHandler(ConsoleHandler)
             .AddResilienceHandler("voidshell", builder => builder.AddTimeout(ProbeTimeout));
+
+        // Connection tests must not reuse a keep-alive socket from the status poll after DNS changes.
+        services
+            .AddHttpClient(ConsoleConnectorFactory.LlamaClient + ConsoleConnectorFactory.FreshSuffix)
+            .ConfigurePrimaryHttpMessageHandler(UnpooledConsoleHandler)
+            .AddResilienceHandler("llama-probe-check", builder => builder.AddTimeout(ProbeTimeout));
+        services
+            .AddHttpClient(ConsoleConnectorFactory.ExporterClient + ConsoleConnectorFactory.FreshSuffix)
+            .ConfigurePrimaryHttpMessageHandler(UnpooledConsoleHandler)
+            .AddResilienceHandler("exporter-probe-check", builder => builder.AddTimeout(ProbeTimeout));
+        services
+            .AddHttpClient(ConsoleConnectorFactory.PayloadManagerClient + ConsoleConnectorFactory.FreshSuffix)
+            .ConfigurePrimaryHttpMessageHandler(UnpooledConsoleHandler)
+            .AddResilienceHandler("payload-manager-check", builder => builder.AddTimeout(ProbeTimeout));
+        services
+            .AddHttpClient(ConsoleConnectorFactory.VoidShellHttpClient + ConsoleConnectorFactory.FreshSuffix)
+            .ConfigurePrimaryHttpMessageHandler(UnpooledConsoleHandler)
+            .AddResilienceHandler("voidshell-check", builder => builder.AddTimeout(ProbeTimeout));
         // Pinned payload and app downloads: first hash check fills setup-cache, then Recovery reuses it.
         services.AddHttpClient(ConsoleConnectorFactory.ArtifactClient, client => client.Timeout = TimeSpan.FromMinutes(30));
 
-        // Web-started setup and update runs: no resilience pipeline, so Payload Manager uploads can take as long as the CLI allows.
-        services.AddHttpClient(SetupSessionFactory.PayloadManagerClient, client =>
-        {
-            client.Timeout = TimeSpan.FromMinutes(10);
-            client.MaxResponseContentBufferSize = 16 * 1024 * 1024;
-        });
-        services.AddHttpClient(SetupSessionFactory.ProbeClient, client => client.Timeout = TimeSpan.FromSeconds(5));
         services.AddSingleton<IArtifactStore>(sp =>
         {
             var dataDirectory = sp.GetRequiredService<IConfiguration>()["Companion:DataDirectory"] ?? "data";
@@ -121,6 +138,15 @@ public static class ServiceCollectionExtensions
             message => sp.GetRequiredService<ILogger<ConsoleRegistry>>().LogWarning("{Message}", message)));
         return services;
     }
+
+    private static HttpMessageHandler ConsoleHandler(IServiceProvider services)
+    {
+        var dns = services.GetRequiredService<ConsoleDnsCache>();
+        return dns.CreatePooledHandler(handler => handler.PooledConnectionLifetime = TimeSpan.FromMinutes(2));
+    }
+
+    private static SocketsHttpHandler UnpooledConsoleHandler(IServiceProvider services) =>
+        services.GetRequiredService<ConsoleDnsCache>().Isolated(TimeSpan.Zero).CreateHandler(TimeSpan.Zero);
 
     /// <summary>Registers the model-aware inference router. It is inert unless <c>Inference:Pools</c> is configured.</summary>
     public static IServiceCollection AddInferenceRouting(this IServiceCollection services, IConfiguration configuration)

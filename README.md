@@ -51,7 +51,7 @@ works before any model exists. It needs no changes to either app.
 - Companion: Linux, Windows or macOS with .NET 10, or the Docker image (linux/amd64, linux/arm64 via .NET base images).
 - Console: jailbroken PS5 running PS5LM or PS5LM Plus with [ftpsrv](https://github.com/ps5-payload-dev/ftpsrv) on port 2121.
 - Payload launch needs [PS5 Payload Manager](https://github.com/itsPLK/ps5-payload-manager) on port 8084 and elfldr already listening on port 9021. Payload Manager cannot start elfldr itself.
-- App check and launch require the pinned [nefarius/voidshell](https://github.com/nefarius/voidshell) fork on port 7007 (`/api/library`, `/api/stats`, `POST /api/launch`). `setup` installs `v1.1.1-nefarius.5`. That fork reports `running_app` and `firmware` on `/api/stats`. Its `/api/version` string stays `V1.1`, and from `v1.1.1-nefarius.4` on it adds the full SemVer as `semver` (shown in the dependency status; absent on upstream and older fork builds), and the companion still accepts an upstream-shaped stats body. A port of 0 is rejected. Probes use the configured console host only; nothing scans the network for these services. A truncated title ID of at least 6 characters is matched as a prefix (`PPSA9957` is PS5LM). A VoidShell launch is only queued and is not confirmed. The app listens on port 8081 only once a model is loaded. REST: `GET /api/consoles/{id}/apps`, `POST /api/consoles/{id}/apps/{ps5lm|ps5lmplus}/launch` and `.../close`. Close writes the `quit` command file the apps poll (over FTP) so they exit through the system's exit path; it is never a kill, and a request the app does not pick up within 20 seconds is withdrawn.
+- App check and launch require the pinned [nefarius/voidshell](https://github.com/nefarius/voidshell) fork on port 7007 (`/api/library`, `/api/stats`, `POST /api/launch`). `setup` installs `v1.1.1-nefarius.5`. That fork reports `running_app` and `firmware` on `/api/stats`. Its `/api/version` string stays `V1.1`, and from `v1.1.1-nefarius.4` on it adds the full SemVer as `semver` (shown in the dependency status; absent on upstream and older fork builds), and the companion still accepts an upstream-shaped stats body. A port of 0 is rejected. Probes use the configured console host only; nothing scans the network for these services. A truncated title ID of at least 6 characters is matched as a prefix (`PPSA9957` is PS5LM). A VoidShell launch is only queued and is not confirmed. The app listens on port 8081 only once a model is loaded. REST: `GET /api/consoles/{id}/apps`, `POST /api/consoles/{id}/apps/{ps5lm|ps5lmplus}/launch` and `.../close`. Close writes the `quit` command file the apps poll (over FTP) so they exit through the system's exit path; it is never a kill. After 20 seconds without pickup, the companion tries to remove the file at the original address. If cleanup cannot be confirmed, check the reported path on the original console before relaunching. A changed DNS answer alone cannot identify that console, so cleanup does not follow it.
 - Not supported: force-killing the PS5LM app, or detecting a payload that patches the system and leaves no process. Running checks match process names (for example `kstuff.elf`, `etahen.elf`, `onion_daemon.elf`, `shadowmountplus.elf`) from Payload Manager's `/processes_list`. The companion edits only `auto_load` and `default_model` in `settings.json`; the apps' other settings stay untouched.
 
 ## Quick start
@@ -106,7 +106,8 @@ stored in `data/consoles.json` and apply without a restart. A stored console who
 | `PS5:Consoles:{id}:ElfldrPort` | 9021 | elfldr, required before Payload Manager can launch anything |
 | `PS5:Consoles:{id}:PayloadManagerUrl` | `http://{Host}:8084` | Payload Manager base URL when it is not on port 8084 of the console |
 | `PS5:Consoles:{id}:Variant` | auto | `PS5LM` or `PS5LMPlus`; required when both apps are installed |
-| `PS5:Consoles:{id}:PollIntervalSeconds` | 3 | Status refresh interval in seconds. Background HTTP and elfldr probes share successful DNS answers within one refresh only. All FTP operations use native resolution. Commands use separate HTTP connections. |
+| `PS5:Consoles:{id}:PollIntervalSeconds` | 3 | Status refresh interval in seconds. HTTP probes keep their connections between refreshes |
+| `PS5:DnsCacheSeconds` | 300 | How long a console host lookup is reused, in seconds. `0` resolves on every connection. Lookups ask for IPv4 first and try IPv6 only when the name has no IPv4 address. A saved edit retires cached answers and HTTP pools only for hosts no other console uses. Shared names follow normal expiry. Connection tests use fresh lookups without changing live answers. Web setup and update jobs keep their own answers for the duration of the job. |
 | `PS5:Consoles:{id}:DiscoveryCacheSeconds` / `LoadGraceSeconds` | 30 / 600 | How long an app installation lookup is reused; how long the status stays "loading" after a load request while port 8081 is closed |
 | `PS5:Consoles:{id}:UpdateCheckIntervalMinutes` | 360 | Background hash check for pinned payloads; `0` disables scheduled checks (the status page can still run one) |
 | `Companion:AccessToken` | none | Shared secret for the dashboard and `/api` (bearer token or login cookie) |
@@ -200,7 +201,7 @@ Console-scoped routes live under `/api/consoles/{consoleId}`; an unknown id retu
 | `GET /api/consoles/{consoleId}/app-settings/auto-load` | Read `auto_load` and `default_model` from the app's `settings.json` |
 | `PUT /api/consoles/{consoleId}/app-settings/auto-load` | Replace only `auto_load` and `default_model` in `settings.json` |
 | `GET /api/consoles/{consoleId}/apps` | Whether PS5LM and PS5LM Plus are installed. The required VoidShell fork reports which one is running |
-| `POST /api/consoles/{consoleId}/apps/{ps5lm\|ps5lmplus}/launch` | Launch the app; `.../close` asks it to quit through its `quit` command file |
+| `POST /api/consoles/{consoleId}/apps/{ps5lm\|ps5lmplus}/launch` | Launch the app; `.../close` writes the shared `quit` file only after a fresh, direct VoidShell check on the FTP console confirms the requested app is running |
 | `GET /api/consoles/{consoleId}/models` | Models on the console and the storage locations that accept uploads |
 | `POST /api/consoles/{consoleId}/models/load` | `{ "path": "<appPath from models>" }`; only known model paths are accepted |
 | `POST /api/consoles/{consoleId}/models/unload` | Unload the current model |
@@ -234,6 +235,11 @@ Copying a model that is already on a console uses the same upload queue. The com
 Opt-in. The companion can serve the OpenAI, Anthropic and System One APIs on its own port and spread requests over
 consoles that run the same model, so clients get one base URL (`http://<companion>:8080/v1`). It is off until a
 pool exists. A pool added in the dashboard starts serving without a restart. Forwarding uses [YARP](https://github.com/dotnet/yarp) and streams request and response bodies.
+
+Forwarding and Self Test connect directly to the observed IP and preserve the configured HTTP `Host`.
+If a proxy hides the server address, allow the companion to read `/metrics` and `/v1/models` directly too.
+If it cannot confirm the same model on the direct connection, the gateway returns 503 and Self Test skips
+the console without sending the prompt.
 
 Each public alias (the `model` clients send) names a loaded model and the consoles allowed to serve it:
 

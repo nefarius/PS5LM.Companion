@@ -61,4 +61,25 @@ public interface IPS5FileSystem
     Task MoveDirectoryAsync(string from, string to, CancellationToken cancellationToken);
 
     Task DeleteAsync(string path, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The first control connection selects the peer for subsequent command operations in this async flow.
+    /// A connection test can drop the shared DNS answer without moving a command already in progress onto another machine.
+    /// </summary>
+    ValueTask<IAsyncDisposable> HoldAddressAsync(CancellationToken cancellationToken) =>
+        ValueTask.FromResult<IAsyncDisposable>(AddressHold.None);
+
+    /// <summary>Whether the current command's direct HTTP checks are bound to its selected FTP peer.</summary>
+    bool HasDirectPeer => false;
+
+    /// <summary>Whether the command's loaded-model check can be attributed to its FTP peer.</summary>
+    bool MatchesPeer(CompanionStatus status) => true;
+}
+
+/// <summary>No address is pinned. The real file system replaces this for the duration of a command.</summary>
+public sealed class AddressHold : IAsyncDisposable
+{
+    public static readonly AddressHold None = new();
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

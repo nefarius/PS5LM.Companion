@@ -1,11 +1,12 @@
 using System.Net.Sockets;
 
 using PS5LM.Companion.Core.Setup;
+using PS5LM.Companion.Infrastructure;
 
 namespace PS5LM.Companion.Infrastructure.Setup;
 
 /// <summary>TCP and HTTP checks against one console host.</summary>
-public sealed class ConsoleProbe(string host, HttpClient http) : IConsoleProbe
+public sealed class ConsoleProbe(string host, HttpClient http, ConsoleDnsCache? dns = null) : IConsoleProbe
 {
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(2);
 
@@ -16,7 +17,7 @@ public sealed class ConsoleProbe(string host, HttpClient http) : IConsoleProbe
         try
         {
             using var client = new TcpClient();
-            await client.ConnectAsync(host, port, timeout.Token);
+            await ConnectAsync(client, port, timeout.Token);
             return true;
         }
         catch (Exception ex) when (ex is SocketException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
@@ -61,10 +62,21 @@ public sealed class ConsoleProbe(string host, HttpClient http) : IConsoleProbe
             return false;
         }
     }
+
+    private async Task ConnectAsync(TcpClient client, int port, CancellationToken cancellationToken)
+    {
+        if (dns is null)
+        {
+            await client.ConnectAsync(host, port, cancellationToken);
+            return;
+        }
+
+        await dns.ConnectTcpAsync(client, host, port, cancellationToken);
+    }
 }
 
 /// <summary>Streams an ELF to elfldr's port; elfldr runs it when the connection closes.</summary>
-public sealed class ElfldrSender(string host, int port) : IElfldrSender
+public sealed class ElfldrSender(string host, int port, ConsoleDnsCache? dns = null) : IElfldrSender
 {
     private static readonly TimeSpan SettleTime = TimeSpan.FromMilliseconds(500);
 
@@ -83,7 +95,7 @@ public sealed class ElfldrSender(string host, int port) : IElfldrSender
             using var client = new TcpClient();
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(2));
-            await client.ConnectAsync(host, port, timeout.Token);
+            await ConnectAsync(client, timeout.Token);
             await Task.Delay(SettleTime, cancellationToken);
             // Readable with nothing to read means the peer closed (or reset) the connection.
             return !(client.Client.Poll(0, SelectMode.SelectRead) && client.Client.Available == 0);
@@ -102,7 +114,7 @@ public sealed class ElfldrSender(string host, int port) : IElfldrSender
             connect.CancelAfter(ConnectTimeout);
             try
             {
-                await client.ConnectAsync(host, port, connect.Token);
+                await ConnectAsync(client, connect.Token);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
@@ -125,5 +137,16 @@ public sealed class ElfldrSender(string host, int port) : IElfldrSender
         }
 
         client.Client.Shutdown(SocketShutdown.Send);
+    }
+
+    private async Task ConnectAsync(TcpClient client, CancellationToken cancellationToken)
+    {
+        if (dns is null)
+        {
+            await client.ConnectAsync(host, port, cancellationToken);
+            return;
+        }
+
+        await dns.ConnectTcpAsync(client, host, port, cancellationToken);
     }
 }

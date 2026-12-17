@@ -44,7 +44,19 @@ public sealed class ConsolesConfigurationTests
     {
         using var provider = Build();
 
+        var options = provider.GetRequiredService<IOptions<ConsolesOptions>>().Value;
         Assert.Empty(provider.GetRequiredService<IConsoleRegistry>().All);
+        Assert.Equal(300, options.DnsCacheSeconds);
+    }
+
+    [Fact]
+    public void Dns_cache_seconds_must_be_inside_a_day_and_can_be_turned_off()
+    {
+        var message = Failure(("PS5:DnsCacheSeconds", "86401"));
+        Assert.Contains("PS5:DnsCacheSeconds", message, StringComparison.Ordinal);
+
+        using var provider = Build(("PS5:DnsCacheSeconds", "0"));
+        Assert.Equal(0, provider.GetRequiredService<IOptions<ConsolesOptions>>().Value.DnsCacheSeconds);
     }
 
     [Fact]

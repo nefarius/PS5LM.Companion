@@ -50,14 +50,20 @@ public sealed class InferenceLease
     private readonly ConsoleSlot _slot;
     private int _released;
 
-    internal InferenceLease(InferenceRouter router, ConsoleRuntime console, ConsoleSlot slot)
+    internal InferenceLease(InferenceRouter router, ConsoleRuntime console, ConsoleSlot slot, CompanionStatus observed)
     {
         _router = router;
         _slot = slot;
         Console = console;
+        PeerAddress = observed.LlamaPeerAddress;
+        ObservedModel = observed.LoadedModel;
     }
 
     public ConsoleRuntime Console { get; }
+
+    public string? PeerAddress { get; }
+
+    public string? ObservedModel { get; }
 
     public void Release()
     {
@@ -179,7 +185,7 @@ public sealed class InferenceRouter
             // still free is of no use to anyone queued (a self-test waiting for its own console, say).
             if (Pick(alias, poolKey, eligible, affinityKey) is ({ } picked, var outcome))
             {
-                return new InferenceAdmission(Take(picked), AdmissionFailure.None, null, alias, outcome);
+                return Take(picked, pool, alias, outcome);
             }
 
             if (_waiters.Count >= _options.MaxQueuedRequests)
@@ -440,8 +446,14 @@ public sealed class InferenceRouter
         return null;
     }
 
-    private InferenceLease Take(ConsoleRuntime console)
+    private InferenceAdmission Take(ConsoleRuntime console, InferencePoolOptions pool, string alias, AffinityOutcome outcome)
     {
+        var observed = console.Store.Current;
+        if (EligibilityReason(observed, pool) is { } reason)
+        {
+            return InferenceAdmission.Fail(AdmissionFailure.NoReplica, reason);
+        }
+
         var slot = SlotOf(console);
         if (slot is null)
         {
@@ -451,7 +463,7 @@ public sealed class InferenceRouter
 
         slot.Active++;
         slot.LastAssigned = ++_sequence;
-        return new InferenceLease(this, console, slot);
+        return new InferenceAdmission(new InferenceLease(this, console, slot, observed), AdmissionFailure.None, null, alias, outcome);
     }
 
     private int ActiveOf(ConsoleRuntime console) => SlotOf(console)?.Active ?? 0;
@@ -480,7 +492,7 @@ public sealed class InferenceRouter
             else if (Pick(waiter.Alias, poolKey, eligible, waiter.AffinityKey) is ({ } picked, var outcome))
             {
                 _waiters.Remove(node);
-                waiter.Completion.TrySetResult(new InferenceAdmission(Take(picked), AdmissionFailure.None, null, waiter.Alias, outcome));
+                waiter.Completion.TrySetResult(Take(picked, pool, waiter.Alias, outcome));
             }
 
             node = next;

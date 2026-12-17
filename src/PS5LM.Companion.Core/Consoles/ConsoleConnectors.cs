@@ -15,7 +15,8 @@ public sealed record ConsoleConnectors(
     IReadOnlyList<IAppControlProvider>? AppControl = null,
     PayloadManagerRecovery? Recovery = null,
     SetupServices? UpdateCheck = null,
-    SetupManifest? Manifest = null);
+    SetupManifest? Manifest = null,
+    IPeerPin? Peer = null);
 
 /// <summary>Creates the network clients for one configured console.</summary>
 public interface IConsoleConnectorFactory

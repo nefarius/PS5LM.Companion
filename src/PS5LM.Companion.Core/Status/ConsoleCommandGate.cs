@@ -14,9 +14,11 @@ public sealed class ConsoleCommandGate
     /// <summary>Held while a command file is checked and written.</summary>
     public SemaphoreSlim Semaphore { get; } = new(1, 1);
 
-    /// <summary>Whether any command file is still waiting for the app to take it.</summary>
+    /// <summary>Whether a listing of the state folder contains a command file the app has not taken yet.</summary>
+    public static bool HasPending(IReadOnlyList<RemoteEntry>? entries) =>
+        entries?.Any(entry => !entry.IsDirectory && entry.Name is VariantProfile.LoadCommandFile or VariantProfile.UnloadCommandFile or VariantProfile.QuitCommandFile) == true;
+
+    /// <summary>Whether any command file is still waiting for the app to take it. One listing covers all three files.</summary>
     public static async Task<bool> IsPendingAsync(IPS5FileSystem fileSystem, StorageRoot root, CancellationToken cancellationToken) =>
-        await fileSystem.FileExistsAsync($"{root.FtpPath}/{VariantProfile.LoadCommandFile}", cancellationToken)
-        || await fileSystem.FileExistsAsync($"{root.FtpPath}/{VariantProfile.UnloadCommandFile}", cancellationToken)
-        || await fileSystem.FileExistsAsync($"{root.FtpPath}/{VariantProfile.QuitCommandFile}", cancellationToken);
+        HasPending(await fileSystem.TryListAsync(root.FtpPath, cancellationToken));
 }
