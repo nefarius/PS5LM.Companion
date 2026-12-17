@@ -32,6 +32,9 @@ public sealed class ConsoleDnsCache : IDisposable
     /// <summary>Bumps when a name is dropped, so pooled HTTP handlers open a new socket instead of keeping the old address.</summary>
     internal int HandlerGeneration => Volatile.Read(ref _handlerGeneration);
 
+    /// <summary>Runs after a caller has an entry and before it takes that entry's gate. Tests use it to sweep in that gap.</summary>
+    internal Action? BeforeWaiting { get; set; }
+
     /// <summary>Names still held. A failed, canceled, expired, or invalidated lookup does not count.</summary>
     internal int RetainedHosts
     {
@@ -54,35 +57,40 @@ public sealed class ConsoleDnsCache : IDisposable
         }
 
         var entry = EntryFor(host);
-        if (Fresh(entry) is { } cached)
-        {
-            return cached;
-        }
-
-        await entry.Gate.WaitAsync(token);
         try
         {
-            if (Fresh(entry) is { } ready)
+            if (Fresh(entry) is { } cached)
             {
-                return ready;
+                return cached;
             }
 
-            var generation = Volatile.Read(ref entry.Generation);
-            var addresses = await LookupAsync(host, token);
-            if (Caches && Volatile.Read(ref entry.Generation) == generation)
+            // Another lookup can sweep while this caller has the entry and has not taken the gate yet.
+            BeforeWaiting?.Invoke();
+            await entry.Gate.WaitAsync(token);
+            try
             {
-                Volatile.Write(ref entry.Current, new Snapshot(addresses, _clock.GetTimestamp(), generation));
-            }
+                if (Fresh(entry) is { } ready)
+                {
+                    return ready;
+                }
 
-            return addresses;
+                var generation = Volatile.Read(ref entry.Generation);
+                var addresses = await LookupAsync(host, token);
+                if (Caches && Volatile.Read(ref entry.Generation) == generation)
+                {
+                    Volatile.Write(ref entry.Current, new Snapshot(addresses, _clock.GetTimestamp(), generation));
+                }
+
+                return addresses;
+            }
+            finally
+            {
+                entry.Gate.Release();
+            }
         }
         finally
         {
-            entry.Gate.Release();
-            if (!Caches || Volatile.Read(ref entry.Current) is null)
-            {
-                Forget(host, entry);
-            }
+            Release(host, entry);
         }
     }
 
@@ -210,28 +218,33 @@ public sealed class ConsoleDnsCache : IDisposable
                 _entries.Add(host, entry = new Entry());
             }
 
+            entry.Borrowers++;
             return entry;
         }
     }
 
-    private void Forget(string host, Entry entry)
+    private void Release(string host, Entry entry)
     {
         lock (_entries)
         {
-            if (_entries.TryGetValue(host, out var current) && current == entry && Volatile.Read(ref entry.Current) is null)
+            entry.Borrowers--;
+            if (entry.Borrowers == 0
+                && Fresh(entry) is null
+                && _entries.TryGetValue(host, out var current)
+                && current == entry)
             {
                 _entries.Remove(host);
             }
         }
     }
 
-    /// <summary>Drops idle names with no live answer. The caller holds <see cref="_entries"/>.</summary>
+    /// <summary>Drops names nobody is using and that have no live answer. The caller holds <see cref="_entries"/>.</summary>
     private void SweepUnlocked()
     {
         List<string>? stale = null;
         foreach (var pair in _entries)
         {
-            if (pair.Value.Gate.CurrentCount > 0 && Fresh(pair.Value) is null)
+            if (pair.Value.Borrowers == 0 && Fresh(pair.Value) is null)
             {
                 (stale ??= []).Add(pair.Key);
             }
@@ -289,6 +302,8 @@ public sealed class ConsoleDnsCache : IDisposable
         public Snapshot? Current;
 
         public int Generation;
+
+        public int Borrowers;
     }
 
     private sealed class Snapshot(IPAddress[] addresses, long timestamp, int generation)

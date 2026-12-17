@@ -39,6 +39,31 @@ public sealed class ConsoleDnsCacheTests
     }
 
     [Fact]
+    public async Task A_lookup_that_has_not_taken_the_gate_is_not_swept()
+    {
+        var calls = 0;
+        var cache = new ConsoleDnsCache(TimeProvider.System, TimeSpan.FromMinutes(5), (host, _, _) =>
+        {
+            if (host == "ps5.lan")
+            {
+                calls++;
+            }
+
+            return Task.FromResult<IPAddress[]>([IPAddress.Loopback]);
+        });
+        cache.BeforeWaiting = () =>
+        {
+            cache.BeforeWaiting = null;
+            cache.ResolveAsync("other.lan", CancellationToken.None).GetAwaiter().GetResult();
+            cache.ResolveAsync("ps5.lan", CancellationToken.None).GetAwaiter().GetResult();
+        };
+
+        Assert.Equal(IPAddress.Loopback, Assert.Single(await cache.ResolveAsync("ps5.lan", CancellationToken.None)));
+        Assert.Equal(1, calls);
+        Assert.Equal(2, cache.RetainedHosts);
+    }
+
+    [Fact]
     public async Task Ipv6_is_queried_only_when_ipv4_has_no_address()
     {
         var families = new List<AddressFamily>();
