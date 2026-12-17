@@ -4,6 +4,7 @@ using System.Text;
 
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Http;
 
 using PS5LM.Companion.Core.Abstractions;
 using PS5LM.Companion.Core.Consoles;
@@ -83,7 +84,8 @@ public sealed class ConsoleConnectionProbeTests
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         using var stop = new CancellationTokenSource();
         var accepted = 0;
-        var serving = Task.Run(() => AcceptAsync(listener, () => Interlocked.Increment(ref accepted), stop.Token));
+        var workers = new List<Task>();
+        var serving = Task.Run(() => AcceptAsync(listener, () => Interlocked.Increment(ref accepted), stop.Token, workers));
         var cache = new ConsoleDnsCache(TimeProvider.System, TimeSpan.FromMinutes(5), (_, _, _) => Task.FromResult<IPAddress[]>([IPAddress.Loopback]));
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -96,35 +98,67 @@ public sealed class ConsoleConnectionProbeTests
             .AddSingleton<IConfiguration>(configuration)
             .AddPS5Connectivity(configuration);
         services.AddSingleton(cache);
+        foreach (var name in new[]
+        {
+            ConsoleConnectorFactory.LlamaClient,
+            ConsoleConnectorFactory.ExporterClient,
+            ConsoleConnectorFactory.PayloadManagerClient,
+            ConsoleConnectorFactory.VoidShellHttpClient,
+        })
+        {
+            DisableProxy(services, name);
+            DisableProxy(services, name + ConsoleConnectorFactory.FreshSuffix);
+        }
         await using var provider = services.BuildServiceProvider(validateScopes: true);
 
-        var pooled = provider.GetRequiredService<IHttpClientFactory>().CreateClient(ConsoleConnectorFactory.LlamaClient);
-        pooled.BaseAddress = new Uri($"http://ps5.lan:{port}/");
-        pooled.Timeout = TimeSpan.FromSeconds(2);
-        Assert.Equal(HttpStatusCode.OK, (await pooled.GetAsync("metrics")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await pooled.GetAsync("metrics")).StatusCode);
-        Assert.Equal(1, Volatile.Read(ref accepted));
+        try
+        {
+            var pooled = provider.GetRequiredService<IHttpClientFactory>().CreateClient(ConsoleConnectorFactory.LlamaClient);
+            pooled.BaseAddress = new Uri($"http://ps5.lan:{port}/");
+            pooled.Timeout = TimeSpan.FromSeconds(2);
+            Assert.Equal(HttpStatusCode.OK, (await pooled.GetAsync("metrics")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await pooled.GetAsync("metrics")).StatusCode);
+            Assert.Equal(1, Volatile.Read(ref accepted));
 
-        await provider.GetRequiredService<IConsoleProbe>().TestAsync(
-            new PS5Options
-            {
-                Host = "ps5.lan",
-                LlamaPort = port,
-                FtpPort = 1,
-                ExporterPort = 1,
-                ElfldrPort = 1,
-                VoidShellPort = 1,
-                PayloadManagerUrl = "http://ps5.lan:1/",
-            },
-            CancellationToken.None);
+            await provider.GetRequiredService<IConsoleProbe>().TestAsync(
+                new PS5Options
+                {
+                    Host = "ps5.lan",
+                    LlamaPort = port,
+                    FtpPort = 1,
+                    ExporterPort = 1,
+                    ElfldrPort = 1,
+                    VoidShellPort = 1,
+                    PayloadManagerUrl = "http://ps5.lan:1/",
+                },
+                CancellationToken.None);
 
-        Assert.True(Volatile.Read(ref accepted) > 1);
-        await stop.CancelAsync();
-        listener.Stop();
-        await serving;
+            Assert.True(Volatile.Read(ref accepted) > 1);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            listener.Stop();
+            await serving;
+            await Task.WhenAll(workers);
+        }
     }
 
-    private static async Task AcceptAsync(TcpListener listener, Action accepted, CancellationToken cancellationToken)
+    private static void DisableProxy(IServiceCollection services, string name)
+    {
+        services.Configure<HttpClientFactoryOptions>(name, options =>
+        {
+            options.HttpMessageHandlerBuilderActions.Add(builder =>
+            {
+                if (builder.PrimaryHandler is SocketsHttpHandler handler)
+                {
+                    handler.UseProxy = false;
+                }
+            });
+        });
+    }
+
+    private static async Task AcceptAsync(TcpListener listener, Action accepted, CancellationToken cancellationToken, List<Task> workers)
     {
         try
         {
@@ -132,7 +166,7 @@ public sealed class ConsoleConnectionProbeTests
             {
                 var client = await listener.AcceptTcpClientAsync(cancellationToken);
                 accepted();
-                _ = Task.Run(() => ServeAsync(client, cancellationToken), CancellationToken.None);
+                workers.Add(Task.Run(() => ServeAsync(client, cancellationToken), CancellationToken.None));
             }
         }
         catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException)
