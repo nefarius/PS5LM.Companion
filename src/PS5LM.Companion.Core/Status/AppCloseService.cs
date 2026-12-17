@@ -91,6 +91,10 @@ public sealed class AppCloseService(
                     }
                 }
             }
+            catch (ConsoleUnreachableException) when (!cancellationToken.IsCancellationRequested)
+            {
+                // Report the cleanup outcome even if the original address vanished while waiting for pickup.
+            }
             finally
             {
                 if (!taken)
@@ -103,8 +107,8 @@ public sealed class AppCloseService(
             if (!taken)
             {
                 var message = withdrawn
-                    ? $"{profile.DisplayName} did not take the quit request (is it running, and not busy loading?). The request was withdrawn."
-                    : $"{profile.DisplayName} did not take the quit request (is it running, and not busy loading?). The quit file could not be removed and may still be on the console.";
+                    ? $"Could not confirm that {profile.DisplayName} took the quit request. The quit file is no longer present."
+                    : $"Could not confirm withdrawal of the quit request. Check {path} on the original console before launching {profile.DisplayName} again.";
                 return new OperationResult(OperationOutcome.Unavailable, message);
             }
 
@@ -125,7 +129,7 @@ public sealed class AppCloseService(
         try
         {
             await fileSystem.DeleteAsync(path, cleanup.Token);
-            return true;
+            return !await fileSystem.FileExistsAsync(path, cleanup.Token);
         }
         catch (Exception ex) when (ex is ConsoleUnreachableException or OperationCanceledException)
         {

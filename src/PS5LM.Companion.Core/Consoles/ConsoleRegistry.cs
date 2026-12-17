@@ -140,34 +140,7 @@ public sealed class ConsoleRegistry : IConsoleRegistry, IDisposable
             return new ConsoleEditResult(ConsoleEditStatus.NotFound, $"The console '{key}' is not configured.");
         }
 
-        try
-        {
-            Changing?.Invoke(new ConsoleChange(ConsoleChangeKind.Removed, removed, null));
-            lock (_gate)
-            {
-                var backup = _state;
-                try
-                {
-                    _state = State.From(_state.All.Where(runtime => !string.Equals(runtime.Id, key, StringComparison.Ordinal)));
-                    Persist();
-                }
-                catch
-                {
-                    _state = backup;
-                    throw;
-                }
-            }
-        }
-        catch
-        {
-            removed = null;
-            throw;
-        }
-
-        if (removed is null)
-        {
-            return new ConsoleEditResult(ConsoleEditStatus.NotFound, $"The console '{key}' is not configured.");
-        }
+        Commit(new ConsoleChange(ConsoleChangeKind.Removed, removed, null));
 
         try
         {
@@ -230,22 +203,7 @@ public sealed class ConsoleRegistry : IConsoleRegistry, IDisposable
 
         try
         {
-            Changing?.Invoke(new ConsoleChange(replacing ? ConsoleChangeKind.Replaced : ConsoleChangeKind.Added, previous, created));
-            lock (_gate)
-            {
-                var backup = _state;
-                try
-                {
-                    var kept = _state.All.Where(runtime => !string.Equals(runtime.Id, key, StringComparison.Ordinal));
-                    _state = State.From(kept.Append(created));
-                    Persist();
-                }
-                catch
-                {
-                    _state = backup;
-                    throw;
-                }
-            }
+            Commit(new ConsoleChange(replacing ? ConsoleChangeKind.Replaced : ConsoleChangeKind.Added, previous, created));
         }
         catch
         {
@@ -270,7 +228,29 @@ public sealed class ConsoleRegistry : IConsoleRegistry, IDisposable
     private ConsoleRuntime Create(string id, PS5Options options, ConsoleSource source) =>
         new(id, options, _factory.Create(id, options), _time, source);
 
-    private void Persist() => _store?.Save(_state.All
+    // The caller holds _order. Keep the old snapshot readable until both persistence and retirement succeed.
+    private void Commit(ConsoleChange change)
+    {
+        var kept = _state.All.Where(runtime => runtime != change.Previous).ToArray();
+        var next = State.From(change.Current is { } current ? kept.Append(current) : kept);
+        Persist(next);
+        try
+        {
+            Changing?.Invoke(change with { UnchangedOptions = kept.Select(runtime => runtime.Options).ToArray() });
+        }
+        catch
+        {
+            Persist(_state);
+            throw;
+        }
+
+        lock (_gate)
+        {
+            _state = next;
+        }
+    }
+
+    private void Persist(State state) => _store?.Save(state.All
         .Where(runtime => runtime.Source == ConsoleSource.User)
         .Select(runtime => new StoredConsole(runtime.Id, runtime.Options))
         .ToList());

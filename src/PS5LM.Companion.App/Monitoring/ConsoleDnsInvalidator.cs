@@ -37,6 +37,6 @@ internal sealed class ConsoleDnsInvalidator : IHostedService
     {
         // Before the registry publishes the replacement, and only for the console that is changing. Another console
         // keeps the sockets that match the status already observed for it.
-        _cache.DropDestinations(change.Previous?.Options, change.Current?.Options);
+        _cache.DropDestinations(change.Previous?.Options, change.Current?.Options, change.UnchangedOptions);
     }
 }

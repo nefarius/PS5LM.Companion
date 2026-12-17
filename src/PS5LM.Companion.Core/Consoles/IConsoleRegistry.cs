@@ -22,6 +22,9 @@ public enum ConsoleChangeKind
 /// <summary>A console was added, removed, or replaced. A replacement may also change the id.</summary>
 public sealed record ConsoleChange(ConsoleChangeKind Kind, ConsoleRuntime? Previous, ConsoleRuntime? Current)
 {
+    /// <summary>Other consoles whose destinations must stay live during prepublication.</summary>
+    public IReadOnlyList<PS5Options> UnchangedOptions { get; init; } = [];
+
     /// <summary>The replacement moved this console to another id. Subscribers keying state by id must follow it.</summary>
     public bool IsRename =>
         Kind == ConsoleChangeKind.Replaced
@@ -50,7 +53,7 @@ public interface IConsoleRegistry
     IReadOnlyList<ConsoleRuntime> All { get; }
 
     /// <summary>
-    /// Raised before a console is added, removed or replaced, while that change is still private.
+    /// Raised after a successful save but before a console is added, removed or replaced.
     /// A subscriber retires transports here and must not call back into the registry. Not raised for a rejected edit.
     /// </summary>
     event Action<ConsoleChange>? Changing;

@@ -210,6 +210,32 @@ public sealed class ConsoleDnsSharingTests
     }
 
     [Fact]
+    public async Task Overlapping_console_and_manager_names_keep_the_configured_records_answers_and_pools()
+    {
+        var options = new ConsolesOptions();
+        options.Consoles["fixed"] = new PS5Options { Host = "fixed.lan", PayloadManagerUrl = "http://manager.lan:8084/" };
+        using var registry = new ConsoleRegistry(options, new FakeConnectorFactory(), TimeProvider.System);
+        var calls = 0;
+        using var cache = Cache((_, _) => [IPAddress.Parse($"192.0.2.{++calls}")]);
+        var invalidator = new ConsoleDnsInvalidator(registry, cache);
+        var host = await cache.ResolveAsync("fixed.lan", CancellationToken.None);
+        var manager = await cache.ResolveAsync("manager.lan", CancellationToken.None);
+        var shared = new PS5Options { Host = "manager.lan", PayloadManagerUrl = "http://FIXED.lan:8084/" };
+
+        Assert.True(registry.Add("other", shared).Succeeded);
+        Assert.True(registry.Update("other", new PS5Options { Host = "other.lan" }).Succeeded);
+        Assert.True(registry.Update("other", shared).Succeeded);
+        Assert.True(registry.Remove("other").Succeeded);
+
+        Assert.Equal(0, cache.GenerationFor("fixed.lan"));
+        Assert.Equal(0, cache.GenerationFor("manager.lan"));
+        Assert.True(cache.GenerationFor("other.lan") > 0);
+        Assert.Equal(host, await cache.ResolveAsync("fixed.lan", CancellationToken.None));
+        Assert.Equal(manager, await cache.ResolveAsync("manager.lan", CancellationToken.None));
+        await invalidator.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
     public async Task An_edit_retires_sockets_before_the_console_is_visible()
     {
         using var cache = Cache((_, _) => [IPAddress.Loopback]);

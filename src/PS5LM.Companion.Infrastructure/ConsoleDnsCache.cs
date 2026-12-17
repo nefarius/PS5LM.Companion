@@ -172,24 +172,18 @@ public sealed class ConsoleDnsCache : IDisposable
     /// Drops the cached answers and the HTTP sockets of the consoles being edited or removed. Called before the
     /// registry publishes the replacement, and only for those consoles' hosts.
     /// </summary>
-    public void DropDestinations(PS5Options? previous, PS5Options? current)
+    public void DropDestinations(PS5Options? previous, PS5Options? current, IEnumerable<PS5Options>? unchanged = null)
     {
-        var hosts = new List<string>();
-        Collect(previous);
-        Collect(current);
-        RetireSockets(hosts);
-        return;
-
-        void Collect(PS5Options? options)
+        var hosts = new[] { previous, current }.OfType<PS5Options>().SelectMany(Names)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // Either role can overlap: a submitted manager URL may name another console's primary host.
+        hosts.ExceptWith((unchanged ?? []).SelectMany(Names));
+        foreach (var host in hosts)
         {
-            if (options is null)
-            {
-                return;
-            }
-
-            Invalidate(options);
-            hosts.AddRange(Names(options));
+            Invalidate(host);
         }
+
+        RetireSockets(hosts);
     }
 
     /// <summary>
@@ -407,6 +401,10 @@ public sealed class ConsoleDnsCache : IDisposable
         if (!string.IsNullOrWhiteSpace(options.Host))
         {
             yield return options.Host.Trim();
+            if (Uri.TryCreate($"http://{options.Host.Trim()}/", UriKind.Absolute, out var origin))
+            {
+                yield return origin.IdnHost;
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(options.PayloadManagerUrl)

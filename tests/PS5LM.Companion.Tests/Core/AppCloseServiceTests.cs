@@ -47,16 +47,20 @@ public sealed class AppCloseServiceTests
         Assert.DoesNotContain(QuitFile, fs.Files.Keys);
     }
 
-    [Fact]
-    public async Task A_quit_file_that_cannot_be_removed_is_not_reported_as_withdrawn()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_quit_file_that_cannot_be_removed_is_not_reported_as_withdrawn(bool throws)
     {
         var (service, fs, _) = Harness();
-        fs.FailDeletes = true;
+        fs.FailDeletes = throws;
+        fs.IgnoreDeletes = !throws;
 
         var result = await service.CloseAsync(PS5Variant.PS5LM, CancellationToken.None);
 
         Assert.Equal(OperationOutcome.Unavailable, result.Outcome);
         Assert.Contains(QuitFile, fs.Files.Keys);
+        Assert.Contains(QuitFile, result.Message);
         Assert.DoesNotContain("withdrawn", result.Message, StringComparison.OrdinalIgnoreCase);
     }
 
