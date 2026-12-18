@@ -63,6 +63,39 @@ public sealed class ConsoleDnsSharingTests
     }
 
     [Fact]
+    public async Task A_held_upload_stays_on_the_peer_that_accepted_the_session()
+    {
+        await using var server = await FtpServerFixture.StartAsync();
+        var calls = 0;
+        using var cache = Cache((_, _) =>
+        {
+            calls++;
+            return calls == 1 ? [IPAddress.Loopback] : [IPAddress.Parse("192.0.2.1")];
+        });
+        using var files = new FtpFileSystem(
+            new PS5Options { Host = "ps5.lan", FtpPort = server.Port },
+            NullLogger<FtpFileSystem>.Instance,
+            cache);
+
+        await using var hold = await files.HoldAddressAsync(CancellationToken.None);
+        await using (var first = new MemoryStream("one"u8.ToArray()))
+        {
+            await files.UploadAsync(first, "/held-upload.bin", null, CancellationToken.None);
+        }
+
+        cache.Invalidate("ps5.lan");
+        _ = await files.TrySetPermissionsAsync("/held-upload.bin", "755", CancellationToken.None);
+        await using (var second = new MemoryStream("two"u8.ToArray()))
+        {
+            await files.UploadAsync(second, "/held-upload.bin", null, CancellationToken.None);
+        }
+
+        Assert.Equal(1, calls);
+        Assert.Equal(["127.0.0.1"], files.PinnedTargets);
+        Assert.Equal("two", await File.ReadAllTextAsync(server.Local("/held-upload.bin")));
+    }
+
+    [Fact]
     public async Task Independent_ftp_calls_do_not_inherit_or_change_a_commands_peer()
     {
         await using var server = FtpsrvStandIn.Start();

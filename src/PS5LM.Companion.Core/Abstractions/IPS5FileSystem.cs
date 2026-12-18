@@ -63,6 +63,13 @@ public interface IPS5FileSystem
     Task DeleteAsync(string path, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Best-effort permission change. False when the server refused, the mode is not octal, or the path is unsafe.
+    /// A failure must not fail the surrounding install.
+    /// </summary>
+    Task<bool> TrySetPermissionsAsync(string path, string octalMode, CancellationToken cancellationToken) =>
+        Task.FromResult(false);
+
+    /// <summary>
     /// The first control connection selects the peer for subsequent command operations in this async flow.
     /// A connection test can drop the shared DNS answer without moving a command already in progress onto another machine.
     /// </summary>

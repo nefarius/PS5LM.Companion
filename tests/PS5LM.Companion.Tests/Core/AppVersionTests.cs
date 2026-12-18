@@ -8,6 +8,7 @@ public sealed class AppVersionTests
     [InlineData("01.009.001", 0, 9, 1)]
     [InlineData("01.010.000", 0, 10, 0)]
     [InlineData("01.011.000", 0, 11, 0)]
+    [InlineData("01.012.000", 0, 12, 0)]
     [InlineData("02.000.000", 1, 0, 0)]
     public void Content_version_decodes_to_major_minor_patch(string raw, int major, int minor, int patch)
     {
@@ -29,6 +30,7 @@ public sealed class AppVersionTests
 
     [Theory]
     [InlineData("v0.11.0")]
+    [InlineData("v0.12.0")]
     [InlineData("V0.9.1")]
     public void A_manifest_tag_parses(string tag)
     {
@@ -61,5 +63,16 @@ public sealed class AppVersionTests
 
         Assert.True(installed.CompareTo(pinned) < 0);
         Assert.Equal(0, AppVersion.OwnStorage.CompareTo(pinned));
+    }
+
+    [Fact]
+    public void Asymmetric_kv_starts_at_0_12_0()
+    {
+        Assert.True(AppVersion.TryParseContentVersion("01.012.000", out var content));
+        Assert.True(AppVersion.TryParseTag("v0.12.0", out var tag));
+
+        Assert.Equal(AppVersion.AsymmetricKv, content);
+        Assert.Equal(AppVersion.AsymmetricKv, tag);
+        Assert.True(AppVersion.OwnStorage.CompareTo(AppVersion.AsymmetricKv) < 0);
     }
 }

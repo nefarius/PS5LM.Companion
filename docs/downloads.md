@@ -31,7 +31,9 @@ The app writes a line to `app.log` when it opens the GPU:
 device 1 Vulkan0 (AMD Radeon ...): 11.38 / 14.00 GiB free
 ```
 
-The last line that is not the CPU device is the free memory. `settings.json` supplies `ctx_cap` (default 65536) and `kv_type` (`auto`, `f16`, `q8_0` or `q4_0`). A missing file, a log with no GPU line, a log larger than 8 MiB, or a console that cannot be read, uses `HuggingFace:DefaultBudgetGib` (11.38, the memory PS5LM was calibrated at). The caption under the file list says which one was used.
+The last line that is not the CPU device is the free memory. `settings.json` supplies `ctx_cap` (default 65536) and `kv_type` (`auto`, `f16`, `q8_0`, `q8_0/q4_0` or `q4_0`). A missing file, a log with no GPU line, a log larger than 8 MiB, or a console that cannot be read, uses `HuggingFace:DefaultBudgetGib` (11.38, the memory PS5LM was calibrated at). The caption under the file list says which one was used.
+
+Automatic planning may choose `q8_0/q4_0` only on PS5LM 0.12.0 or newer. That type stores keys as `q8_0` and values as `q4_0`. PS5LM 0.11.0 and older, PS5LM Plus, and a console whose `param.json` cannot be read, stay on `f16`, `q8_0` and `q4_0` unless `settings.json` forces `q8_0/q4_0`.
 
 While the page stays open it rereads the log and the settings every 30 seconds, and replans the open repository when the free memory or those limits change.
 

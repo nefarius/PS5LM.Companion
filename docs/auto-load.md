@@ -43,13 +43,14 @@ The two keys have the same meaning on every version this companion treats as ins
 
 | App | Versions |
 |---|---|
-| PS5LM | 0.9.1, 0.10.0 and 0.11.0 |
+| PS5LM | 0.9.1, 0.10.0, 0.11.0 and 0.12.0 |
 | PS5LM Plus | 0.7.0 through 0.8.3 |
 
-Which state folder is used is unchanged: PS5LM 0.9.1 and 0.10.0 use `/data/PS5LM` only, PS5LM 0.11.0 and PS5LM Plus
+Which state folder is used is unchanged: PS5LM 0.9.1 and 0.10.0 use `/data/PS5LM` only, PS5LM 0.11.0, 0.12.0 and PS5LM Plus
 also use the title's own storage, and a missing or unreadable `param.json` checks both and prefers `/data/PS5LM` when
-they tie. See [setup.md](setup.md).
+they tie. A write keeps every other `settings.json` key, including 0.12.0's `kv_type` (`q8_0/q4_0`), `disk_cache` and
+`disk_cache_mib`. See [setup.md](setup.md).
 
-Sources: [PS5LM settings](https://github.com/cobanov/PS5LM/blob/v0.11.0/ps5/app/settings.cpp),
-[PS5LM launch choice](https://github.com/cobanov/PS5LM/blob/v0.11.0/ps5/app/main.cpp),
+Sources: [PS5LM settings](https://github.com/cobanov/PS5LM/blob/v0.12.0/ps5/app/settings.cpp),
+[PS5LM launch choice](https://github.com/cobanov/PS5LM/blob/v0.12.0/ps5/app/main.cpp),
 [PS5LM Plus settings](https://github.com/abhi245y/PS5LM-Plus/blob/v0.8.3/ps5/app/settings.cpp).

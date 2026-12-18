@@ -89,6 +89,9 @@ In a container, mount `/data` so downloads are cached, and pass `--upgrade-paylo
    into `/data/homebrew/<title>`, so ShadowMountPlus never scans a half-copied app. An app that is already installed is left in
    place, including when its `param.json` differs from the pin, and the report points at [`update --apps`](update.md).
    `setup --force` overwrites that app in place with `param.json` last; nothing is deleted, so models in the folder stay.
+   After each upload of `eboot.bin` or `sce_module/libc.prx`, setup and `update --apps` try `CHMOD 755` on that file
+   (and `SITE CHMOD` if the server answers 500 or 502), on the same console that received the upload. A refused mode
+   is a warning that names the file, and the install continues.
 10. Wait up to 3 minutes for ShadowMountPlus to register the title (VoidShell's library, else its log
     `/data/shadowmount/debug.log`). Nothing can force a scan; ShadowMountPlus pauses while a game runs. When
     ShadowMountPlus is not running, setup says so and does not wait, and it does not ask VoidShell to rescan.
@@ -228,6 +231,12 @@ running title. If ftpsrv is dead, plain `update` uploads and launches the pinned
 To go back to upstream once it ships the BFS upload path, repin `version`, `url` and `sha256` of `ftpsrv` and run
 `setup --verify-manifest`.
 
+PS5LM 0.11.0 and 0.12.0 also ship `/app0/payloads/ps5lm-ftpsrv.elf`. That helper binds `127.0.0.1:2123` only, uses the
+process name `ps5lm-ftpsrv`, starts on demand for the app's own `/data` writes, and only stops a previous
+`ps5lm-ftpsrv`. It has no settings or environment switch, and none is needed: the companion's LAN FTP stays
+`nefarius/ftpsrv` (`ftpsrv.elf` on port 2121). Ready checks and `update --restart` match the process name
+`ftpsrv.elf` exactly, so a running `ps5lm-ftpsrv` is not treated as the companion FTP server.
+
 ## ShadowMountPlus configuration
 
 ShadowMountPlus 1.7beta12 stores settings as configuration format v2. The first launch of that build converts an existing
@@ -268,8 +277,9 @@ outage cannot fail a pull request.
 
 ## App versions on one companion
 
-A cluster can keep consoles on PS5LM 0.9.1, 0.10.0 and 0.11.0 at the same time. The companion reads each console's
-`/data/homebrew/<title>/sce_sys/param.json` and uses its `contentVersion` (`01.009.001` is 0.9.1, `01.011.000` is 0.11.0).
+A cluster can keep consoles on PS5LM 0.9.1, 0.10.0, 0.11.0 and 0.12.0 at the same time. The companion reads each console's
+`/data/homebrew/<title>/sce_sys/param.json` and uses its `contentVersion` (`01.009.001` is 0.9.1, `01.011.000` is 0.11.0,
+`01.012.000` is 0.12.0).
 
 | Installed PS5LM | Where the companion looks for state |
 |---|---|
@@ -277,7 +287,13 @@ A cluster can keep consoles on PS5LM 0.9.1, 0.10.0 and 0.11.0 at the same time. 
 | 0.11.0 or newer | `/data/PS5LM`, and the app's own storage at `/mnt/sandbox/PPSA99575_000/download0/PS5LM` (the app sees `/download0/PS5LM`) when the HEN keeps `/data` closed |
 | Missing or unreadable `param.json` | Both of those folders. `/data/PS5LM` wins when both hold state and the `app.log` times are missing or equal |
 
-When 0.11.0 has state in both folders, the one with the newer `app.log` is the one in use. PS5LM Plus is unchanged: it already used its own storage (`PPSA99581`) whenever `/data` was closed, on every version this companion supports.
+When 0.11.0 or 0.12.0 has state in both folders, the one with the newer `app.log` is the one in use. PS5LM Plus is unchanged: it already used its own storage (`PPSA99581`) whenever `/data` was closed, on every version this companion supports.
+
+0.12.0 keeps the same state paths, command files, port 8081, `app.log` GPU line and `/metrics` counters as 0.11.0.
+`param.json` still names `PPSA99575` and adds PS5 Pro / flexible-memory fields the companion does not need to read.
+The planner may choose the asymmetric KV cache `q8_0/q4_0` on PS5LM 0.12.0 or newer. An older PS5LM, PS5LM Plus, or a
+console whose version cannot be read, keeps `f16`, `q8_0` and `q4_0`. An explicit `"kv_type": "q8_0/q4_0"` in
+`settings.json` is still honoured when the version cannot be read.
 
 `setup` does not move a console to the pinned app. `update --apps` replaces an older app, and leaves an app newer than the pin in place unless `--force`. The dashboard flags an app only when it is older than the pin (or its `param.json` differs and the version cannot be read). It does not flag a newer app.
 

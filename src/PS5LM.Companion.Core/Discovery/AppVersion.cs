@@ -15,6 +15,9 @@ public static class AppVersion
     /// <summary>v0.11.0, when PS5LM started keeping its files in the app's own storage.</summary>
     public static SemanticVersion OwnStorage { get; } = Parsed("0.11.0");
 
+    /// <summary>v0.12.0, when PS5LM started accepting the asymmetric <c>q8_0/q4_0</c> KV cache type.</summary>
+    public static SemanticVersion AsymmetricKv { get; } = Parsed("0.12.0");
+
     /// <summary>Parses a content version such as <c>01.009.001</c> (0.9.1) or <c>01.011.000</c> (0.11.0).</summary>
     public static bool TryParseContentVersion(string? raw, out SemanticVersion version)
     {

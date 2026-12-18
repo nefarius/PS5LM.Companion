@@ -160,6 +160,35 @@ public sealed class FtpFileSystemTests : IAsyncLifetime
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => disposed.DirectoryExistsAsync("/data", CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("rwx")]
+    [InlineData("75")]
+    [InlineData("7555")]
+    [InlineData("778")]
+    public async Task An_invalid_chmod_mode_is_refused_without_failing(string mode)
+    {
+        Assert.False(await _fs.TrySetPermissionsAsync("/data/PS5LM/app.log", mode, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_chmod_path_with_a_line_break_is_refused_without_failing()
+    {
+        Assert.False(await _fs.TrySetPermissionsAsync("/data/PS5LM/app.log\nSITE CHMOD 777 /", "755", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Chmod_does_not_throw_when_the_server_cannot_set_the_mode()
+    {
+        Directory.CreateDirectory(_server.Local("/data/homebrew/PPSA99575"));
+        await File.WriteAllTextAsync(_server.Local("/data/homebrew/PPSA99575/eboot.bin"), "ELF");
+
+        var changed = await _fs.TrySetPermissionsAsync("/data/homebrew/PPSA99575/eboot.bin", "755", CancellationToken.None);
+
+        Assert.True(File.Exists(_server.Local("/data/homebrew/PPSA99575/eboot.bin")));
+        _ = changed;
+    }
+
     [Fact]
     public async Task A_stopped_server_is_reported_as_an_unreachable_console()
     {

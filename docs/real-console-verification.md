@@ -62,6 +62,11 @@ Optional port overrides: `PS5_LIVE_FTP_PORT` (default `2121`), `PS5_LIVE_PM_PORT
 - State root: `/data/PS5LM` for both apps when the HEN opens `/data`. When it does not, PS5LM Plus uses
   `/mnt/sandbox/PPSA99581_000/download0/PS5LM`, and PS5LM 0.11.0 or newer uses `/mnt/sandbox/PPSA99575_000/download0/PS5LM`.
   The app sees either as `/download0/PS5LM`. PS5LM 0.9.1 and 0.10.0 only use `/data/PS5LM`.
+- PS5LM 0.12.0 (`contentVersion` `01.012.000`) uses the same command files, port 8081 and state roots as 0.11.0.
+  Hub Fit may plan `q8_0/q4_0` on that version. After `setup` or `update --apps`, `eboot.bin` and
+  `sce_module/libc.prx` should be mode 755 when the FTP server accepted `CHMOD`.
+- PS5LM's bundled `ps5lm-ftpsrv` listens on `127.0.0.1:2123` only. The companion still talks to `ftpsrv.elf` on
+  port 2121. A process list that shows `ps5lm-ftpsrv` must not be treated as the companion FTP server.
 - llama-server (8081) only listens once a model is loaded; ps5-exporter listens on 9100.
 
 ## Checklist
@@ -84,8 +89,10 @@ Start the companion with `PS5__Consoles__<id>__Host=<console>` and open the dash
 7. **Storage**: with ps5-exporter running, free space shows on the dashboard and a download larger than the free
    space is refused before downloading. Without it, uploads are attempted.
 8. **App storage**: on a sandboxed PS5LM Plus, loading a model from `/app0/models` works and uploads land in the
-   sandbox folder. On PS5LM 0.11.0 with `/data` closed, load, unload and upload use
+   sandbox folder. On PS5LM 0.11.0 or 0.12.0 with `/data` closed, load, unload and upload use
    `/mnt/sandbox/PPSA99575_000/download0/PS5LM`. A console still on 0.9.1 or 0.10.0 keeps using `/data/PS5LM`.
+   On 0.12.0, Downloads may show `q8_0/q4_0` when that cache fits. Confirm Payload Manager's process list can
+   show `ps5lm-ftpsrv` while FTP on 2121 still answers, and that `update --restart` still hands over `ftpsrv.elf`.
 9. **Both installed**: with both apps present and `PS5:Consoles:{id}:Variant` unset, the dashboard explains how to choose.
 10. **App check**: the pinned fork `v1.1.1-nefarius.5` on port 7007 is required. The *PS5LM app* card lists both titles
     as installed and marks the running one as running (`running_app`, including while the home screen has focus). The
