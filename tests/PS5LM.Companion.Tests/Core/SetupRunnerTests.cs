@@ -584,11 +584,11 @@ public sealed class SetupRunnerTests
 
         Assert.Equal(0, report.ExitCode);
         var events = harness.Events;
-        Assert.Equal("upload:pldmgr_v0.6.5.elf", events[0]);
+        Assert.Equal("upload:pldmgr_v0.6.6.elf", events[0]);
         var elfldrLoad = events.IndexOf("load:elfldr.elf");
         var shutdown = events.IndexOf("shutdown");
         Assert.InRange(elfldrLoad, 1, shutdown - 1);
-        Assert.Equal("elfldr-send:pldmgr_v0.6.5.elf", events[shutdown + 1]);
+        Assert.Equal("elfldr-send:pldmgr_v0.6.6.elf", events[shutdown + 1]);
         Assert.Contains(report.Lines, l => l.Component == "Payload Manager" && l.Message.StartsWith("Upgraded", StringComparison.Ordinal));
     }
 
@@ -640,12 +640,12 @@ public sealed class SetupRunnerTests
         var report = await harness.Runner(SetupHarness.Options() with { UpgradePayloadManager = true }).RunAsync(CancellationToken.None);
 
         Assert.Equal(0, report.ExitCode);
-        Assert.DoesNotContain("upload:pldmgr_v0.6.5.elf", harness.Events);
-        const string expectedPath = PayloadManagerUpgrade.SelfUpdateDirectory + "pldmgr_v0.6.5.elf";
+        Assert.DoesNotContain("upload:pldmgr_v0.6.6.elf", harness.Events);
+        const string expectedPath = PayloadManagerUpgrade.SelfUpdateDirectory + "pldmgr_v0.6.6.elf";
         Assert.True(harness.Files.Has(expectedPath));
         Assert.Contains((expectedPath + ".part", expectedPath), harness.Files.Moves);
         Assert.Contains("shutdown", harness.Events);
-        Assert.Contains("elfldr-send:pldmgr_v0.6.5.elf", harness.Events);
+        Assert.Contains("elfldr-send:pldmgr_v0.6.6.elf", harness.Events);
         Assert.Contains(report.Lines, l => l.Component == "Payload Manager" && l.Status == SetupStatus.Ok && l.Message.StartsWith("Upgraded", StringComparison.Ordinal));
     }
 

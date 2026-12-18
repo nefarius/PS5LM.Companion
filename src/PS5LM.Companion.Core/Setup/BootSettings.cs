@@ -31,6 +31,7 @@ public static class BootSettings
     private static readonly string[] KnownExternalOnionHenSha256 =
     [
         "1b9d2714729440f52a9e637f626027fa3ccfc8f3ebd56c723095ad4d6b31b922", // v1.0.0-beta2
+        "7a3dcbaef129e78a1bac3a5b7044ba8ff1fcb03a1e762a00ef32ab5a638e993b", // v1.0.0-beta7
     ];
 
     /// <summary>Payload Manager 0.6.0 is the first release whose <c>get_config</c> reports <c>AUTOLOAD_DELAY</c>.</summary>

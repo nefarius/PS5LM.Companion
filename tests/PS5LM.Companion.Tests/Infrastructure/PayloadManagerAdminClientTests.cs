@@ -103,7 +103,7 @@ public sealed class PayloadManagerAdminClientTests
     {
         var handler = new StubHandler(_ => Text("OK"));
         await Client(handler).UploadAsync("elfldr.elf", new MemoryStream([1, 2, 3]), CancellationToken.None);
-        await Client(handler).UploadAsync("pldmgr_v0.6.5.elf", new MemoryStream([1, 2, 3]), replace: true, CancellationToken.None);
+        await Client(handler).UploadAsync("pldmgr_v0.6.6.elf", new MemoryStream([1, 2, 3]), replace: true, CancellationToken.None);
 
         Assert.Equal(2, handler.Requests.Count);
 
@@ -117,7 +117,7 @@ public sealed class PayloadManagerAdminClientTests
         var replace = handler.Requests[1];
         Assert.Equal(HttpMethod.Post, replace.Method);
         Assert.Equal("/manage:upload", replace.RequestUri!.AbsolutePath);
-        Assert.Equal("?filename=pldmgr_v0.6.5.elf&mode=replace", replace.RequestUri.Query);
+        Assert.Equal("?filename=pldmgr_v0.6.6.elf&mode=replace", replace.RequestUri.Query);
         Assert.Equal("1", replace.Headers.GetValues("X-PLDMGR-Request").Single());
         Assert.Equal("application/octet-stream", replace.Content!.Headers.ContentType!.MediaType);
     }

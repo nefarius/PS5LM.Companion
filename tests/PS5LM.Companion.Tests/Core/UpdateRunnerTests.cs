@@ -673,9 +673,9 @@ public sealed class UpdateRunnerTests
         var report = await Runner(harness, upgradePayloadManager: true).RunAsync(CancellationToken.None);
 
         Assert.Equal(0, report.ExitCode);
-        Assert.Equal("0.6.5", harness.Version);
-        Assert.True(harness.Files.Has(PayloadManagerUpgrade.SelfUpdateDirectory + "pldmgr_v0.6.5.elf"));
-        Assert.DoesNotContain("upload:pldmgr_v0.6.5.elf", harness.Events);
+        Assert.Equal("0.6.6", harness.Version);
+        Assert.True(harness.Files.Has(PayloadManagerUpgrade.SelfUpdateDirectory + "pldmgr_v0.6.6.elf"));
+        Assert.DoesNotContain("upload:pldmgr_v0.6.6.elf", harness.Events);
         Assert.Equal(1, harness.Messages.Count(m => m.StartsWith("Checking Payload Manager on ", StringComparison.Ordinal)));
         Assert.Contains(report.Lines, l => l.Component == "Payload Manager" && l.Status == SetupStatus.Ok && l.Message.StartsWith("Upgraded", StringComparison.Ordinal));
     }
@@ -982,7 +982,7 @@ public sealed class UpdateRunnerTests
         {
             List = harness.Autoload.List.Replace("local/kstuff-lite,!8000,", string.Empty, StringComparison.Ordinal),
         };
-        harness.PinOnionHen("v1.0.0-beta7");
+        harness.PinOnionHen("v1.0.0-beta9");
         Stale(harness, "onionhen.elf");
         harness.Events.Clear();
 
@@ -1004,7 +1004,7 @@ public sealed class UpdateRunnerTests
         {
             List = harness.Autoload.List.Replace("local/kstuff-lite,!8000,", string.Empty, StringComparison.Ordinal),
         };
-        harness.PinOnionHen("v1.0.0-beta7");
+        harness.PinOnionHen("v1.0.0-beta9");
         Stale(harness, "onionhen.elf");
         harness.Events.Clear();
 
@@ -1026,7 +1026,7 @@ public sealed class UpdateRunnerTests
         {
             List = harness.Autoload.List.Replace("local/kstuff-lite,!8000,", string.Empty, StringComparison.Ordinal),
         };
-        harness.PinOnionHen("v1.0.0-beta7");
+        harness.PinOnionHen("v1.0.0-beta9");
         Stale(harness, "onionhen.elf");
         harness.Events.Clear();
 
@@ -1044,7 +1044,7 @@ public sealed class UpdateRunnerTests
         {
             List = harness.Autoload.List.Replace("local/kstuff-lite,!8000,", string.Empty, StringComparison.Ordinal),
         };
-        harness.PinOnionHen("v1.0.0-beta7");
+        harness.PinOnionHen("v1.0.0-beta9");
         Stale(harness, "onionhen.elf");
         harness.Events.Clear();
         await Runner(harness).RunAsync(CancellationToken.None);

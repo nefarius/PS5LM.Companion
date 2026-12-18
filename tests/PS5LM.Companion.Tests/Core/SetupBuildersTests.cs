@@ -17,7 +17,10 @@ public sealed class SetupBuildersTests
         Assert.Equal(6000, manifest.Payloads.Single(p => p.Id == "elfldr").DelayAfterMs);
         Assert.Equal(8000, manifest.Payloads.Single(p => p.Id == "kstuff-lite").DelayAfterMs);
         Assert.Equal(25000, manifest.Payloads.Single(p => p.Id == "onionhen").DelayAfterMs);
-        Assert.Equal("v1.0.0-beta7", manifest.Payloads.Single(p => p.Id == "onionhen").Version);
+        Assert.Equal("0.6.6", manifest.PayloadManager.Version);
+        Assert.Equal("pldmgr_v0.6.6.elf", manifest.PayloadManager.FileName);
+        Assert.Equal("v1.0.0-beta9", manifest.Payloads.Single(p => p.Id == "onionhen").Version);
+        Assert.Equal("v1.17", manifest.Payloads.Single(p => p.Id == "ps5-web-file-manager").Version);
         Assert.Equal(5000, manifest.Payloads.Single(p => p.Id == "shadowmountplus").DelayAfterMs);
         Assert.Equal(
             "local/elfldr,!6000,local/kstuff-lite,!8000,local/ftpsrv,!3000,local/voidshell,!3000,local/onionhen,!25000,local/shadowmountplus,!5000,local/ps5-web-file-manager",
@@ -55,10 +58,10 @@ public sealed class SetupBuildersTests
     }
 
     [Theory]
-    [InlineData("\"sha256\": \"f1ae270dd4dfafba1a8f186f8437d0c0821fa4eaf9a91ddd25846a9da498102d\"", "\"sha256\": \"XYZ\"")]
+    [InlineData("\"sha256\": \"43817f3d8bc7ab7fde0d38b042b16bd5593999ffca00cbcceef0d9efde087e43\"", "\"sha256\": \"XYZ\"")]
     [InlineData("\"url\": \"https://github.com/itsPLK/ps5-payload-manager", "\"url\": \"http://github.com/itsPLK/ps5-payload-manager")]
-    [InlineData("pldmgr_v0.6.5.elf\",", "pldmgr.elf\",")]
-    [InlineData("    \"fileName\": \"pldmgr_v0.6.5.elf\",\n", "")]
+    [InlineData("pldmgr_v0.6.6.elf\",", "pldmgr.elf\",")]
+    [InlineData("    \"fileName\": \"pldmgr_v0.6.6.elf\",\n", "")]
     [InlineData("/data/voidshell/www/index.html", "/etc/index.html")]
     [InlineData("\"titleId\": \"PPSA99575\"", "\"titleId\": \"PP/../.._\"")]
     [InlineData("/data/voidshell/voidshell.pid", "/data/voidshell/")]

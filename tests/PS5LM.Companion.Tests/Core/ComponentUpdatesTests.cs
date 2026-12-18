@@ -18,12 +18,22 @@ public sealed class ComponentUpdatesTests
     }
 
     [Theory]
-    [InlineData("0.6.5", "1.1.1-nefarius.5")]
-    [InlineData("0.6.6", "2.0.0-nefarius.0")]
-    [InlineData("v0.6.5", "v1.1.1-nefarius.5")]
+    [InlineData("0.6.6", "1.1.1-nefarius.5")]
+    [InlineData("0.6.7", "2.0.0-nefarius.0")]
+    [InlineData("v0.6.6", "v1.1.1-nefarius.5")]
     public void An_equal_or_newer_live_version_is_not_flagged(string manager, string voidShell)
     {
         Assert.Empty(ComponentUpdates.Live(Manifest, manager, voidShell));
+    }
+
+    [Fact]
+    public void Previous_payload_manager_pin_is_flagged_as_outdated()
+    {
+        var live = ComponentUpdates.Live(Manifest, "0.6.5", "1.1.1-nefarius.5");
+
+        var update = Assert.Single(live);
+        Assert.Equal(PayloadDependencies.ManagerId, update.Id);
+        Assert.Equal("0.6.5 -> 0.6.6", update.Detail);
     }
 
     [Fact]

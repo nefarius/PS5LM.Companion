@@ -13,6 +13,7 @@ namespace PS5LM.Companion.Tests.Contracts;
 public sealed class PayloadManagerContractTests
 {
     [Theory]
+    [InlineData("0.6.6")]
     [InlineData("0.6.5")]
     [InlineData("0.6.3")]
     [InlineData("0.5.2")]
@@ -22,6 +23,7 @@ public sealed class PayloadManagerContractTests
     }
 
     [Theory]
+    [InlineData("0.6.6")]
     [InlineData("0.6.5")]
     [InlineData("0.6.3")]
     public async Task Version_06_lists_slots_and_05_lists_paths(string version)
@@ -34,6 +36,7 @@ public sealed class PayloadManagerContractTests
     }
 
     [Theory]
+    [InlineData("0.6.6")]
     [InlineData("0.6.5")]
     [InlineData("0.6.3")]
     public async Task Version_06_config_and_processes_round_trip(string version)
@@ -60,6 +63,7 @@ public sealed class PayloadManagerContractTests
     }
 
     [Theory]
+    [InlineData("0.6.6", 91)]
     [InlineData("0.6.5", 91)]
     [InlineData("0.6.3", 91)]
     [InlineData("0.5.2", 90)]
@@ -72,6 +76,7 @@ public sealed class PayloadManagerContractTests
     }
 
     [Theory]
+    [InlineData("0.6.6")]
     [InlineData("0.6.5")]
     [InlineData("0.6.3")]
     public async Task Version_06_rejects_a_mutating_get_and_accepts_post(string version)
@@ -94,6 +99,7 @@ public sealed class PayloadManagerContractTests
     }
 
     [Theory]
+    [InlineData("0.6.6")]
     [InlineData("0.6.5")]
     [InlineData("0.6.3")]
     public async Task Catalog_reads_06_process_names_and_local_slots(string version)

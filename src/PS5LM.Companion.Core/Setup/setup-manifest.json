@@ -1,10 +1,10 @@
 {
   "payloadManager": {
-    "version": "0.6.5",
+    "version": "0.6.6",
     "minimumVersion": "0.6.0",
-    "fileName": "pldmgr_v0.6.5.elf",
-    "url": "https://github.com/itsPLK/ps5-payload-manager/releases/download/v0.6.5/pldmgr_v0.6.5.elf",
-    "sha256": "f1ae270dd4dfafba1a8f186f8437d0c0821fa4eaf9a91ddd25846a9da498102d"
+    "fileName": "pldmgr_v0.6.6.elf",
+    "url": "https://github.com/itsPLK/ps5-payload-manager/releases/download/v0.6.6/pldmgr_v0.6.6.elf",
+    "sha256": "43817f3d8bc7ab7fde0d38b042b16bd5593999ffca00cbcceef0d9efde087e43"
   },
   "payloads": [
     {
@@ -58,9 +58,9 @@
     {
       "id": "onionhen",
       "name": "OnionHEN",
-      "version": "v1.0.0-beta7",
-      "url": "https://github.com/aydencharles/onionHEN/releases/download/v1.0.0-beta7/OnionHEN.elf",
-      "sha256": "7a3dcbaef129e78a1bac3a5b7044ba8ff1fcb03a1e762a00ef32ab5a638e993b",
+      "version": "v1.0.0-beta9",
+      "url": "https://github.com/aydencharles/onionHEN/releases/download/v1.0.0-beta9/OnionHEN.elf",
+      "sha256": "f2d4877d42f0a8ecb5595772eea76ecc415da4a71084e89151d745adf32c5515",
       "ready": { "processes": ["onion_daemon.elf", "onion_util.elf"] },
       "delayAfterMs": 25000,
       "readyTimeoutSeconds": 60
@@ -79,9 +79,9 @@
     {
       "id": "ps5-web-file-manager",
       "name": "PS5 Web File Manager",
-      "version": "v1.15",
-      "url": "https://github.com/owendswang/ps5-web-file-manager/releases/download/v1.15/web-file-mgr-v1.15.elf",
-      "sha256": "a3527dff53bfc783b4321ae42a8a691944f8d7ac4246c2a3c46ea31b6dc1d4ff",
+      "version": "v1.17",
+      "url": "https://github.com/owendswang/ps5-web-file-manager/releases/download/v1.17/web-file-mgr-v1.17.elf",
+      "sha256": "0f15a7c4599b95f9e587ed72453b05dec117187dd6f2724c913d58050f2b0b06",
       "ready": { "port": 8888 },
       "readyTimeoutSeconds": 30
     }
