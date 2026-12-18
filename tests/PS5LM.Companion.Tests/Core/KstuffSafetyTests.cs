@@ -53,7 +53,7 @@ public sealed class KstuffSafetyTests
     [Fact]
     public async Task An_onionhen_elf_that_cannot_be_read_is_unverified_and_not_launched_without_kstuff()
     {
-        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta7");
+        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta9");
         var onion = new ManagedPayload("local/onionhen", null, "onionhen.elf", BootSettings.PayloadStorageRoot + "onionhen.elf");
         harness.Ports.Remove(2121);
 
@@ -68,7 +68,7 @@ public sealed class KstuffSafetyTests
     [Fact]
     public async Task The_guard_refuses_an_unverified_onionhen_without_a_running_kstuff()
     {
-        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta7");
+        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta9");
         harness.Stored.Add(new ManagedPayload("local/onionhen", null, "onionhen.elf", null));
         harness.Processes.Remove("kstuff.elf");
         harness.Processes.Remove("kstuff-lite.elf");
@@ -160,7 +160,7 @@ public sealed class KstuffSafetyTests
     [Fact]
     public async Task The_guard_refuses_unverified_bootstrap_when_the_pin_is_v1_but_the_slot_is_stale()
     {
-        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta7");
+        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta9");
         var path = BootSettings.PayloadStorageRoot + "onionhen.elf";
         harness.Stored.Add(new ManagedPayload("repo/onionhen@v0.9.0", null, "onionhen.elf", path));
         harness.Files.AddFile(path, [1, 2, 3]);
@@ -184,7 +184,7 @@ public sealed class KstuffSafetyTests
     [Fact]
     public async Task The_guard_refuses_an_unverified_onionhen_while_kstuff_runs_even_when_autoload_is_false()
     {
-        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta7");
+        using var harness = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta9");
         harness.Stored.Add(new ManagedPayload("local/onionhen", null, "onionhen.elf", null));
         harness.Processes.Add("kstuff-lite.elf");
         harness.KstuffCount = 1;
@@ -261,7 +261,7 @@ public sealed class KstuffSafetyTests
         using var harness = await PreparedUpdateConsoleAsync("v0.9.0");
         harness.Files.AddFile("/data/OnionHEN/config.ini", "[app_jailbreak]\nexact_title_ids = PPSA00001\n[kstuff]\nautoload=true\n");
         harness.Processes.Remove("kstuff.elf");
-        harness.PinOnionHen("v1.0.0-beta7");
+        harness.PinOnionHen("v1.0.0-beta9");
         Stale(harness, "onionhen.elf");
         Stale(harness, "kstuff-lite.elf");
 

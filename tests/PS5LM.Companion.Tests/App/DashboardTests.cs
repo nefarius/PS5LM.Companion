@@ -712,7 +712,7 @@ public sealed class DashboardTests
         {
             UpdatedAt = checkedAt,
             PayloadManagerAvailable = true,
-            PayloadManagerVersion = "0.6.4",
+            PayloadManagerVersion = "0.6.5",
             AppControl = new AppControlStatus(
                 true,
                 "VoidShell",
@@ -722,8 +722,8 @@ public sealed class DashboardTests
             Updates = new ComponentUpdateStatus(
                 [
                     new ComponentUpdate("kstuff-lite", "kstuff-lite", "v1.11", "stored file differs from v1.11"),
-                    new ComponentUpdate("onionhen", "OnionHEN", "v1.0.0-beta7", "stored file differs from v1.0.0-beta7"),
-                    new ComponentUpdate(PayloadDependencies.ManagerId, "Payload Manager", "0.6.5", "0.6.4 -> 0.6.5"),
+                    new ComponentUpdate("onionhen", "OnionHEN", "v1.0.0-beta9", "stored file differs from v1.0.0-beta9"),
+                    new ComponentUpdate(PayloadDependencies.ManagerId, "Payload Manager", "0.6.6", "0.6.5 -> 0.6.6"),
                     new ComponentUpdate("ps5lmplus", "PS5LM Plus", "v0.8.3", "installed build differs from v0.8.3"),
                 ],
                 checkedAt,
@@ -736,14 +736,14 @@ public sealed class DashboardTests
 
         Assert.Contains("components differ from this companion", html);
         Assert.Contains("<strong>kstuff-lite</strong>: stored file differs from v1.11", html);
-        Assert.Contains("<strong>OnionHEN</strong>: stored file differs from v1.0.0-beta7", html);
+        Assert.Contains("<strong>OnionHEN</strong>: stored file differs from v1.0.0-beta9", html);
         Assert.Contains("<strong>PS5LM Plus</strong>: installed build differs from v0.8.3", html);
         Assert.Contains("<details class=\"alert-details\">", html);
         Assert.Contains("CLI command and restart notes", html);
         Assert.Contains("Update available", html);
         Assert.Matches("etaHEN or onionHEN[\\s\\S]{0,500}Update available", html);
         Assert.Contains("<td>Payload Manager</td>", html);
-        Assert.Matches("Payload Manager</td>[\\s\\S]{0,600}0\\.6\\.4[\\s\\S]{0,500}Update available", html);
+        Assert.Matches("Payload Manager</td>[\\s\\S]{0,600}0\\.6\\.5[\\s\\S]{0,500}Update available", html);
         Assert.Contains("update --host 127.0.0.1 --apps", html);
         Assert.Contains("POSIX or cmd.exe", html);
         Assert.Contains("--restart", html);

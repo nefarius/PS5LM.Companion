@@ -339,7 +339,7 @@ public sealed class PayloadDependencyTests
     [Fact]
     public async Task Launch_enforces_KstuffGuard_for_onionhen_when_manifest_and_services_are_wired()
     {
-        using var setup = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta7");
+        using var setup = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta9");
         var onionPath = BootSettings.PayloadStorageRoot + "local/onionhen/onionhen.elf";
         var onionPin = setup.Manifest.Payloads.Single(payload => payload.Id == PayloadDependencies.OnionHen);
         setup.Stored.Add(new ManagedPayload("local/onionhen", null, "onionhen.elf", onionPath));
@@ -377,18 +377,18 @@ public sealed class PayloadDependencyTests
     [Fact]
     public async Task Launch_checks_the_selected_onionhen_slot_when_another_repository_entry_is_listed()
     {
-        using var setup = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta7");
+        using var setup = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta9");
         var pin = setup.Manifest.Payloads.Single(payload => payload.Id == PayloadDependencies.OnionHen);
         var pinnedPath = BootSettings.PayloadStorageRoot + "repo/onionhen/onionhen.elf";
         var legacyPath = BootSettings.PayloadStorageRoot + "repo/onionhen-legacy/onionhen.elf";
-        setup.Stored.Add(new ManagedPayload("repo/onionhen@v1.0.0-beta7", "onionhen", "onionHEN_v1.elf", pinnedPath));
+        setup.Stored.Add(new ManagedPayload("repo/onionhen@v1.0.0-beta9", "onionhen", "onionHEN_v1.elf", pinnedPath));
         setup.Stored.Add(new ManagedPayload("repo/onionhen@v0.9.0", "onionhen", "onionHEN_v0.9.0.elf", legacyPath));
         setup.Files.AddFile(pinnedPath, SetupHarness.DummyElf(pin.UploadName));
         setup.Files.AddFile(legacyPath, SetupHarness.DummyElf("onionHEN_v0.9.0.elf"));
         setup.Ports.Add(2121);
         setup.Processes.Add("kstuff.elf");
 
-        var pinned = new InstalledPayload(PayloadDependencies.OnionHen, "repo/onionhen@v1.0.0-beta7", "onionHEN");
+        var pinned = new InstalledPayload(PayloadDependencies.OnionHen, "repo/onionhen@v1.0.0-beta9", "onionHEN");
         var legacy = new InstalledPayload(PayloadDependencies.OnionHen, "repo/onionhen@v0.9.0", "onionHEN");
         var legacySelected = new PayloadCatalogSnapshot(
             true,
@@ -417,13 +417,13 @@ public sealed class PayloadDependencyTests
         var allowed = await allowedService.LaunchAsync(PayloadDependencies.EtaHen, CancellationToken.None);
 
         Assert.Equal(OperationOutcome.Accepted, allowed.Outcome);
-        Assert.Equal(["repo/onionhen@v1.0.0-beta7"], allowedLauncher.Launched);
+        Assert.Equal(["repo/onionhen@v1.0.0-beta9"], allowedLauncher.Launched);
     }
 
     [Fact]
     public async Task Launch_fails_closed_when_onionhen_cannot_be_verified_while_kstuff_is_running()
     {
-        using var setup = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta7");
+        using var setup = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta9");
         setup.Stored.Add(new ManagedPayload("local/onionhen", null, "onionhen.elf", BootSettings.PayloadStorageRoot + "local/onionhen/onionhen.elf"));
         setup.Ports.Remove(2121);
         setup.Processes.Add("kstuff.elf");
@@ -448,7 +448,7 @@ public sealed class PayloadDependencyTests
     [Fact]
     public async Task Launch_fails_closed_when_kstuff_safety_check_throws()
     {
-        using var setup = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta7");
+        using var setup = SetupHarness.Fresh().PinOnionHen("v1.0.0-beta9");
         setup.Stored.Add(new ManagedPayload("local/onionhen", null, "onionhen.elf", BootSettings.PayloadStorageRoot + "local/onionhen/onionhen.elf"));
         setup.Ports.Add(2121);
         setup.Processes.Add("kstuff.elf");

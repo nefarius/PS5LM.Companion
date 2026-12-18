@@ -72,7 +72,7 @@ internal sealed class SetupHarness : IDisposable
 
     public HashSet<string> Processes { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-    public string Version { get; set; } = "0.6.5";
+    public string Version { get; set; } = "0.6.6";
 
     public bool LegacyList => Version.StartsWith("0.5", StringComparison.Ordinal);
 
@@ -565,7 +565,7 @@ internal sealed class SetupHarness : IDisposable
 
             owner.Events.Add("elfldr-send:" + Path.GetFileName(filePath));
             owner.Ports.Add(8084);
-            owner.Version = "0.6.5";
+            owner.Version = "0.6.6";
             return Task.CompletedTask;
         }
     }

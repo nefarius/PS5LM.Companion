@@ -83,7 +83,7 @@ public sealed class DisplayTests
         var status = CompanionStatus.Initial with
         {
             Updates = new ComponentUpdateStatus(
-                [new ComponentUpdate("onionhen", "OnionHEN", "v1.0.0-beta7", "stored file differs from v1.0.0-beta7")],
+                [new ComponentUpdate("onionhen", "OnionHEN", "v1.0.0-beta9", "stored file differs from v1.0.0-beta9")],
                 DateTimeOffset.UtcNow,
                 false,
                 null),

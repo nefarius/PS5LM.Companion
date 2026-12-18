@@ -84,7 +84,7 @@ public static class OnionHenConfigEditor
                 return new AllowListEdit(AllowListStatus.UnsupportedFormat, config);
             }
 
-            // OnionHEN v1.0.0-beta7 only reads comma-separated lists, so a ';' list is neither confirmed nor rewritten.
+            // OnionHEN v1.x only reads comma-separated lists, so a ';' list is neither confirmed nor rewritten.
             if (body.Contains(';', StringComparison.Ordinal))
             {
                 return new AllowListEdit(AllowListStatus.UnsupportedFormat, config);
