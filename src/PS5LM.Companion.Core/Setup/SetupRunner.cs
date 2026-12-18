@@ -752,7 +752,14 @@ public sealed class SetupRunner(SetupManifest manifest, SetupOptions options, Se
         foreach (var (entry, relative) in files.OrderBy(f => f.Relative == ParamSuffix))
         {
             await using var stream = entry.Open();
-            await services.Files.UploadAsync(stream, $"{destination}/{relative}", null, cancellationToken);
+            var remoteFile = $"{destination}/{relative}";
+            await services.Files.UploadAsync(stream, remoteFile, null, cancellationToken);
+            // PS5LM#169: some FTP clients reset the executable bit. New files from ftpsrv are 0777; an in-place
+            // overwrite keeps a previous 0644, so restore 755 on the two files the title needs to start.
+            if (relative is "eboot.bin" or "sce_module/libc.prx")
+            {
+                await services.Files.TrySetPermissionsAsync(remoteFile, "755", cancellationToken);
+            }
         }
 
         if (!inPlace)

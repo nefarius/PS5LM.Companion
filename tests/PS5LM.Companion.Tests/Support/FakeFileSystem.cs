@@ -73,6 +73,12 @@ internal sealed class FakeFileSystem : IPS5FileSystem
     /// <summary>Deletes and uploads in call order.</summary>
     public List<(string Name, string Path)> Operations { get; } = [];
 
+    /// <summary>Permission changes passed to <see cref="TrySetPermissionsAsync"/>, in order.</summary>
+    public List<(string Path, string Mode)> Permissions { get; } = [];
+
+    /// <summary>Makes <see cref="TrySetPermissionsAsync"/> return false, as a server that refused CHMOD.</summary>
+    public bool FailPermissions { get; set; }
+
     public FakeFileSystem AddDirectory(string path)
     {
         var current = string.Empty;
@@ -310,6 +316,13 @@ internal sealed class FakeFileSystem : IPS5FileSystem
             return ValueTask.CompletedTask;
         }
     }
+
+    public Task<bool> TrySetPermissionsAsync(string path, string octalMode, CancellationToken cancellationToken) =>
+        Run(() =>
+        {
+            Permissions.Add((path, octalMode));
+            return !FailPermissions;
+        });
 
     public Task DeleteAsync(string path, CancellationToken cancellationToken) =>
         Run(() =>

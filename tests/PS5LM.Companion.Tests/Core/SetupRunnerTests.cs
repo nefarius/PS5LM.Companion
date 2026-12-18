@@ -45,6 +45,53 @@ public sealed class SetupRunnerTests
         Assert.Equal(SetupHarness.ParamV1, harness.Files.Text("/data/homebrew/PPSA99581/sce_sys/param.json"));
         Assert.Equal("PNG", harness.Files.Text("/data/homebrew/PPSA99581/assets/logo.png"));
         Assert.DoesNotContain(harness.Files.Files.Keys, key => key.StartsWith("/data/ps5lm-companion/staging", StringComparison.Ordinal));
+        Assert.Contains(("/data/ps5lm-companion/staging/PPSA99581/eboot.bin", "755"), harness.Files.Permissions);
+        Assert.Contains(("/data/ps5lm-companion/staging/PPSA99581/sce_module/libc.prx", "755"), harness.Files.Permissions);
+    }
+
+    [Fact]
+    public async Task A_failed_chmod_does_not_fail_the_app_install()
+    {
+        using var harness = Ready();
+        harness.Files.FailPermissions = true;
+
+        var report = await harness.Runner(SetupHarness.Options()).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.Equal(SetupHarness.ParamV1, harness.Files.Text("/data/homebrew/PPSA99581/sce_sys/param.json"));
+        Assert.Equal("ELF", harness.Files.Text("/data/homebrew/PPSA99581/eboot.bin"));
+        Assert.Contains(harness.Files.Permissions, p => p.Path.EndsWith("/eboot.bin", StringComparison.Ordinal) && p.Mode == "755");
+    }
+
+    [Fact]
+    public async Task Setup_leaves_an_older_PS5LM_in_place()
+    {
+        using var harness = Ready();
+        harness.MatchAppZipToUrl = true;
+        harness.VoidShell.SetUp([SetupHarness.Ps5lmTitleId]);
+        const string Older = """{"titleId":"PPSA99575","contentVersion":"01.011.000"}""";
+        harness.Files.AddFile("/data/homebrew/PPSA99575/sce_sys/param.json", Older);
+
+        var report = await harness.Runner(SetupHarness.Options("ps5lm")).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.Equal(Older, harness.Files.Text("/data/homebrew/PPSA99575/sce_sys/param.json"));
+        Assert.Null(harness.Files.Text("/data/homebrew/PPSA99575/eboot.bin"));
+        Assert.Contains(report.Lines, l => l.Component == "PS5LM" && l.Status == SetupStatus.Warn && l.Message.Contains("update --apps", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Ftpsrv_ready_check_ignores_ps5lm_ftpsrv()
+    {
+        using var harness = Ready();
+        harness.Processes.Add("ps5lm-ftpsrv");
+        harness.Ports.Add(2121);
+
+        var report = await harness.Runner(SetupHarness.Options()).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.DoesNotContain("load:ftpsrv.elf", harness.Events);
+        Assert.Contains(report.Lines, l => l.Component == "ftpsrv" && l.Status == SetupStatus.Ok);
     }
 
     [Fact]
@@ -341,6 +388,8 @@ public sealed class SetupRunnerTests
         Assert.Equal("model", harness.Files.Text("/data/homebrew/PPSA99581/models/keep.gguf"));
         Assert.Equal("ELF", harness.Files.Text("/data/homebrew/PPSA99581/eboot.bin"));
         Assert.DoesNotContain(harness.Files.Files.Keys, key => key.StartsWith("/data/ps5lm-companion", StringComparison.Ordinal));
+        Assert.Contains(("/data/homebrew/PPSA99581/eboot.bin", "755"), harness.Files.Permissions);
+        Assert.Contains(("/data/homebrew/PPSA99581/sce_module/libc.prx", "755"), harness.Files.Permissions);
     }
 
     [Fact]

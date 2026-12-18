@@ -257,6 +257,33 @@ public sealed class AutoLoadSettingsServiceTests
     }
 
     [Fact]
+    public async Task V012_keys_survive_an_auto_load_write()
+    {
+        const string original = """
+            {
+              "auto_load": false,
+              "default_model": "",
+              "kv_type": "q8_0/q4_0",
+              "disk_cache": true,
+              "disk_cache_mib": 512
+            }
+            """;
+        var fs = ConsoleFixtures.PS5LMInstalled(contentVersion: "01.012.000")
+            .AddFile("/data/PS5LM/settings.json", original)
+            .AddFile(Model, new byte[1]);
+
+        var written = await Create(fs).SetAsync(true, Model, CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Completed, written.Outcome);
+        var json = JsonNode.Parse(fs.Text("/data/PS5LM/settings.json")!)!.AsObject();
+        Assert.True(json["auto_load"]!.GetValue<bool>());
+        Assert.Equal(Model, json["default_model"]!.GetValue<string>());
+        Assert.Equal("q8_0/q4_0", json["kv_type"]!.GetValue<string>());
+        Assert.True(json["disk_cache"]!.GetValue<bool>());
+        Assert.Equal(512, json["disk_cache_mib"]!.GetValue<int>());
+    }
+
+    [Fact]
     public async Task PS5LM_0_11_0_in_app_storage_writes_the_sandbox_with_the_app_path()
     {
         var fs = ConsoleFixtures.PS5LMInstalled(contentVersion: "01.011.000", appStorage: true)

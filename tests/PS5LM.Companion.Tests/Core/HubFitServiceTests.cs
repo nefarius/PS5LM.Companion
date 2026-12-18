@@ -202,8 +202,73 @@ public sealed class HubFitServiceTests
         Assert.False(assumed.FromAppLog);
         Assert.Equal("assumed 11.4 GiB", assumed.Caption);
 
-        var missing = await service.ReadBudgetAsync(fs, null, CancellationToken.None);
+        var missing = await service.ReadBudgetAsync(fs, (StorageRoot?)null, CancellationToken.None);
         Assert.False(missing.FromAppLog);
+    }
+
+    [Fact]
+    public async Task The_budget_allows_asymmetric_kv_only_for_PS5LM_0_12()
+    {
+        Assert.True(AppVersion.TryParseContentVersion("01.012.000", out var v012));
+        Assert.True(AppVersion.TryParseContentVersion("01.011.000", out var v011));
+        var fs = new FakeFileSystem()
+            .AddFile("/data/PS5LM/app.log", "device 1 Vulkan0 (GPU): 9.25 / 14.00 GiB free")
+            .AddFile("/data/PS5LM/settings.json", """{"kv_type":"q8_0/q4_0"}""");
+        var service = new HubFitService(new HeaderHub(), defaultBudgetGib: 11.38);
+        var root = new StorageRoot("Internal storage", "/data/PS5LM", "/data/PS5LM", Writable: true);
+
+        var current = await service.ReadBudgetAsync(
+            fs,
+            new Installation(VariantProfile.PS5LM, root, null) { AppVersion = v012 },
+            CancellationToken.None);
+        var older = await service.ReadBudgetAsync(
+            fs,
+            new Installation(VariantProfile.PS5LM, root, null) { AppVersion = v011 },
+            CancellationToken.None);
+        var unknown = await service.ReadBudgetAsync(
+            fs,
+            new Installation(VariantProfile.PS5LM, root, null),
+            CancellationToken.None);
+        var plus = await service.ReadBudgetAsync(
+            fs,
+            new Installation(VariantProfile.PS5LMPlus, root, null) { AppVersion = v012 },
+            CancellationToken.None);
+
+        Assert.True(current.AllowAsymmetricKv);
+        Assert.Equal("q8_0/q4_0", current.KvType);
+        Assert.False(older.AllowAsymmetricKv);
+        Assert.Equal("q8_0/q4_0", older.KvType);
+        Assert.False(unknown.AllowAsymmetricKv);
+        Assert.Equal("q8_0/q4_0", unknown.KvType);
+        Assert.False(plus.AllowAsymmetricKv);
+    }
+
+    [Fact]
+    public async Task Asymmetric_kv_permission_is_part_of_the_fit_cache_key()
+    {
+        var header = new GgufBuilder()
+            .Kv("general.architecture", "llama")
+            .Kv("general.name", "Dense")
+            .Kv("llama.block_count", 32u)
+            .Kv("llama.attention.head_count", 8u)
+            .Kv("llama.attention.head_count_kv", 8u)
+            .Kv("llama.embedding_length", 1024u)
+            .Kv("llama.attention.key_length", 128u)
+            .Kv("llama.attention.value_length", 128u)
+            .Kv("llama.context_length", 65536u)
+            .Bytes();
+        var hub = new HeaderHub { Header = header };
+        var service = new HubFitService(hub);
+        var files = new[] { new HubFile("dense.gguf", 1L << 30, "abc") };
+
+        var older = (await Collect(service.CheckAsync("acme/m", files, ModelBudget.Assumed(5.5)))).Single();
+        var current = (await Collect(service.CheckAsync("acme/m", files, ModelBudget.Assumed(5.5, allowAsymmetricKv: true)))).Single();
+        var again = (await Collect(service.CheckAsync("acme/m", files, ModelBudget.Assumed(5.5, allowAsymmetricKv: true)))).Single();
+
+        Assert.Equal(2, hub.Headers);
+        Assert.Equal("Fits - 64k, q4_0", older.Label);
+        Assert.Equal("Fits - 64k, q8_0/q4_0", current.Label);
+        Assert.Equal(current.Label, again.Label);
     }
 
     private static async Task<List<HubFileFit>> Collect(IAsyncEnumerable<HubFileFit> fits)

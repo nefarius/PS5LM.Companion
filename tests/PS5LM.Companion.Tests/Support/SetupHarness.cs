@@ -14,6 +14,8 @@ internal sealed class SetupHarness : IDisposable
 {
     public const string TitleId = "PPSA99581";
     public const string ParamV1 = "{\"titleId\":\"PPSA99581\",\"v\":1}";
+    public const string Ps5lmTitleId = "PPSA99575";
+    public const string ParamPs5lm012 = "{\"titleId\":\"PPSA99575\",\"contentVersion\":\"01.012.000\"}";
 
     private static readonly Dictionary<string, (int Port, string? Process)> Effects = new()
     {
@@ -34,6 +36,12 @@ internal sealed class SetupHarness : IDisposable
 
     /// <summary>When OnionHEN creates <c>config.ini</c>. The default writes it as the payload starts.</summary>
     public OnionConfigCreation ConfigCreation { get; set; } = OnionConfigCreation.WhenLaunched;
+
+    /// <summary>
+    /// When true, a downloaded app zip matches the URL's title. The default keeps the Plus zip so a PS5LM
+    /// install still sees a mismatched archive.
+    /// </summary>
+    public bool MatchAppZipToUrl { get; set; }
 
     /// <summary>True when <c>config.ini</c> was already on the console at the moment OnionHEN was sent.</summary>
     public bool? ConfigExistedBeforeOnionLaunch { get; private set; }
@@ -583,7 +591,9 @@ internal sealed class SetupHarness : IDisposable
             var path = Path.Combine(owner._directory, name);
             if (name.EndsWith(".zip", StringComparison.Ordinal))
             {
-                File.WriteAllBytes(path, AppZip(ParamV1));
+                var plus = !owner.MatchAppZipToUrl
+                    || url.Contains("PS5LM-Plus", StringComparison.OrdinalIgnoreCase);
+                File.WriteAllBytes(path, plus ? AppZip(ParamV1) : AppZip(ParamPs5lm012, Ps5lmTitleId));
             }
             else if (name == "index.html")
             {
@@ -597,14 +607,15 @@ internal sealed class SetupHarness : IDisposable
             return Task.FromResult(path);
         }
 
-        public static byte[] AppZip(string param)
+        public static byte[] AppZip(string param, string titleId = TitleId)
         {
             using var stream = new MemoryStream();
             using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
             {
-                Add(zip, TitleId + "/sce_sys/param.json", param);
-                Add(zip, TitleId + "/eboot.bin", "ELF");
-                Add(zip, TitleId + "/assets/logo.png", "PNG");
+                Add(zip, titleId + "/sce_sys/param.json", param);
+                Add(zip, titleId + "/eboot.bin", "ELF");
+                Add(zip, titleId + "/sce_module/libc.prx", "PRX");
+                Add(zip, titleId + "/assets/logo.png", "PNG");
             }
 
             return stream.ToArray();

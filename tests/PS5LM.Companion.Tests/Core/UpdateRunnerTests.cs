@@ -311,6 +311,36 @@ public sealed class UpdateRunnerTests
     }
 
     [Fact]
+    public async Task Restart_handoff_matches_ftpsrv_elf_and_ignores_ps5lm_ftpsrv()
+    {
+        using var harness = RunningStaleFtpsrv(await PreparedAsync());
+        harness.Pids[99] = "ps5lm-ftpsrv";
+        harness.HandoffPid = 88;
+
+        var report = await Runner(harness, restart: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(["upload:ftpsrv.elf", "load:ftpsrv.elf"], harness.Events);
+        Assert.Equal("ftpsrv.elf", harness.Pids[88]);
+        Assert.Equal("ps5lm-ftpsrv", harness.Pids[99]);
+        Assert.DoesNotContain(31, harness.Pids.Keys);
+        Assert.Contains(report.Lines, l => l.Component == "ftpsrv" && l.Status == SetupStatus.Ok && l.Message.Contains("handed over", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Restart_does_not_treat_ps5lm_ftpsrv_as_the_running_ftpsrv()
+    {
+        using var harness = await PreparedAsync();
+        Stale(harness, "ftpsrv.elf");
+        harness.Pids[99] = "ps5lm-ftpsrv";
+
+        var report = await Runner(harness, restart: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(["upload:ftpsrv.elf"], harness.Events);
+        Assert.Equal("ps5lm-ftpsrv", harness.Pids[99]);
+        Assert.Contains(report.Lines, l => l.Component == "ftpsrv" && l.Status == SetupStatus.Warn && l.Message.Contains("no running process matches", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Restart_hands_ftpsrv_over_when_voidshell_cannot_say()
     {
         using var harness = RunningStaleFtpsrv(await PreparedAsync());
@@ -831,6 +861,51 @@ public sealed class UpdateRunnerTests
         Assert.Equal(SetupHarness.ParamV1, harness.Files.Text(ParamPath));
         Assert.DoesNotContain(harness.Files.Files.Keys, k => k.Contains("PPSA99575", StringComparison.Ordinal));
         Assert.Contains(report.Lines, l => l.Component == "PS5LM" && l.Message.Contains("Not installed", StringComparison.Ordinal));
+        Assert.Contains(("/data/homebrew/PPSA99581/eboot.bin", "755"), harness.Files.Permissions);
+        Assert.Contains(("/data/homebrew/PPSA99581/sce_module/libc.prx", "755"), harness.Files.Permissions);
+    }
+
+    [Fact]
+    public async Task Update_apps_upgrades_PS5LM_0_11_to_0_12_and_leaves_0_13_alone()
+    {
+        using var harness = await PreparedAsync();
+        harness.MatchAppZipToUrl = true;
+        harness.VoidShell.SetUp([SetupHarness.Ps5lmTitleId]);
+        const string Older = """{"titleId":"PPSA99575","contentVersion":"01.011.000"}""";
+        const string Newer = """{"titleId":"PPSA99575","contentVersion":"01.013.000"}""";
+        const string Param = "/data/homebrew/PPSA99575/sce_sys/param.json";
+        harness.Files.AddFile(Param, Older);
+
+        var upgraded = await Runner(harness, apps: true, variant: "ps5lm").RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, upgraded.ExitCode);
+        Assert.Equal(SetupHarness.ParamPs5lm012, harness.Files.Text(Param));
+        Assert.Equal("ELF", harness.Files.Text("/data/homebrew/PPSA99575/eboot.bin"));
+        Assert.Contains(("/data/homebrew/PPSA99575/eboot.bin", "755"), harness.Files.Permissions);
+        Assert.Contains(("/data/homebrew/PPSA99575/sce_module/libc.prx", "755"), harness.Files.Permissions);
+
+        harness.Files.AddFile(Param, Newer);
+        harness.Files.Permissions.Clear();
+        var kept = await Runner(harness, apps: true, variant: "ps5lm").RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, kept.ExitCode);
+        Assert.Equal(Newer, harness.Files.Text(Param));
+        Assert.Empty(harness.Files.Permissions);
+        Assert.Contains(kept.Lines, l => l.Component == "PS5LM" && l.Status == SetupStatus.Warn && l.Message.Contains("newer than pinned v0.12.0", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_failed_chmod_does_not_fail_an_app_update()
+    {
+        using var harness = await PreparedAsync();
+        harness.Files.AddFile(ParamPath, OldParam);
+        harness.Files.FailPermissions = true;
+
+        var report = await Runner(harness, apps: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.Equal(SetupHarness.ParamV1, harness.Files.Text(ParamPath));
+        Assert.Contains(harness.Files.Permissions, p => p.Path.EndsWith("/eboot.bin", StringComparison.Ordinal) && p.Mode == "755");
     }
 
     [Fact]

@@ -1,3 +1,5 @@
+using PS5LM.Companion.Core.Discovery;
+using PS5LM.Companion.Core.Domain;
 using PS5LM.Companion.Core.Models.Planning;
 using PS5LM.Companion.Core.Transfers;
 using PS5LM.Companion.Tests.Support;
@@ -283,6 +285,83 @@ public sealed class ModelPlanningTests
         Assert.Equal(ModelBudget.DefaultCtxCap, budget.CtxCap);
         Assert.Null(budget.ForcedKvType);
     }
+
+    [Fact]
+    public void Asymmetric_kv_type_is_kept_from_settings()
+    {
+        var budget = ModelBudget.Parse(null, """{"kv_type":"q8_0/q4_0"}""", 11.38);
+
+        Assert.Equal("q8_0/q4_0", budget.KvType);
+        Assert.Equal("q8_0/q4_0", budget.ForcedKvType);
+        Assert.False(budget.AllowAsymmetricKv);
+    }
+
+    [Fact]
+    public void Asymmetric_kv_bytes_use_q8_0_for_keys_and_q4_0_for_values()
+    {
+        var info = DenseKvModel();
+
+        Assert.Equal(
+            info.KeyValueLayers * info.KeyValueHeads * ((info.KeyLength * 34.0 / 32) + (info.ValueLength * 18.0 / 32)),
+            ModelPlanner.KvBytesPerToken(info, "q8_0/q4_0"));
+        Assert.Equal(ModelPlanner.KvBytesPerToken(info, "q8_0") + ModelPlanner.KvBytesPerToken(info, "q4_0"), ModelPlanner.KvBytesPerToken(info, "Q8_0/Q4_0") * 2);
+    }
+
+    [Fact]
+    public void Automatic_planning_picks_asymmetric_kv_only_when_allowed()
+    {
+        var info = DenseKvModel();
+        const double budget = 5.5;
+
+        var older = ModelPlanner.Plan(info, budget, ctxCap: 65536);
+        var current = ModelPlanner.Plan(info, budget, ctxCap: 65536, allowAsymmetricKv: true);
+
+        Assert.True(older.Fits);
+        Assert.Equal(65536u, older.Ctx);
+        Assert.Equal("q4_0", older.KvType);
+        Assert.True(current.Fits);
+        Assert.Equal(65536u, current.Ctx);
+        Assert.Equal("q8_0/q4_0", current.KvType);
+    }
+
+    [Fact]
+    public void A_forced_asymmetric_kv_type_is_honoured_without_the_version_gate()
+    {
+        var info = DenseKvModel();
+
+        var plan = ModelPlanner.Plan(info, 5.5, ctxCap: 65536, kvType: "q8_0/q4_0");
+
+        Assert.True(plan.Fits);
+        Assert.Equal("q8_0/q4_0", plan.KvType);
+    }
+
+    [Fact]
+    public void Automatic_asymmetric_kv_is_only_for_PS5LM_0_12_and_newer()
+    {
+        Assert.True(AppVersion.TryParseContentVersion("01.012.000", out var v012));
+        Assert.True(AppVersion.TryParseContentVersion("01.011.000", out var v011));
+        var root = new StorageRoot("Internal storage", "/data/PS5LM", "/data/PS5LM", Writable: true);
+
+        Assert.True(ModelBudget.SupportsAsymmetricKv(new Installation(VariantProfile.PS5LM, root, null) { AppVersion = v012 }));
+        Assert.False(ModelBudget.SupportsAsymmetricKv(new Installation(VariantProfile.PS5LM, root, null) { AppVersion = v011 }));
+        Assert.False(ModelBudget.SupportsAsymmetricKv(new Installation(VariantProfile.PS5LM, root, null)));
+        Assert.False(ModelBudget.SupportsAsymmetricKv(new Installation(VariantProfile.PS5LMPlus, root, null) { AppVersion = v012 }));
+        Assert.False(ModelBudget.SupportsAsymmetricKv(null));
+    }
+
+    private static GgufModelInfo DenseKvModel() => new()
+    {
+        Ok = true,
+        FileName = "dense.gguf",
+        Name = "Dense",
+        Architecture = "llama",
+        FileBytes = 1ul << 30,
+        LayerCount = 32,
+        KeyValueHeads = 8,
+        KeyLength = 128,
+        ValueLength = 128,
+        TrainedContext = 65536,
+    };
 
     [Theory]
     [InlineData(1_000_000_000L, RepoFitKind.LikelyFits, "likely fits")]

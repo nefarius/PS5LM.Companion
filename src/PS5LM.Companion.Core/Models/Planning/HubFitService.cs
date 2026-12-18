@@ -38,11 +38,24 @@ public sealed class HubFitService
     public ModelBudget AssumedBudget => ModelBudget.Assumed(_defaultBudgetGib);
 
     /// <summary>The budget for one console. A missing log, a missing installation or an unreachable console uses the assumption.</summary>
-    public async Task<ModelBudget> ReadBudgetAsync(IPS5FileSystem fileSystem, StorageRoot? stateRoot, CancellationToken cancellationToken)
+    public Task<ModelBudget> ReadBudgetAsync(IPS5FileSystem fileSystem, StorageRoot? stateRoot, CancellationToken cancellationToken) =>
+        ReadBudgetAsync(fileSystem, stateRoot, allowAsymmetricKv: false, cancellationToken);
+
+    /// <summary>
+    /// The budget for one console, including whether that console's installed PS5LM may plan with <c>q8_0/q4_0</c>.
+    /// </summary>
+    public Task<ModelBudget> ReadBudgetAsync(IPS5FileSystem fileSystem, Installation? installation, CancellationToken cancellationToken) =>
+        ReadBudgetAsync(fileSystem, installation?.StateRoot, ModelBudget.SupportsAsymmetricKv(installation), cancellationToken);
+
+    private async Task<ModelBudget> ReadBudgetAsync(
+        IPS5FileSystem fileSystem,
+        StorageRoot? stateRoot,
+        bool allowAsymmetricKv,
+        CancellationToken cancellationToken)
     {
         if (stateRoot is null)
         {
-            return AssumedBudget;
+            return ModelBudget.Assumed(_defaultBudgetGib, allowAsymmetricKv);
         }
 
         try
@@ -50,11 +63,11 @@ public sealed class HubFitService
             var root = stateRoot.FtpPath.TrimEnd('/');
             var log = await fileSystem.ReadTextAsync($"{root}/app.log", ModelBudget.MaxLogBytes, cancellationToken);
             var settings = await fileSystem.ReadTextAsync($"{root}/{VariantProfile.SettingsFile}", AutoLoadSettingsService.MaxSettingsBytes, cancellationToken);
-            return ModelBudget.Parse(log, settings, _defaultBudgetGib);
+            return ModelBudget.Parse(log, settings, _defaultBudgetGib, allowAsymmetricKv);
         }
         catch (ConsoleUnreachableException)
         {
-            return AssumedBudget;
+            return ModelBudget.Assumed(_defaultBudgetGib, allowAsymmetricKv);
         }
     }
 
@@ -229,7 +242,7 @@ public sealed class HubFitService
             return HubFileFit.Unknown(name, info.Error ?? "The GGUF header could not be read.");
         }
 
-        var plan = ModelPlanner.Plan(info, budget.Gib, budget.CtxCap, budget.ForcedKvType);
+        var plan = ModelPlanner.Plan(info, budget.Gib, budget.CtxCap, budget.ForcedKvType, allowAsymmetricKv: budget.AllowAsymmetricKv);
         return plan.Fits ? HubFileFit.Fits(name, plan) : HubFileFit.TooBig(name, plan.Why);
     }
 
@@ -262,5 +275,6 @@ public sealed class HubFitService
             weightBytes.ToString(CultureInfo.InvariantCulture),
             budget.Gib.ToString("R", CultureInfo.InvariantCulture),
             budget.CtxCap.ToString(CultureInfo.InvariantCulture),
-            budget.KvType);
+            budget.KvType,
+            budget.AllowAsymmetricKv ? "1" : "0");
 }

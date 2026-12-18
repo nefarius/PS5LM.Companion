@@ -100,14 +100,26 @@ public sealed class InstallationDetectorTests
         Assert.Contains("start the app", installation.Message);
     }
 
-    [Fact]
-    public async Task PS5LM_0_11_uses_app_space_when_that_is_where_its_state_is()
+    [Theory]
+    [InlineData("01.011.000")]
+    [InlineData("01.012.000")]
+    public async Task PS5LM_0_11_and_newer_use_app_space_when_that_is_where_its_state_is(string contentVersion)
     {
-        var installation = await Detect(ConsoleFixtures.PS5LMInstalled(contentVersion: "01.011.000", appStorage: true));
+        var installation = await Detect(ConsoleFixtures.PS5LMInstalled(contentVersion: contentVersion, appStorage: true));
 
         Assert.Equal("/mnt/sandbox/PPSA99575_000/download0/PS5LM", installation.StateRoot?.FtpPath);
         Assert.Equal("/download0/PS5LM", installation.StateRoot?.AppPath);
-        Assert.True(AppVersion.TryParseContentVersion("01.011.000", out var version));
+        Assert.True(AppVersion.TryParseContentVersion(contentVersion, out var version));
+        Assert.Equal(version, installation.AppVersion);
+    }
+
+    [Fact]
+    public async Task PS5LM_0_12_keeps_data_when_that_is_where_its_state_is()
+    {
+        var installation = await Detect(ConsoleFixtures.PS5LMInstalled(contentVersion: "01.012.000"));
+
+        Assert.Equal("/data/PS5LM", installation.StateRoot?.FtpPath);
+        Assert.True(AppVersion.TryParseContentVersion("01.012.000", out var version));
         Assert.Equal(version, installation.AppVersion);
     }
 

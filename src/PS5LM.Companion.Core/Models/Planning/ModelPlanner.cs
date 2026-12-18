@@ -8,7 +8,7 @@ namespace PS5LM.Companion.Core.Models.Planning;
 /// <c>707768548dae7e4c9de29fb94a72ae03c383a46f</c>.
 /// </summary>
 /// <param name="Ctx">The context, in tokens. 0 when <see cref="Fits"/> is false.</param>
-/// <param name="KvType"><c>f16</c>, <c>q8_0</c> or <c>q4_0</c>. Empty when <see cref="Fits"/> is false.</param>
+/// <param name="KvType"><c>f16</c>, <c>q8_0</c>, <c>q8_0/q4_0</c> or <c>q4_0</c>. Empty when <see cref="Fits"/> is false.</param>
 /// <param name="Why">One line, in the same shape the app shows.</param>
 public sealed record ModelPlan(
     bool Fits,
@@ -39,6 +39,11 @@ public static class ModelPlanner
 
     private static readonly string[] KvTypes = ["f16", "q8_0", "q4_0"];
 
+    private static readonly string[] AsymmetricKvTypes = ["f16", "q8_0", "q8_0/q4_0", "q4_0"];
+
+    /// <summary>Asymmetric K=<c>q8_0</c>, V=<c>q4_0</c>, as PS5LM 0.12.0 writes it.</summary>
+    public const string AsymmetricKv = "q8_0/q4_0";
+
     /// <summary>Substring of the file name, model name or architecture, and that preset's context cap. 0 means no cap.</summary>
     private static readonly (string Match, uint MaxContext)[] Presets =
     [
@@ -58,7 +63,7 @@ public static class ModelPlanner
     /// <summary>True when the weights plus the page's 1 GiB reserve are already over the budget, so the header is not worth reading.</summary>
     public static bool WeightsAloneExceed(long bytes, double budgetGib) => (bytes / GiB) + WeightReserveGib > budgetGib;
 
-    public static ModelPlan Plan(GgufModelInfo model, double budgetGib, uint ctxCap = 65536, string? kvType = null, uint ubatch = PromptUbatch, ulong projectorBytes = 0)
+    public static ModelPlan Plan(GgufModelInfo model, double budgetGib, uint ctxCap = 65536, string? kvType = null, uint ubatch = PromptUbatch, ulong projectorBytes = 0, bool allowAsymmetricKv = false)
     {
         var cap = PresetCap(model, ctxCap);
         if (!string.IsNullOrEmpty(model.Decision))
@@ -80,6 +85,7 @@ public static class ModelPlanner
         var reserve = 0.75 + stateGib + (projectorBytes > 0 ? 0.25 : 0) + (wide ? 0.5 : 0) + ubExtra;
         var weights = (model.FileBytes + projectorBytes) / GiB;
         var forced = string.IsNullOrWhiteSpace(kvType) || kvType.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase) ? null : kvType.Trim().ToLowerInvariant();
+        var types = allowAsymmetricKv || string.Equals(forced, AsymmetricKv, StringComparison.Ordinal) ? AsymmetricKvTypes : KvTypes;
 
         foreach (var ctx in Contexts)
         {
@@ -88,7 +94,7 @@ public static class ModelPlanner
                 continue;
             }
 
-            foreach (var type in KvTypes)
+            foreach (var type in types)
             {
                 if (forced is not null && !string.Equals(type, forced, StringComparison.Ordinal))
                 {
@@ -115,7 +121,7 @@ public static class ModelPlanner
         }
 
         // The smallest plan the loop tried: a 4k context on the smallest (or the forced) cache type.
-        var floorType = forced ?? KvTypes[^1];
+        var floorType = forced ?? types[^1];
         var floorSwaTokens = SwaTokens(model.SlidingWindow, usedUbatch, 4096);
         var floorKv = ((KvBytesPerToken(model, floorType) * 4096) + (model.SlidingWindowLayers * KvBytesPerLayerToken(model, floorType) * floorSwaTokens)) / GiB;
         var bare = weights + floorKv + stateGib + reserve;
@@ -146,6 +152,11 @@ public static class ModelPlanner
 
     private static double KvBytesPerLayerToken(GgufModelInfo model, string type)
     {
+        if (type.Equals(AsymmetricKv, StringComparison.OrdinalIgnoreCase))
+        {
+            return model.KeyValueHeads * ((model.KeyLength * (34.0 / 32)) + (model.ValueLength * (18.0 / 32)));
+        }
+
         var perElement = type.Equals("f16", StringComparison.OrdinalIgnoreCase) ? 2.0
             : type.Equals("q8_0", StringComparison.OrdinalIgnoreCase) ? 34.0 / 32
             : 18.0 / 32;

@@ -13,6 +13,10 @@ public sealed class SetupBuildersTests
             ["elfldr", "kstuff-lite", "ftpsrv", "voidshell", "onionhen", "shadowmountplus", "ps5-web-file-manager"],
             manifest.Payloads.Select(p => p.Id).ToArray());
         Assert.Equal(["ps5lm", "ps5lmplus"], manifest.Apps.Select(a => a.Id).ToArray());
+        var ps5lm = manifest.Apps.Single(a => a.Id == "ps5lm");
+        Assert.Equal("v0.12.0", ps5lm.Version);
+        Assert.Equal("https://github.com/cobanov/PS5LM/releases/download/v0.12.0/ps5lm-app-v0.12.0.zip", ps5lm.Url);
+        Assert.Equal("c6e512fed9ae8a00dc89bef0e922d456f0f2b48a376720676890d155a12dd64b", ps5lm.Sha256);
         Assert.All(manifest.Artifacts(), a => Assert.StartsWith("https://github.com/", a.Url, StringComparison.Ordinal));
         Assert.Equal(6000, manifest.Payloads.Single(p => p.Id == "elfldr").DelayAfterMs);
         Assert.Equal(8000, manifest.Payloads.Single(p => p.Id == "kstuff-lite").DelayAfterMs);

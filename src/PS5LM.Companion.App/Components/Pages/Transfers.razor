@@ -350,7 +350,7 @@ else
         ModelBudget budget;
         try
         {
-            budget = await Fits.ReadBudgetAsync(console.FileSystem, console.Status.LastInstallation?.StateRoot, CancellationToken.None);
+            budget = await Fits.ReadBudgetAsync(console.FileSystem, console.Status.LastInstallation, CancellationToken.None);
         }
         catch (Core.Abstractions.ConsoleUnreachableException)
         {

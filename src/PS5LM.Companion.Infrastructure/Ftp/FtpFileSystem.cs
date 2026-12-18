@@ -294,6 +294,52 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
             },
             cancellationToken);
 
+    public async Task<bool> TrySetPermissionsAsync(string path, string octalMode, CancellationToken cancellationToken)
+    {
+        if (!IsOctalMode(octalMode) || path.IndexOfAny(['\r', '\n']) >= 0)
+        {
+            logger.LogWarning("FTP CHMOD of {Path} was skipped: mode {Mode} or the path is not safe", path, octalMode);
+            return false;
+        }
+
+        try
+        {
+            return await RunAsync(
+                async client =>
+                {
+                    var reply = await client.Execute($"CHMOD {octalMode} {path}", cancellationToken);
+                    if (reply.Success)
+                    {
+                        return true;
+                    }
+
+                    if (reply.Code is "500" or "502")
+                    {
+                        reply = await client.Execute($"SITE CHMOD {octalMode} {path}", cancellationToken);
+                        if (reply.Success)
+                        {
+                            return true;
+                        }
+                    }
+
+                    logger.LogWarning(
+                        "FTP CHMOD {Mode} {Path} on {Host}:{Port} was refused ({Code}: {Message})",
+                        octalMode, path, options.Host, options.FtpPort, reply.Code, reply.Message);
+                    return false;
+                },
+                cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is ConsoleUnreachableException or FtpException or SocketException or TimeoutException or IOException)
+        {
+            logger.LogWarning(ex, "FTP CHMOD {Mode} {Path} on {Host}:{Port} failed", octalMode, path, options.Host, options.FtpPort);
+            return false;
+        }
+    }
+
     public Task DeleteAsync(string path, CancellationToken cancellationToken) =>
         RunAsync(
             async client =>
@@ -381,6 +427,9 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
             throw new IOException($"Uploading {path} to the console failed.");
         }
     }
+
+    private static bool IsOctalMode(string octalMode) =>
+        octalMode.Length is 3 or 4 && octalMode.All(c => c is >= '0' and <= '7');
 
     /// <summary>Uploads take the bulk lane; everything else takes the control lane. Each lane runs one operation at a time.</summary>
     private enum Lane
