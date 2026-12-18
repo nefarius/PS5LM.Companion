@@ -480,7 +480,8 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
         {
             using var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             connectTimeout.CancelAfter(ConnectTimeout);
-            var hold = lane == Lane.Control ? _held.Value : null;
+            // A held command stays on one peer for listings and for the upload that a later CHMOD must match.
+            var hold = _held.Value;
             IReadOnlyList<string> targets;
             try
             {

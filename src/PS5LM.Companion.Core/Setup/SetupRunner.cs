@@ -748,6 +748,9 @@ public sealed class SetupRunner(SetupManifest manifest, SetupOptions options, Se
         // Only log lines written after this point can belong to this install.
         _installLogBaseline = ShadowMountLog.CountInstalled(await services.Files.ReadTextAsync(ShadowMountLogPath, MaxTextBytes, cancellationToken), app.TitleId);
 
+        // Keep the upload and the permission repair on the console that accepted the first connection.
+        await using var address = await services.Files.HoldAddressAsync(cancellationToken);
+
         // param.json goes last so a half-copied folder is not mistaken for a complete title.
         foreach (var (entry, relative) in files.OrderBy(f => f.Relative == ParamSuffix))
         {
@@ -756,9 +759,10 @@ public sealed class SetupRunner(SetupManifest manifest, SetupOptions options, Se
             await services.Files.UploadAsync(stream, remoteFile, null, cancellationToken);
             // PS5LM#169: some FTP clients reset the executable bit. New files from ftpsrv are 0777; an in-place
             // overwrite keeps a previous 0644, so restore 755 on the two files the title needs to start.
-            if (relative is "eboot.bin" or "sce_module/libc.prx")
+            if (relative is "eboot.bin" or "sce_module/libc.prx"
+                && !await services.Files.TrySetPermissionsAsync(remoteFile, "755", cancellationToken))
             {
-                await services.Files.TrySetPermissionsAsync(remoteFile, "755", cancellationToken);
+                Add(app.Name, SetupStatus.Warn, $"Could not set mode 755 on {remoteFile}. The file was copied; check that it is executable.");
             }
         }
 

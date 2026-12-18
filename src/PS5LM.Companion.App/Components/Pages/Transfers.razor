@@ -381,7 +381,11 @@ else
     }
 
     private static bool SameBudget(ModelBudget left, ModelBudget right) =>
-        left.FromAppLog == right.FromAppLog && left.CtxCap == right.CtxCap && left.KvType == right.KvType && left.Gib == right.Gib;
+        left.FromAppLog == right.FromAppLog
+        && left.CtxCap == right.CtxCap
+        && left.KvType == right.KvType
+        && left.Gib == right.Gib
+        && left.AllowAsymmetricKv == right.AllowAsymmetricKv;
 
     private bool SearchBlocked => _searching || _loadingRepo is not null || string.IsNullOrWhiteSpace(_query);
 

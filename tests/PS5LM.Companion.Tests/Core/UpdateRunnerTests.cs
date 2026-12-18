@@ -906,6 +906,7 @@ public sealed class UpdateRunnerTests
         Assert.Equal(0, report.ExitCode);
         Assert.Equal(SetupHarness.ParamV1, harness.Files.Text(ParamPath));
         Assert.Contains(harness.Files.Permissions, p => p.Path.EndsWith("/eboot.bin", StringComparison.Ordinal) && p.Mode == "755");
+        Assert.Contains(report.Lines, l => l.Component == "PS5LM Plus" && l.Status == SetupStatus.Warn && l.Message.Contains("mode 755", StringComparison.Ordinal));
     }
 
     [Fact]

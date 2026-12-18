@@ -90,7 +90,8 @@ In a container, mount `/data` so downloads are cached, and pass `--upgrade-paylo
    place, including when its `param.json` differs from the pin, and the report points at [`update --apps`](update.md).
    `setup --force` overwrites that app in place with `param.json` last; nothing is deleted, so models in the folder stay.
    After each upload of `eboot.bin` or `sce_module/libc.prx`, setup and `update --apps` try `CHMOD 755` on that file
-   (and `SITE CHMOD` if the server answers 500 or 502). A refused mode is logged and the install continues.
+   (and `SITE CHMOD` if the server answers 500 or 502), on the same console that received the upload. A refused mode
+   is a warning that names the file, and the install continues.
 10. Wait up to 3 minutes for ShadowMountPlus to register the title (VoidShell's library, else its log
     `/data/shadowmount/debug.log`). Nothing can force a scan; ShadowMountPlus pauses while a game runs. When
     ShadowMountPlus is not running, setup says so and does not wait, and it does not ask VoidShell to rescan.

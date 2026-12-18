@@ -61,6 +61,8 @@ public sealed class SetupRunnerTests
         Assert.Equal(SetupHarness.ParamV1, harness.Files.Text("/data/homebrew/PPSA99581/sce_sys/param.json"));
         Assert.Equal("ELF", harness.Files.Text("/data/homebrew/PPSA99581/eboot.bin"));
         Assert.Contains(harness.Files.Permissions, p => p.Path.EndsWith("/eboot.bin", StringComparison.Ordinal) && p.Mode == "755");
+        Assert.Contains(report.Lines, l => l.Component == "PS5LM Plus" && l.Status == SetupStatus.Warn && l.Message.Contains("mode 755", StringComparison.Ordinal) && l.Message.Contains("eboot.bin", StringComparison.Ordinal));
+        Assert.Contains(report.Lines, l => l.Component == "PS5LM Plus" && l.Status == SetupStatus.Warn && l.Message.Contains("libc.prx", StringComparison.Ordinal));
     }
 
     [Fact]

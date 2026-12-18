@@ -308,6 +308,19 @@ public sealed class ModelPlanningTests
     }
 
     [Fact]
+    public void Asymmetric_kv_bytes_keep_q8_0_on_keys_when_the_head_lengths_differ()
+    {
+        var info = DenseKvModel() with { KeyLength = 192, ValueLength = 128 };
+        const double expected = 32 * 8 * ((192 * 34.0 / 32) + (128 * 18.0 / 32));
+
+        Assert.Equal(expected, ModelPlanner.KvBytesPerToken(info, "q8_0/q4_0"));
+        Assert.Equal(expected, ModelPlanner.KvBytesPerToken(info, "Q8_0/Q4_0"));
+        Assert.NotEqual(
+            info.KeyValueLayers * info.KeyValueHeads * ((info.KeyLength * 18.0 / 32) + (info.ValueLength * 34.0 / 32)),
+            ModelPlanner.KvBytesPerToken(info, "q8_0/q4_0"));
+    }
+
+    [Fact]
     public void Automatic_planning_picks_asymmetric_kv_only_when_allowed()
     {
         var info = DenseKvModel();
