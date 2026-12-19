@@ -4,9 +4,9 @@
 newer upstream releases; those arrive by [bumping a pin](setup.md#bumping-a-pin).
 
 ```sh
-dotnet PS5LM.Companion.App.dll update (--host <console>)... | --all-consoles [--apps] [--settings] [--variant ps5lm|ps5lmplus] [--check] [--force] [options]
+dotnet PS5LM.Companion.App.dll update (--host <console>)... | --all-consoles [--apps] [--restart-apps] [--settings] [--variant ps5lm|ps5lmplus] [--check] [--force] [options]
 docker run -it --rm --pull always -v ps5lm-companion:/data containinger/ps5lm-companion \
-  update --host <console> [--apps] [--settings] [--variant ps5lm|ps5lmplus] [--check] [--force] [--restart] [options]
+  update --host <console> [--apps] [--restart-apps] [--settings] [--variant ps5lm|ps5lmplus] [--check] [--force] [--restart] [options]
 ```
 
 The `docker` line uses the published [`containinger/ps5lm-companion`](https://hub.docker.com/r/containinger/ps5lm-companion) image. `-it` keeps the coloured report. `--pull always` fetches the current `:latest` before the command runs, so the pins compared against the console are the ones in the current release. Mount `/data` so downloads are cached. The `dotnet` line is for a build from source.
@@ -16,6 +16,7 @@ The `docker` line uses the published [`containinger/ps5lm-companion`](https://hu
 | `--host` | Console IP or host name. Repeat the option to visit more than one console |
 | `--all-consoles` | Every console in `PS5:Consoles` and in `{Companion__DataDirectory}/consoles.json`. A stored console whose id is already configured is skipped. Cannot be combined with `--host` |
 | `--apps` | Also update the installed PS5LM / PS5LM Plus app |
+| `--restart-apps` | With `--apps`: close a running PS5LM / PS5LM Plus app before overwriting it, then launch that same app again after payload restarts |
 | `--settings` | Rewrite the autoload list, the Payload Manager countdown and OnionHEN's bundled-kstuff switch (v0.9.x). With `--check`, only report them |
 | `--variant` | With `--apps`: only that variant (an explicit variant that is not installed is a warning) |
 | `--restart` | Stop and relaunch an updated payload that is still running (VoidShell by its pid file, `ftpsrv` on port 2121, ShadowMountPlus by launching the new copy; see below) |
@@ -56,6 +57,11 @@ Exit codes: 0 current or updated, 1 bad arguments, 2 something failed, 3 `--chec
    last), then the pinned VoidShell fork is asked to rescan. An app whose `contentVersion` is newer than the pin is left in
    place (a warning, not an update) unless `--force`. An app that is not installed is never installed. A running app
    (`running_app` from that fork) is skipped with a warning, and so is one whose running state the fork cannot report.
+   `--restart-apps` instead writes the app's `quit` command file, waits until VoidShell reports that the title has exited,
+   then overwrites it. The title stays closed while boot settings and payload restarts run, so ShadowMountPlus can hand
+   over. After those steps the same app is launched again if VoidShell lists it. An app that was not running is updated
+   and left stopped. `--check` never closes or launches an app. A truncated running title that fits more than one
+   installed variant is treated as unknown and skipped.
 
 ## Boot settings
 
@@ -90,7 +96,7 @@ refreshes both.
 
 ## From the web interface
 
-**Update...** on a console (menu, console list or status page) runs `update` for that console. **Update consoles** on the overview, or **Update all** on the console list, walks several consoles one after the other, with those that differ from the pin pre-selected. Options: include installed apps, boot settings, restart, force, check only. A console that is transferring, loading a model or booting is skipped in a fleet run and refused for a single update. Editing or removing a console is refused while a job runs on it, and the background component check pauses for it. After a real update the console is checked again so the dashboard reflects the new state.
+**Update...** on a console (menu, console list or status page) runs `update` for that console. **Update consoles** on the overview, or **Update all** on the console list, walks several consoles one after the other, with those that differ from the pin pre-selected. Options: include installed apps, close and relaunch a running app, boot settings, restart, force, check only. Closing and relaunching the app is on by default when an installed PS5LM or PS5LM Plus app differs from the pin. A console that is transferring, loading a model or booting is skipped in a fleet run and refused for a single update. Editing or removing a console is refused while a job runs on it, and the background component check pauses for it. After a real update the console is checked again so the dashboard reflects the new state.
 
 REST: `POST /api/consoles/{consoleId}/update` and `POST /api/provisioning/update-fleet` (both 202 with `Location`; 400, 404, 409 as for setup), plus the job endpoints listed in `docs/setup.md`.
 

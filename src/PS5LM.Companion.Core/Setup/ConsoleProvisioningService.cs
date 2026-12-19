@@ -358,6 +358,11 @@ public sealed class ConsoleProvisioningService : IDisposable
             }
         }
 
+        if (request.RestartApps && !request.IncludeApps)
+        {
+            return Invalid("Closing and relaunching the app can only be chosen together with updating apps.");
+        }
+
         if (kind == ProvisioningKind.Update && !request.CheckOnly && BootSettings.IsBusy(consoles[0].Store.Current, _transfers.HasActive(consoles[0].Id)))
         {
             return new ProvisioningStartResult(ProvisioningStartStatus.Conflict, "A transfer or model load is running. Wait for it to finish before updating.");
@@ -583,6 +588,7 @@ public sealed class ConsoleProvisioningService : IDisposable
                     CheckOnly = request.CheckOnly,
                     Restart = request.Restart,
                     Force = request.Force,
+                    RestartApps = request.RestartApps,
                     UpgradePayloadManager = request.UpgradePayloadManager,
                     FtpPort = options.FtpPort,
                     ElfldrPort = options.ElfldrPort,

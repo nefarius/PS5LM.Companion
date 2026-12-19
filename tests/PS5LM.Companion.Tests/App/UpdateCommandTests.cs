@@ -11,6 +11,27 @@ namespace PS5LM.Companion.Tests.App;
 public sealed class UpdateCommandTests
 {
     [Fact]
+    public async Task Restart_apps_without_apps_is_rejected()
+    {
+        var code = await UpdateCommand.RunAsync(["--host", "10.0.0.8", "--restart-apps"]);
+
+        Assert.Equal(1, code);
+    }
+
+    [Fact]
+    public void Restart_apps_is_parsed_with_apps()
+    {
+        var parsed = CommandSupport.ParseWithRepeated(
+            ["--host", "10.0.0.8", "--apps", "--restart-apps"],
+            ["apps", "restart-apps"],
+            [],
+            ["host"]);
+
+        Assert.True(parsed.Has("apps"));
+        Assert.True(parsed.Has("restart-apps"));
+    }
+
+    [Fact]
     public void Repeated_hosts_are_kept_in_order()
     {
         var parsed = CommandSupport.ParseWithRepeated(

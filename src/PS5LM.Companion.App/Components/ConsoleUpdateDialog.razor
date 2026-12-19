@@ -25,6 +25,8 @@
             }
         }
         <MudSwitch T="bool" @bind-Value="_apps" Color="Color.Primary" Label="Also update the installed PS5LM / PS5LM Plus app" />
+        <MudSwitch T="bool" @bind-Value="_restartApps" Color="Color.Primary" Disabled="@(!_apps || _checkOnly)"
+                   Label="Close a running PS5LM / PS5LM Plus app before updating and relaunch it afterwards" />
         <MudSwitch T="bool" @bind-Value="_settings" Color="Color.Primary" Label="Fix boot settings (autoload list, countdown, kstuff switch)" />
         <MudSwitch T="bool" @bind-Value="_restart" Color="Color.Primary" Label="Restart updated payloads that are still running" />
         <MudSwitch T="bool" @bind-Value="_upgradeManager" Color="Color.Primary" Label="Upgrade an older Payload Manager if needed" />
@@ -45,6 +47,7 @@
     private readonly List<string> _errors = [];
     private readonly HashSet<string> _selected = new(StringComparer.OrdinalIgnoreCase);
     private bool _apps;
+    private bool _restartApps;
     private bool _settings;
     private bool _restart;
     private bool _upgradeManager;
@@ -84,6 +87,8 @@
             _apps |= updates?.Outdated.Any(update => update.Id is "ps5lm" or "ps5lmplus") == true;
             _settings |= updates is { Settings.Count: > 0 };
         }
+
+        _restartApps = _apps;
     }
 
     private static string Label(ConsoleRuntime console)
@@ -125,6 +130,7 @@
             CheckOnly = _checkOnly,
             Restart = _restart,
             Force = _force,
+            RestartApps = _apps && _restartApps && !_checkOnly,
             UpgradePayloadManager = _upgradeManager,
         };
         ProvisioningStartResult result;

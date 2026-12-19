@@ -5,6 +5,7 @@ using System.Text.Json;
 using PS5LM.Companion.Core.Abstractions;
 using PS5LM.Companion.Core.Discovery;
 using PS5LM.Companion.Core.Domain;
+using PS5LM.Companion.Core.Status;
 
 namespace PS5LM.Companion.Core.Setup;
 
@@ -33,6 +34,7 @@ public sealed class UpdateRunner
     private readonly SetupServices _services;
     private readonly SetupRunner _setup;
     private readonly List<(ManifestPayload Payload, ManagedPayload Stored)> _stillOld = [];
+    private readonly List<ManifestApp> _appsToRelaunch = [];
     private readonly List<ComponentUpdate> _updates = [];
     private readonly List<SettingDrift> _settings = [];
     private readonly List<string> _settingWarnings = [];
@@ -73,6 +75,10 @@ public sealed class UpdateRunner
 
                     // Last: replacing ftpsrv or VoidShell drops connections the steps above still use.
                     await RestartOrWarnAsync(cancellationToken);
+                    if (!_managerLost)
+                    {
+                        await RelaunchAppsAsync(cancellationToken);
+                    }
                 }
             }
         }
@@ -647,12 +653,26 @@ public sealed class UpdateRunner
                 continue;
             }
 
-            switch (await IsRunningAsync(app.TitleId, cancellationToken))
+            var closed = false;
+            switch (await RunStateAsync(app, cancellationToken))
             {
-                case true:
-                    Add(app.Name, SetupStatus.Warn, $"{app.TitleId} is running; close it and run update again. Nothing was changed.");
+                case AppRunState.Running when !_options.RestartApps:
+                    Add(app.Name, SetupStatus.Warn, $"{app.TitleId} is running; close it and run update again, or run update --apps --restart-apps. Nothing was changed.");
                     continue;
-                case null:
+                case AppRunState.Running:
+                    switch (await TryCloseRunningAppAsync(app, cancellationToken))
+                    {
+                        case AppCloseAttempt.Failed:
+                            continue;
+                        case AppCloseAttempt.Closed:
+                            closed = true;
+                            break;
+                    }
+
+                    break;
+                case AppRunState.NotRunning:
+                    break;
+                default:
                     Add(app.Name, SetupStatus.Warn, $"Cannot tell whether {app.TitleId} is running (VoidShell is not reporting it). Start VoidShell and run update again. Nothing was changed.");
                     continue;
             }
@@ -660,8 +680,197 @@ public sealed class UpdateRunner
             if (await _setup.InstallAppAsync(app, cancellationToken) == SetupRunner.AppInstall.Copied)
             {
                 await _setup.RefreshVoidShellLibraryAsync(app, cancellationToken);
+                if (closed)
+                {
+                    _appsToRelaunch.Add(app);
+                }
+            }
+            else if (closed)
+            {
+                Add(app.Name, SetupStatus.Warn, $"{app.Name} was closed for the update, but the new build was not installed. Start it again after the console is updated.");
             }
         }
+    }
+
+    /// <summary>
+    /// Asks the running app to quit through its command file and waits until VoidShell reports that it has exited.
+    /// <see cref="AppCloseAttempt.Failed"/> means the app was left running or the running state became unknown;
+    /// the caller then skips the overwrite. <see cref="AppCloseAttempt.AlreadyStopped"/> means it exited on its own
+    /// between the first check and the close, so the overwrite can proceed without a later relaunch.
+    /// </summary>
+    private async Task<AppCloseAttempt> TryCloseRunningAppAsync(ManifestApp app, CancellationToken cancellationToken)
+    {
+        if (!Enum.TryParse<PS5Variant>(app.Id, ignoreCase: true, out var variant) || VariantProfile.For(variant) is not { } profile)
+        {
+            Add(app.Name, SetupStatus.Warn, $"Cannot close {app.TitleId}: unknown app id '{app.Id}'. Nothing was changed.");
+            return AppCloseAttempt.Failed;
+        }
+
+        await using var address = await _services.Files.HoldAddressAsync(cancellationToken);
+        switch (await RunStateAsync(app, cancellationToken))
+        {
+            case AppRunState.NotRunning:
+                return AppCloseAttempt.AlreadyStopped;
+            case AppRunState.Running:
+                break;
+            default:
+                Add(app.Name, SetupStatus.Warn, $"Cannot tell whether {app.TitleId} is running (VoidShell is not reporting it). Start VoidShell and run update again. Nothing was changed.");
+                return AppCloseAttempt.Failed;
+        }
+
+        var installation = await InstallationDetector.DetectAsync(_services.Files, profile.Variant, cancellationToken);
+        if (installation.StateRoot is not { } root)
+        {
+            Add(app.Name, SetupStatus.Warn, $"{installation.Message ?? $"{app.Name} has not created its state folder yet."} Close it and run update again. Nothing was changed.");
+            return AppCloseAttempt.Failed;
+        }
+
+        if (await ConsoleCommandGate.IsPendingAsync(_services.Files, root, cancellationToken))
+        {
+            Add(app.Name, SetupStatus.Warn, $"A previous command for {app.Name} has not been picked up yet. Nothing was changed.");
+            return AppCloseAttempt.Failed;
+        }
+
+        var path = $"{root.FtpPath}/{VariantProfile.QuitCommandFile}";
+        Ui.Info($"Closing {app.Name} before updating it");
+        await _services.Files.WriteTextAsync(path, "quit\n", cancellationToken);
+
+        var taken = false;
+        var withdrawn = false;
+        try
+        {
+            var pickupWait = _options.WaitOverride ?? TimeSpan.FromSeconds(20);
+            var poll = _options.WaitOverride ?? TimeSpan.FromSeconds(1);
+            var deadline = _services.Time.GetUtcNow() + pickupWait;
+            while (true)
+            {
+                await Task.Delay(poll, _services.Time, cancellationToken);
+                if (!await _services.Files.FileExistsAsync(path, cancellationToken))
+                {
+                    taken = true;
+                    break;
+                }
+
+                if (_services.Time.GetUtcNow() >= deadline)
+                {
+                    break;
+                }
+            }
+        }
+        catch (ConsoleUnreachableException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Report the cleanup outcome even if the original address vanished while waiting for pickup.
+        }
+        finally
+        {
+            if (!taken)
+            {
+                withdrawn = await WithdrawQuitAsync(path);
+            }
+        }
+
+        if (!taken)
+        {
+            var message = withdrawn
+                ? $"Could not confirm that {app.Name} took the quit request. The quit file is no longer present. Nothing was changed."
+                : $"Could not confirm withdrawal of the quit request. Check {path} on the console before launching {app.Name} again. Nothing was changed.";
+            Add(app.Name, SetupStatus.Warn, message);
+            return AppCloseAttempt.Failed;
+        }
+
+        var exited = await _setup.WaitForAsync(
+            async ct => await RunStateAsync(app, ct) == AppRunState.NotRunning,
+            _options.WaitOverride ?? TimeSpan.FromSeconds(30),
+            cancellationToken);
+        if (!exited)
+        {
+            Add(app.Name, SetupStatus.Warn, $"{app.Name} took the quit request but is still running. Nothing was changed.");
+            return AppCloseAttempt.Failed;
+        }
+
+        Add(app.Name, SetupStatus.Ok, $"Closed {app.Name} so it can be updated.");
+        return AppCloseAttempt.Closed;
+    }
+
+    private enum AppCloseAttempt
+    {
+        Failed,
+        AlreadyStopped,
+        Closed,
+    }
+
+    private async Task<bool> WithdrawQuitAsync(string path)
+    {
+        using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5), _services.Time);
+        try
+        {
+            await _services.Files.DeleteAsync(path, cleanup.Token);
+            return !await _services.Files.FileExistsAsync(path, cleanup.Token);
+        }
+        catch (Exception ex) when (ex is ConsoleUnreachableException or OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Relaunches each app this run closed, after payload restarts so VoidShell and ShadowMountPlus are on the new builds.</summary>
+    private async Task RelaunchAppsAsync(CancellationToken cancellationToken)
+    {
+        foreach (var app in _appsToRelaunch)
+        {
+            if (_services.VoidShell is null)
+            {
+                Add(app.Name, SetupStatus.Warn, $"{app.Name} was updated, but VoidShell is not available to launch it again.");
+                continue;
+            }
+
+            if (!await WaitForListedTitleAsync(app, cancellationToken))
+            {
+                Add(app.Name, SetupStatus.Warn, $"{app.Name} was updated, but VoidShell does not list {app.TitleId} yet, so it was not launched again.");
+                continue;
+            }
+
+            Ui.Info($"Launching {app.Name} again");
+            var launch = await _services.VoidShell.LaunchAsync(app.TitleId, cancellationToken);
+            if (!launch.Dispatched || !launch.Accepted)
+            {
+                Add(app.Name, SetupStatus.Warn, $"{app.Name} was updated, but VoidShell could not launch it again: {launch.Message}");
+                continue;
+            }
+
+            Add(app.Name, SetupStatus.Ok, $"Launched {app.Name} again after the update.");
+        }
+    }
+
+    private async Task<bool> WaitForListedTitleAsync(ManifestApp app, CancellationToken cancellationToken)
+    {
+        if (await TitleListedAsync(app.TitleId, cancellationToken))
+        {
+            return true;
+        }
+
+        if (_manifest.Payloads.Any(payload => payload.Id == "voidshell")
+            && await _services.Probe.PortOpenAsync(_options.VoidShellPort, cancellationToken)
+            && await _services.Probe.PostAsync(_options.VoidShellPort, "/api/rescan", cancellationToken))
+        {
+            Ui.Info("Asked VoidShell to rescan its library");
+        }
+
+        return await _setup.WaitForAsync(
+            ct => TitleListedAsync(app.TitleId, ct),
+            _options.WaitOverride ?? TimeSpan.FromSeconds(30),
+            cancellationToken);
+    }
+
+    private async Task<bool> TitleListedAsync(string titleId, CancellationToken cancellationToken)
+    {
+        if (_services.VoidShell is null)
+        {
+            return false;
+        }
+
+        var snapshot = await _services.VoidShell.ProbeAsync(cancellationToken);
+        return snapshot.Available && snapshot.InstalledTitleIds.Any(id => id.Equals(titleId, StringComparison.OrdinalIgnoreCase));
     }
 
     private async Task<string?> ReadArchiveParamAsync(ManifestApp app, CancellationToken cancellationToken)
@@ -681,23 +890,21 @@ public sealed class UpdateRunner
         return await reader.ReadToEndAsync(cancellationToken);
     }
 
-    /// <summary>True or false when VoidShell establishes whether the title runs; null when it cannot.</summary>
-    private async Task<bool?> IsRunningAsync(string titleId, CancellationToken cancellationToken)
+    /// <summary>
+    /// Whether VoidShell reports this title as running. A truncated id that fits more than one installed variant
+    /// is <see cref="AppRunState.RunningVariantUnknown"/>, so a shared <c>quit</c> file is not written for the wrong app.
+    /// </summary>
+    private async Task<AppRunState> RunStateAsync(ManifestApp app, CancellationToken cancellationToken)
     {
         if (_services.VoidShell is null)
         {
-            return null;
+            return AppRunState.Unknown;
         }
 
         var snapshot = await _services.VoidShell.ProbeAsync(cancellationToken);
-        if (!snapshot.Available || !snapshot.RunningKnown)
-        {
-            return null;
-        }
-
-        // The reported id can be truncated; null means nothing runs.
-        return snapshot.ActiveTitleId is { Length: > 0 } active
-            && titleId.StartsWith(active, StringComparison.OrdinalIgnoreCase);
+        var status = AppControlEvaluator.Evaluate([snapshot]);
+        return status.Apps.FirstOrDefault(item => item.TitleId.Equals(app.TitleId, StringComparison.OrdinalIgnoreCase))?.State
+            ?? AppRunState.Unknown;
     }
 
     // Nothing can be compared while FTP is down, and a dead ftpsrv is what the update is for. Payload Manager does not

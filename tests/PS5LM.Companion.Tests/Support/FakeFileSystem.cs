@@ -55,6 +55,12 @@ internal sealed class FakeFileSystem : IPS5FileSystem
     /// <summary>Runs before a text read looks the path up, so a test can create the file on a later read.</summary>
     public Action<string>? BeforeRead { get; set; }
 
+    /// <summary>Runs after a text write stores the file, so a test can simulate the app taking a command file.</summary>
+    public Action<string>? AfterWrite { get; set; }
+
+    /// <summary>Removes a stored file, as the app does when it takes a command file.</summary>
+    public void RemoveFile(string path) => _files.Remove(path);
+
     public bool Has(string path) => _files.ContainsKey(path);
 
     public string? Peek(string path) => _files.TryGetValue(path, out var bytes) ? Encoding.UTF8.GetString(bytes) : null;
@@ -176,6 +182,7 @@ internal sealed class FakeFileSystem : IPS5FileSystem
                 WritesDuringHold++;
             }
 
+            AfterWrite?.Invoke(path);
             return true;
         });
 

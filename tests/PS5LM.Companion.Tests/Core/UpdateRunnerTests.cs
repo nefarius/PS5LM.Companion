@@ -37,10 +37,38 @@ public sealed class UpdateRunnerTests
         return harness;
     }
 
-    private static UpdateRunner Runner(SetupHarness h, bool apps = false, bool check = false, string? variant = null, bool restart = false, bool force = false, bool settings = false, bool upgradePayloadManager = false) => new(
+    private static UpdateRunner Runner(SetupHarness h, bool apps = false, bool check = false, string? variant = null, bool restart = false, bool force = false, bool settings = false, bool upgradePayloadManager = false, bool restartApps = false) => new(
         h.Manifest,
-        new UpdateOptions("ps5.test", variant) { IncludeApps = apps, CheckOnly = check, Restart = restart, Force = force, IncludeSettings = settings, UpgradePayloadManager = upgradePayloadManager, WaitOverride = TimeSpan.FromMilliseconds(2) },
+        new UpdateOptions("ps5.test", variant) { IncludeApps = apps, CheckOnly = check, Restart = restart, Force = force, IncludeSettings = settings, UpgradePayloadManager = upgradePayloadManager, RestartApps = restartApps, WaitOverride = TimeSpan.FromMilliseconds(2) },
         new SetupServices(h.Manager, h.Artifacts, h.Files, h.Probe, h.Elfldr, h.VoidShell, new SetupHarness.FakeUi(h), TimeProvider.System));
+
+    private const string PlusQuit = "/data/PS5LM/quit";
+
+    /// <summary>An outdated running PS5LM Plus whose state folder exists, and which takes a quit file unless told not to.</summary>
+    private static void RunningOutdatedPlus(SetupHarness harness, bool takeQuit = true, bool exitAfterQuit = true)
+    {
+        harness.Files.AddFile(ParamPath, OldParam);
+        harness.Files.AddFile("/data/PS5LM/settings.json", "{}");
+        harness.VoidShell.SetUp([SetupHarness.TitleId], runningKnown: true, active: SetupHarness.TitleId);
+        if (!takeQuit)
+        {
+            return;
+        }
+
+        harness.Files.AfterWrite = path =>
+        {
+            if (!path.EndsWith("/quit", StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            harness.Files.RemoveFile(path);
+            if (exitAfterQuit)
+            {
+                harness.VoidShell.SetUp([SetupHarness.TitleId], runningKnown: true, active: null);
+            }
+        };
+    }
 
     private static void Stale(SetupHarness h, string fileName) =>
         h.Files.AddFile(h.Stored.Single(s => s.FileName == fileName).Path!, "old build");
@@ -920,6 +948,245 @@ public sealed class UpdateRunnerTests
 
         Assert.Equal(OldParam, harness.Files.Text(ParamPath));
         Assert.Contains(report.Lines, l => l.Component == "PS5LM Plus" && l.Status == SetupStatus.Warn && l.Message.Contains("running", StringComparison.Ordinal));
+        Assert.DoesNotContain(PlusQuit, harness.Files.Writes);
+        Assert.Empty(harness.VoidShell.Launched);
+    }
+
+    [Fact]
+    public async Task Restart_apps_closes_a_running_outdated_app_updates_it_and_launches_it_again()
+    {
+        using var harness = await PreparedAsync();
+        RunningOutdatedPlus(harness);
+
+        var report = await Runner(harness, apps: true, restartApps: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.Equal(SetupHarness.ParamV1, harness.Files.Text(ParamPath));
+        Assert.Contains(PlusQuit, harness.Files.Writes);
+        Assert.DoesNotContain(PlusQuit, harness.Files.Files.Keys);
+        Assert.Equal([SetupHarness.TitleId], harness.VoidShell.Launched);
+        Assert.Contains(report.Lines, l => l.Component == "PS5LM Plus" && l.Status == SetupStatus.Ok && l.Message.Contains("Closed", StringComparison.Ordinal));
+        Assert.Contains(report.Lines, l => l.Component == "PS5LM Plus" && l.Status == SetupStatus.Ok && l.Message.Contains("Launched", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Restart_apps_updates_a_stopped_app_and_does_not_launch_it()
+    {
+        using var harness = await PreparedAsync();
+        harness.Files.AddFile(ParamPath, OldParam);
+        harness.Files.AddFile("/data/PS5LM/settings.json", "{}");
+
+        var report = await Runner(harness, apps: true, restartApps: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.Equal(SetupHarness.ParamV1, harness.Files.Text(ParamPath));
+        Assert.DoesNotContain(PlusQuit, harness.Files.Writes);
+        Assert.Empty(harness.VoidShell.Launched);
+    }
+
+    [Fact]
+    public async Task Restart_apps_does_not_close_a_current_or_newer_running_app()
+    {
+        using var harness = await PreparedAsync();
+        harness.Files.AddFile("/data/PS5LM/settings.json", "{}");
+        harness.VoidShell.SetUp([SetupHarness.TitleId], runningKnown: true, active: SetupHarness.TitleId);
+        harness.Files.AddFile(ParamPath, SetupHarness.ParamV1);
+
+        var current = await Runner(harness, apps: true, restartApps: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, current.ExitCode);
+        Assert.DoesNotContain(PlusQuit, harness.Files.Writes);
+        Assert.Empty(harness.VoidShell.Launched);
+
+        const string Newer = """{"titleId":"PPSA99581","contentVersion":"01.012.000"}""";
+        harness.Files.AddFile(ParamPath, Newer);
+        var kept = await Runner(harness, apps: true, restartApps: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(Newer, harness.Files.Text(ParamPath));
+        Assert.DoesNotContain(PlusQuit, harness.Files.Writes);
+        Assert.Empty(harness.VoidShell.Launched);
+        Assert.Contains(kept.Lines, l => l.Component == "PS5LM Plus" && l.Status == SetupStatus.Warn && l.Message.Contains("newer than pinned", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Check_only_never_closes_or_launches_a_running_app()
+    {
+        using var harness = await PreparedAsync();
+        RunningOutdatedPlus(harness);
+
+        var report = await Runner(harness, apps: true, check: true, restartApps: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(3, report.ExitCode);
+        Assert.Equal(OldParam, harness.Files.Text(ParamPath));
+        Assert.DoesNotContain(PlusQuit, harness.Files.Writes);
+        Assert.Empty(harness.VoidShell.Launched);
+    }
+
+    [Fact]
+    public async Task Restart_apps_skips_an_ambiguous_running_title()
+    {
+        using var harness = await PreparedAsync();
+        harness.MatchAppZipToUrl = true;
+        harness.Files.AddFile(ParamPath, OldParam);
+        harness.Files.AddFile("/data/homebrew/PPSA99575/sce_sys/param.json", """{"titleId":"PPSA99575","contentVersion":"01.011.000"}""");
+        harness.Files.AddFile("/data/PS5LM/settings.json", "{}");
+        harness.VoidShell.SetUp([SetupHarness.TitleId, SetupHarness.Ps5lmTitleId], runningKnown: true, active: "PPSA99");
+
+        var report = await Runner(harness, apps: true, restartApps: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(OldParam, harness.Files.Text(ParamPath));
+        Assert.Equal("""{"titleId":"PPSA99575","contentVersion":"01.011.000"}""", harness.Files.Text("/data/homebrew/PPSA99575/sce_sys/param.json"));
+        Assert.DoesNotContain(harness.Files.Writes, path => path.EndsWith("/quit", StringComparison.Ordinal));
+        Assert.Empty(harness.VoidShell.Launched);
+        Assert.Contains(report.Lines, l => l.Status == SetupStatus.Warn && l.Message.Contains("Cannot tell", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Restart_apps_skips_when_a_command_file_is_already_pending()
+    {
+        using var harness = await PreparedAsync();
+        RunningOutdatedPlus(harness);
+        harness.Files.AddFile("/data/PS5LM/load", "/data/PS5LM/models/a.gguf\n");
+
+        var report = await Runner(harness, apps: true, restartApps: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(OldParam, harness.Files.Text(ParamPath));
+        Assert.DoesNotContain(PlusQuit, harness.Files.Writes);
+        Assert.Empty(harness.VoidShell.Launched);
+        Assert.Contains(report.Lines, l => l.Component == "PS5LM Plus" && l.Status == SetupStatus.Warn && l.Message.Contains("previous command", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Restart_apps_withdraws_a_quit_file_nobody_takes()
+    {
+        using var harness = await PreparedAsync();
+        RunningOutdatedPlus(harness, takeQuit: false);
+
+        var report = await Runner(harness, apps: true, restartApps: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(OldParam, harness.Files.Text(ParamPath));
+        Assert.DoesNotContain(PlusQuit, harness.Files.Files.Keys);
+        Assert.Empty(harness.VoidShell.Launched);
+        Assert.Contains(report.Lines, l => l.Component == "PS5LM Plus" && l.Status == SetupStatus.Warn && l.Message.Contains("quit request", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Restart_apps_does_not_overwrite_when_the_app_does_not_exit()
+    {
+        using var harness = await PreparedAsync();
+        RunningOutdatedPlus(harness, exitAfterQuit: false);
+
+        var report = await Runner(harness, apps: true, restartApps: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(OldParam, harness.Files.Text(ParamPath));
+        Assert.Empty(harness.VoidShell.Launched);
+        Assert.Contains(report.Lines, l => l.Component == "PS5LM Plus" && l.Status == SetupStatus.Warn && l.Message.Contains("still running", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Restart_apps_does_not_relaunch_when_the_install_fails()
+    {
+        using var harness = await PreparedAsync();
+        RunningOutdatedPlus(harness);
+        var take = harness.Files.AfterWrite;
+        harness.Files.AfterWrite = path =>
+        {
+            take?.Invoke(path);
+            if (path.EndsWith("/quit", StringComparison.Ordinal))
+            {
+                harness.Ports.Remove(2121);
+            }
+        };
+
+        var report = await Runner(harness, apps: true, restartApps: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(OldParam, harness.Files.Text(ParamPath));
+        Assert.Empty(harness.VoidShell.Launched);
+        Assert.Contains(report.Lines, l => l.Component == "PS5LM Plus" && l.Status == SetupStatus.Fail && l.Message.Contains("ftpsrv is not answering", StringComparison.Ordinal));
+        Assert.Contains(report.Lines, l => l.Component == "PS5LM Plus" && l.Status == SetupStatus.Warn && l.Message.Contains("was closed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Restart_apps_lets_shadowmountplus_hand_over_then_relaunches_the_app()
+    {
+        using var harness = RunningStaleShadowMount(await PreparedAsync());
+        RunningOutdatedPlus(harness);
+        harness.HandoffPid = 77;
+
+        var report = await Runner(harness, apps: true, restart: true, restartApps: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.Equal(SetupHarness.ParamV1, harness.Files.Text(ParamPath));
+        Assert.Contains(report.Lines, l => l.Component == "ShadowMountPlus" && l.Status == SetupStatus.Ok && l.Message.Contains("handed over", StringComparison.Ordinal));
+        Assert.Equal([SetupHarness.TitleId], harness.VoidShell.Launched);
+    }
+
+    [Theory]
+    [InlineData("01.010.000", "/data/PS5LM", true)]
+    [InlineData("01.011.000", "/mnt/sandbox/PPSA99575_000/download0/PS5LM", false)]
+    [InlineData(null, "/data/PS5LM", true)]
+    public async Task Restart_apps_writes_quit_on_the_state_root_for_the_installed_version(string? contentVersion, string stateRoot, bool alsoCreateFallback)
+    {
+        using var harness = await PreparedAsync();
+        harness.MatchAppZipToUrl = true;
+        var param = contentVersion is null
+            ? """{"titleId":"PPSA99575"}"""
+            : $"{{\"titleId\":\"PPSA99575\",\"contentVersion\":\"{contentVersion}\"}}";
+        harness.Files.AddFile("/data/homebrew/PPSA99575/sce_sys/param.json", param);
+        harness.Files.AddFile(stateRoot + "/settings.json", "{}");
+        if (alsoCreateFallback && contentVersion != "01.010.000")
+        {
+            harness.Files.AddFile("/mnt/sandbox/PPSA99575_000/download0/PS5LM/settings.json", "{}");
+        }
+        else if (contentVersion == "01.010.000")
+        {
+            harness.Files.AddFile("/mnt/sandbox/PPSA99575_000/download0/PS5LM/settings.json", "{}");
+        }
+
+        harness.VoidShell.SetUp([SetupHarness.Ps5lmTitleId], runningKnown: true, active: SetupHarness.Ps5lmTitleId);
+        harness.Files.AfterWrite = path =>
+        {
+            if (!path.EndsWith("/quit", StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            harness.Files.RemoveFile(path);
+            harness.VoidShell.SetUp([SetupHarness.Ps5lmTitleId], runningKnown: true, active: null);
+        };
+
+        var report = await Runner(harness, apps: true, variant: "ps5lm", restartApps: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.Equal(SetupHarness.ParamPs5lm012, harness.Files.Text("/data/homebrew/PPSA99575/sce_sys/param.json"));
+        Assert.Contains(stateRoot + "/quit", harness.Files.Writes);
+        Assert.DoesNotContain(harness.Files.Writes, path => path.EndsWith("/quit", StringComparison.Ordinal) && path != stateRoot + "/quit");
+        Assert.Equal([SetupHarness.Ps5lmTitleId], harness.VoidShell.Launched);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Restart_apps_does_not_close_when_the_running_state_is_unknown(bool voidShellAnswers)
+    {
+        using var harness = await PreparedAsync();
+        harness.Files.AddFile(ParamPath, OldParam);
+        harness.Files.AddFile("/data/PS5LM/settings.json", "{}");
+        if (voidShellAnswers)
+        {
+            harness.VoidShell.SetUp([SetupHarness.TitleId], runningKnown: false);
+        }
+        else
+        {
+            harness.VoidShell.Snapshot = PS5LM.Companion.Core.Abstractions.AppProviderSnapshot.Unavailable(harness.VoidShell.Kind, "down");
+        }
+
+        var report = await Runner(harness, apps: true, restartApps: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(OldParam, harness.Files.Text(ParamPath));
+        Assert.DoesNotContain(PlusQuit, harness.Files.Writes);
+        Assert.Empty(harness.VoidShell.Launched);
+        Assert.Contains(report.Lines, l => l.Component == "PS5LM Plus" && l.Status == SetupStatus.Warn && l.Message.Contains("Cannot tell", StringComparison.Ordinal));
     }
 
     [Theory]
