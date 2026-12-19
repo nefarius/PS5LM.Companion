@@ -18,11 +18,12 @@ namespace PS5LM.Companion.App.Setup;
 internal static class UpdateCommand
 {
     private const string Usage = """
-        Usage: update (--host <console>)... | --all-consoles [--apps] [--settings] [--variant ps5lm|ps5lmplus] [--check] [--force] [options]
+        Usage: update (--host <console>)... | --all-consoles [--apps] [--restart-apps] [--settings] [--variant ps5lm|ps5lmplus] [--check] [--force] [options]
 
           --host <console>              Console IP or host name. Repeat for more than one console
           --all-consoles                Every console in PS5:Consoles and in the stored consoles.json
           --apps                        Also update the installed PS5LM / PS5LM Plus app
+          --restart-apps                With --apps: close a running PS5LM / PS5LM Plus app before updating it and launch it again afterwards
           --settings                    Rewrite the autoload list, countdown and OnionHEN bundled-kstuff switch (v0.9.x)
           --variant <ps5lm|ps5lmplus>   Limit the app update to one variant
           --restart                     Stop and relaunch an updated payload that is still running (VoidShell by its pid file, ShadowMountPlus by launching the new copy)
@@ -42,7 +43,7 @@ internal static class UpdateCommand
         {
             parsed = CommandSupport.ParseWithRepeated(
                 args,
-                ["apps", "settings", "check", "restart", "force", "upgrade-payload-manager", "all-consoles", "help"],
+                ["apps", "restart-apps", "settings", "check", "restart", "force", "upgrade-payload-manager", "all-consoles", "help"],
                 ["variant", "payload-manager-url", "ftp-port", "manifest", "cache"],
                 ["host"]);
         }
@@ -62,6 +63,12 @@ internal static class UpdateCommand
         if (parsed.Has("variant") && !parsed.Has("apps"))
         {
             Console.Error.WriteLine("--variant only applies together with --apps.");
+            return 1;
+        }
+
+        if (parsed.Has("restart-apps") && !parsed.Has("apps"))
+        {
+            Console.Error.WriteLine("--restart-apps only applies together with --apps.");
             return 1;
         }
 
@@ -250,6 +257,7 @@ internal static class UpdateCommand
             CheckOnly = parsed.Has("check"),
             Restart = parsed.Has("restart"),
             Force = parsed.Has("force"),
+            RestartApps = parsed.Has("restart-apps"),
             UpgradePayloadManager = parsed.Has("upgrade-payload-manager"),
             FtpPort = target.Options.FtpPort,
             ElfldrPort = target.Options.ElfldrPort,

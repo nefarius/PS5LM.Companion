@@ -106,6 +106,11 @@ public sealed record ConsoleUpdateRequest
 
     public bool UpgradePayloadManager { get; init; }
 
+    /// <summary>
+    /// With <see cref="IncludeApps"/>: close a running PS5LM / PS5LM Plus app before updating it and relaunch it afterwards.
+    /// </summary>
+    public bool RestartApps { get; init; }
+
     /// <summary>Limits the app update to one manifest app id.</summary>
     public string? AppId { get; init; }
 }

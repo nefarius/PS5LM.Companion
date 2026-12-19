@@ -27,6 +27,12 @@ public sealed record UpdateOptions(string Host, string? AppId = null)
     /// <summary>Replace an installed app that is newer than the pin. Without this, a newer app is left in place.</summary>
     public bool Force { get; init; }
 
+    /// <summary>
+    /// With <see cref="IncludeApps"/>: close a running PS5LM / PS5LM Plus app before overwriting it, then relaunch
+    /// that same app after payload restarts. Off by default so a CLI or API caller has to ask.
+    /// </summary>
+    public bool RestartApps { get; init; }
+
     public int FtpPort { get; init; } = 2121;
 
     public int ElfldrPort { get; init; } = 9021;

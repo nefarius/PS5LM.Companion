@@ -131,6 +131,21 @@ public sealed class ConsoleProvisioningServiceTests
     }
 
     [Fact]
+    public void Update_rejects_restart_apps_without_including_apps()
+    {
+        using var f = new Fixture(new ConsolesOptions
+        {
+            Consoles = { ["den"] = new PS5Options { Host = "ps5.test" } },
+        });
+
+        var result = f.Service.StartUpdate("den", new ConsoleUpdateRequest { RestartApps = true });
+
+        Assert.Equal(ProvisioningStartStatus.Invalid, result.Status);
+        Assert.Contains("updating apps", result.Message, StringComparison.Ordinal);
+        Assert.Equal(0, f.Sessions.Created);
+    }
+
+    [Fact]
     public void Update_of_an_unknown_console_is_not_found()
     {
         using var f = new Fixture();
