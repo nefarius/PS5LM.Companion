@@ -467,6 +467,8 @@ public sealed class DashboardTests
         var html = await client.GetStringAsync("/consoles/ps5");
 
         Assert.Contains("Payloads", html);
+        Assert.Contains("semver", html);
+        Assert.Contains("legacy", html);
         Assert.Contains("kstuff-lite", html);
         Assert.Contains("only means Payload Manager sent the file", html);
         Assert.Contains("ps5 · 127.0.0.1", html);

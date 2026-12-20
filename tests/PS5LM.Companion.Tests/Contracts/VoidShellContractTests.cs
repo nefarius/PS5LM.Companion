@@ -9,7 +9,7 @@ using PS5LM.Companion.Tests.Support;
 
 namespace PS5LM.Companion.Tests.Contracts;
 
-/// <summary>VoidShellClient and the rescan probe against the recorded V1.1 responses.</summary>
+/// <summary>VoidShellClient and the rescan probe against the recorded V1.1 responses. Those captures keep the frozen legacy <c>version</c> and have no <c>semver</c>.</summary>
 public sealed class VoidShellContractTests
 {
     [Fact]
@@ -22,6 +22,8 @@ public sealed class VoidShellContractTests
         Assert.True(empty.Available);
         Assert.Empty(empty.InstalledTitleIds);
         Assert.Equal("V1.1", listed.Version);
+        Assert.Null(listed.SemVer);
+        Assert.Equal("V1.1", AppControlEvaluator.Evaluate([listed]).Version);
     }
 
     [Fact]

@@ -58,6 +58,8 @@ public sealed class AppControlClientTests
     [InlineData("[]")]
     [InlineData("\"text\"")]
     [InlineData("""{"version":5}""")]
+    [InlineData("""{"version":""}""")]
+    [InlineData("""{"semver":7}""")]
     public async Task VoidShell_with_unexpected_json_shapes_is_unavailable(string body)
     {
         var snapshot = await new VoidShellClient(Client(_ => Json(body), out _)).ProbeAsync(CancellationToken.None);
@@ -141,6 +143,20 @@ public sealed class AppControlClientTests
         Assert.Null(upstreamSnapshot.SemVer);
         Assert.True(malformedSnapshot.Available);
         Assert.Null(malformedSnapshot.SemVer);
+    }
+
+    [Fact]
+    public async Task A_version_body_with_only_semver_is_still_VoidShell()
+    {
+        var client = new VoidShellClient(Client(
+            r => r.RequestUri!.AbsolutePath == "/api/version" ? Json("""{"semver":"1.2.0"}""") : VoidShell(r),
+            out _));
+
+        var snapshot = await client.ProbeAsync(CancellationToken.None);
+
+        Assert.True(snapshot.Available);
+        Assert.Null(snapshot.Version);
+        Assert.Equal("1.2.0", snapshot.SemVer);
     }
 
     [Fact]

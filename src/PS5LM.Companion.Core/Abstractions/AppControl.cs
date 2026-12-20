@@ -12,13 +12,13 @@ public enum AppProviderKind
 /// <summary>What one app-control service reported on one probe.</summary>
 /// <param name="Kind">Which service.</param>
 /// <param name="Available">Whether it answered.</param>
-/// <param name="Version">Version text, when reported.</param>
+/// <param name="Version">Legacy VoidShell <c>version</c> text (<c>V1.1</c>, frozen and deprecated), when reported.</param>
 /// <param name="InstalledTitleIds">Title IDs it lists as installed.</param>
 /// <param name="RunningKnown">Whether <paramref name="ActiveTitleId"/> is meaningful (null then means nothing runs).</param>
 /// <param name="ActiveTitleId">The running (or, for upstream VoidShell, foreground) title as the service reported it, possibly truncated.</param>
 /// <param name="Message">Why it is unavailable, when it is.</param>
 /// <param name="Firmware">The console's system software version (e.g. <c>13.40</c>), when the service reports it.</param>
-/// <param name="SemVer">The fork's full SemVer (e.g. <c>1.1.1-nefarius.4</c>); null on upstream builds, which only report <c>V1.1</c>.</param>
+/// <param name="SemVer">The canonical VoidShell SemVer (e.g. <c>1.2.0</c> or <c>1.1.1-nefarius.5</c>); null on upstream builds, which only report the frozen <c>V1.1</c>.</param>
 public sealed record AppProviderSnapshot(
     AppProviderKind Kind,
     bool Available,

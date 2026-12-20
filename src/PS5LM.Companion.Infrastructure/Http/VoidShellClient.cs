@@ -11,8 +11,9 @@ namespace PS5LM.Companion.Infrastructure.Http;
 /// REST API of the required nefarius VoidShell fork (port 7007 by default): <c>/api/version</c>, <c>/api/library</c>,
 /// <c>/api/stats</c> (<c>running_app</c> and <c>firmware</c>) and <c>POST /api/launch</c> with the title ID as plain text. Releases from <c>v1.1.1-nefarius.4</c> also serve
 /// <c>GET /api/processes</c> and <c>POST /api/kill</c> (pid as plain text), used to stop a stuck Payload Manager.
-/// The reported version stays <c>V1.1</c>, so upstream-shaped stats are still accepted; the fork adds <c>semver</c>
-/// to <c>/api/version</c> (absent upstream) to tell itself apart. Transport failures are an unavailable snapshot.
+/// The JSON <c>version</c> field is frozen at <c>V1.1</c> and deprecated; <c>semver</c> is the canonical release
+/// (absent on upstream and older fork builds). A probe accepts the port when either field is a non-empty string.
+/// Upstream-shaped stats are still accepted. Transport failures are an unavailable snapshot.
 /// </summary>
 public sealed class VoidShellClient(HttpClient http) : IAppControlProvider, IProcessControl
 {
@@ -23,19 +24,18 @@ public sealed class VoidShellClient(HttpClient http) : IAppControlProvider, IPro
         try
         {
             using var versionDoc = await GetJsonAsync("api/version", cancellationToken);
-            if (versionDoc is null
-                || !versionDoc.RootElement.TryGetProperty("version", out var versionElement)
-                || versionElement.ValueKind != JsonValueKind.String)
+            if (versionDoc is null)
             {
                 return AppProviderSnapshot.Unavailable(Kind, "Port answered but is not VoidShell.");
             }
 
-            var version = versionElement.GetString();
-            var semVer = versionDoc.RootElement.TryGetProperty("semver", out var semVerElement)
-                && semVerElement.ValueKind == JsonValueKind.String
-                && !string.IsNullOrWhiteSpace(semVerElement.GetString())
-                    ? semVerElement.GetString()!.Trim()
-                    : null;
+            var version = ReadNonEmptyString(versionDoc.RootElement, "version");
+            var semVer = ReadNonEmptyString(versionDoc.RootElement, "semver");
+            if (version is null && semVer is null)
+            {
+                return AppProviderSnapshot.Unavailable(Kind, "Port answered but is not VoidShell.");
+            }
+
             var installed = new List<string>();
             using (var library = await GetJsonAsync("api/library", cancellationToken))
             {
@@ -182,6 +182,17 @@ public sealed class VoidShellClient(HttpClient http) : IAppControlProvider, IPro
         {
             return false;
         }
+    }
+
+    private static string? ReadNonEmptyString(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var element) || element.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        var text = element.GetString();
+        return string.IsNullOrWhiteSpace(text) ? null : text.Trim();
     }
 
     private async Task<JsonDocument?> GetJsonAsync(string path, CancellationToken cancellationToken)

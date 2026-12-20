@@ -1,0 +1,12 @@
+---
+description: Treat VoidShell JSON version as frozen and prefer semver
+alwaysApply: true
+---
+
+# VoidShell versioning
+
+- VoidShell JSON `"version"` is frozen at `"V1.1"` and deprecated. Do not treat it as the release identity, and do not require a future VoidShell to change it.
+- `"semver"` is the canonical VoidShell release (`1.2.0`, `1.1.1-nefarius.5`, and later SemVer tags). Prefer it for display, live update checks, and agent-facing copy.
+- Fall back to the legacy `"version"` only when `"semver"` is absent, so upstream and older fork builds still probe.
+- A `/api/version` body is VoidShell when either `"semver"` or `"version"` is a non-empty string.
+- Keep `setup-manifest.json` pinned to a released VoidShell tag. Do not bump that pin until the matching `nefarius/voidshell` release exists.

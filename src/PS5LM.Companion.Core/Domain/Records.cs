@@ -186,7 +186,7 @@ public sealed record AppVariantStatus(PS5Variant Variant, string TitleId, string
 /// <summary>What the required VoidShell fork reported about the PS5LM apps.</summary>
 /// <param name="Available">Whether VoidShell answered.</param>
 /// <param name="Provider">The service used for status and launching, or <see langword="null"/>.</param>
-/// <param name="Version">The provider's version text, when it reports one.</param>
+/// <param name="Version">The provider's release identity: VoidShell <c>semver</c> when present, otherwise the frozen legacy <c>version</c>.</param>
 /// <param name="Message">Why nothing is available, or a caveat about the state.</param>
 /// <param name="Apps">One row per PS5LM variant.</param>
 public sealed record AppControlStatus(bool Available, string? Provider, string? Version, string? Message, IReadOnlyList<AppVariantStatus> Apps)

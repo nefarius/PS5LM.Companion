@@ -86,7 +86,8 @@ public static class AppControlEvaluator
         }
 
         note ??= running is null ? $"{primary.Kind} cannot report which app is running." : null;
-        return new AppControlStatus(true, primary.Kind.ToString(), primary.Version, note, apps);
+        var version = !string.IsNullOrWhiteSpace(primary.SemVer) ? primary.SemVer : primary.Version;
+        return new AppControlStatus(true, primary.Kind.ToString(), version, note, apps);
     }
 
     private static AppRunState RunState(VariantProfile profile, string? active, IReadOnlyList<VariantProfile> installed, out bool truncated)

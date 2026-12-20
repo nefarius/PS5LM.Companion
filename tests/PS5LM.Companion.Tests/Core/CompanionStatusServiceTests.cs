@@ -64,6 +64,31 @@ public sealed class CompanionStatusServiceTests
     }
 
     [Fact]
+    public async Task VoidShell_dependency_detail_prefers_semver_and_falls_back_to_legacy_version()
+    {
+        var withSemVer = new FakeAppProvider(AppProviderKind.VoidShell)
+        {
+            Snapshot = new AppProviderSnapshot(AppProviderKind.VoidShell, true, "V1.1", [], true, null, null, SemVer: "1.2.0"),
+        };
+        var legacyOnly = new FakeAppProvider(AppProviderKind.VoidShell)
+        {
+            Snapshot = new AppProviderSnapshot(AppProviderKind.VoidShell, true, "V1.1", [], true, null, null),
+        };
+
+        var withSemVerStatus = await new CompanionStatusService(
+            _options, ConsoleFixtures.PS5LMInstalled(), _llama, _sensors, new FakePayloadCatalog(), new FakeElfldrProbe(), _tracker, _time,
+            [withSemVer]).RefreshAsync(CancellationToken.None);
+        var legacyStatus = await new CompanionStatusService(
+            _options, ConsoleFixtures.PS5LMInstalled(), _llama, _sensors, new FakePayloadCatalog(), new FakeElfldrProbe(), _tracker, _time,
+            [legacyOnly]).RefreshAsync(CancellationToken.None);
+
+        Assert.Equal("VoidShell is answering (1.2.0).", withSemVerStatus.Dependencies.Single(row => row.Id == PayloadDependencies.VoidShell).Message);
+        Assert.Equal("VoidShell is answering (V1.1).", legacyStatus.Dependencies.Single(row => row.Id == PayloadDependencies.VoidShell).Message);
+        Assert.Equal("1.2.0", withSemVerStatus.AppControl!.Version);
+        Assert.Equal("V1.1", legacyStatus.AppControl!.Version);
+    }
+
+    [Fact]
     public async Task The_firmware_comes_from_an_available_VoidShell()
     {
         var voidShell = new FakeAppProvider(AppProviderKind.VoidShell)
