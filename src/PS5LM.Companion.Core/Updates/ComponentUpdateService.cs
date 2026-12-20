@@ -206,6 +206,7 @@ public sealed class ComponentUpdateService
             IncludeApps = true,
             IncludeSettings = true,
             CheckOnly = true,
+            CheckRunningPayloads = false,
             FtpPort = _options.FtpPort,
             ElfldrPort = _options.ElfldrPort,
             PayloadManagerPort = _options.PayloadManagerBaseAddress().Port,

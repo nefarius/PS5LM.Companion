@@ -28,7 +28,7 @@
         <MudSwitch T="bool" @bind-Value="_restartApps" Color="Color.Primary" Disabled="@(!_apps || _checkOnly)"
                    Label="Close a running PS5LM / PS5LM Plus app before updating and relaunch it afterwards" />
         <MudSwitch T="bool" @bind-Value="_settings" Color="Color.Primary" Label="Fix boot settings (autoload list, countdown, kstuff switch)" />
-        <MudSwitch T="bool" @bind-Value="_restart" Color="Color.Primary" Label="Restart updated payloads that are still running" />
+        <MudSwitch T="bool" @bind-Value="_restart" Color="Color.Primary" Disabled="@_checkOnly" Label="Restart updated payloads that are still running" />
         <MudSwitch T="bool" @bind-Value="_upgradeManager" Color="Color.Primary" Label="Upgrade an older Payload Manager if needed" />
         <MudSwitch T="bool" @bind-Value="_checkOnly" Color="Color.Primary" Label="Only check, change nothing" />
         <MudExpansionPanels Class="mt-2">
@@ -89,7 +89,20 @@
         }
 
         _restartApps = _apps;
+        var restartable = RestartablePayloadIds();
+        _restart = _selected.Any(id =>
+        {
+            var console = Registry.All.FirstOrDefault(item => string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase));
+            return console?.Store.Current.Updates?.Outdated.Any(update => restartable.Contains(update.Id)) == true;
+        });
     }
+
+    private HashSet<string> RestartablePayloadIds() =>
+        Provisioning.Manifest?.Payloads
+            .Where(payload => payload.PidFile is not null || payload.SelfReplacing)
+            .Select(payload => payload.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase)
+        ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     private static string Label(ConsoleRuntime console)
     {
@@ -128,7 +141,7 @@
             IncludeApps = _apps,
             IncludeSettings = _settings,
             CheckOnly = _checkOnly,
-            Restart = _restart,
+            Restart = _restart && !_checkOnly,
             Force = _force,
             RestartApps = _apps && _restartApps && !_checkOnly,
             UpgradePayloadManager = _upgradeManager,

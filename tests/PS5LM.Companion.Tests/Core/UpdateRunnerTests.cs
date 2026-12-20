@@ -2,6 +2,7 @@ using System.Text;
 
 using Microsoft.Extensions.Time.Testing;
 
+using PS5LM.Companion.Core.Abstractions;
 using PS5LM.Companion.Core.Setup;
 using PS5LM.Companion.Tests.Support;
 
@@ -37,9 +38,9 @@ public sealed class UpdateRunnerTests
         return harness;
     }
 
-    private static UpdateRunner Runner(SetupHarness h, bool apps = false, bool check = false, string? variant = null, bool restart = false, bool force = false, bool settings = false, bool upgradePayloadManager = false, bool restartApps = false) => new(
+    private static UpdateRunner Runner(SetupHarness h, bool apps = false, bool check = false, string? variant = null, bool restart = false, bool force = false, bool settings = false, bool upgradePayloadManager = false, bool restartApps = false, bool checkRunningPayloads = true) => new(
         h.Manifest,
-        new UpdateOptions("ps5.test", variant) { IncludeApps = apps, CheckOnly = check, Restart = restart, Force = force, IncludeSettings = settings, UpgradePayloadManager = upgradePayloadManager, RestartApps = restartApps, WaitOverride = TimeSpan.FromMilliseconds(2) },
+        new UpdateOptions("ps5.test", variant) { IncludeApps = apps, CheckOnly = check, Restart = restart, Force = force, IncludeSettings = settings, UpgradePayloadManager = upgradePayloadManager, RestartApps = restartApps, CheckRunningPayloads = checkRunningPayloads, WaitOverride = TimeSpan.FromMilliseconds(2) },
         new SetupServices(h.Manager, h.Artifacts, h.Files, h.Probe, h.Elfldr, h.VoidShell, new SetupHarness.FakeUi(h), TimeProvider.System));
 
     private const string PlusQuit = "/data/PS5LM/quit";
@@ -237,6 +238,106 @@ public sealed class UpdateRunnerTests
         await Runner(harness, restart: true).RunAsync(CancellationToken.None);
 
         Assert.DoesNotContain(harness.Events, e => e.StartsWith("kill:", StringComparison.Ordinal));
+    }
+
+    private static SetupHarness CurrentStoredOlderLiveVoidShell(SetupHarness harness, string liveSemVer = "1.1.1-nefarius.4", string pidText = "116", int? runningPid = 116)
+    {
+        harness.VoidShell.Snapshot = harness.VoidShell.Snapshot with { SemVer = liveSemVer };
+        harness.Files.AddFile(PidFile, pidText);
+        if (runningPid is { } pid)
+        {
+            harness.Pids[pid] = "payload.elf";
+            harness.PidPayloads[pid] = "voidshell.elf";
+        }
+
+        return harness;
+    }
+
+    [Fact]
+    public async Task Current_stored_VoidShell_with_an_older_live_version_warns_without_restart()
+    {
+        using var harness = CurrentStoredOlderLiveVoidShell(await PreparedAsync());
+
+        var report = await Runner(harness).RunAsync(CancellationToken.None);
+
+        Assert.Empty(harness.Events);
+        Assert.Contains(report.Lines, l => l.Component == "VoidShell" && l.Status == SetupStatus.Warn && l.Message.Contains("still running", StringComparison.Ordinal) && l.Message.Contains("--restart", StringComparison.Ordinal));
+        Assert.DoesNotContain(report.Lines, l => l.Component == "VoidShell" && l.Status == SetupStatus.Ok && l.Message.Contains("is current", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Restart_replaces_an_older_live_VoidShell_when_the_stored_file_already_matches_the_pin()
+    {
+        using var harness = CurrentStoredOlderLiveVoidShell(await PreparedAsync());
+
+        var report = await Runner(harness, restart: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(["kill:116", "load:voidshell.elf"], harness.Events);
+        Assert.Contains(report.Lines, l => l.Component == "VoidShell" && l.Status == SetupStatus.Ok && l.Message.Contains("old copy was stopped", StringComparison.Ordinal));
+        Assert.Equal(0, report.ExitCode);
+    }
+
+    [Fact]
+    public async Task Restart_warns_when_the_stored_VoidShell_is_current_but_the_pid_file_is_stale()
+    {
+        using var harness = CurrentStoredOlderLiveVoidShell(await PreparedAsync(), runningPid: null);
+
+        var report = await Runner(harness, restart: true).RunAsync(CancellationToken.None);
+
+        Assert.Empty(harness.Events);
+        Assert.Contains(report.Lines, l => l.Component == "VoidShell" && l.Status == SetupStatus.Warn && l.Message.Contains("Not restarted", StringComparison.Ordinal));
+        Assert.DoesNotContain(report.Lines, l => l.Component == "VoidShell" && l.Status == SetupStatus.Ok);
+    }
+
+    [Fact]
+    public async Task Check_reports_an_older_live_VoidShell_when_the_stored_file_already_matches_the_pin()
+    {
+        using var harness = CurrentStoredOlderLiveVoidShell(await PreparedAsync());
+
+        var report = await Runner(harness, check: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(3, report.ExitCode);
+        Assert.Contains(report.Updates, update => update.Id == "voidshell" && update.Detail.Contains("still running", StringComparison.Ordinal));
+        Assert.Empty(harness.Events);
+    }
+
+    [Fact]
+    public async Task Hash_check_does_not_cache_an_older_live_VoidShell_when_running_payloads_are_not_checked()
+    {
+        using var harness = CurrentStoredOlderLiveVoidShell(await PreparedAsync());
+
+        var report = await Runner(harness, check: true, checkRunningPayloads: false).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.Empty(report.Updates);
+        Assert.Contains(report.Lines, l => l.Component == "VoidShell" && l.Status == SetupStatus.Ok && l.Message.Contains("is current", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("1.2.0")]
+    [InlineData("1.2.1")]
+    [InlineData(null)]
+    public async Task Current_stored_VoidShell_stays_current_when_the_live_version_is_not_older(string? liveSemVer)
+    {
+        using var harness = await PreparedAsync();
+        harness.VoidShell.Snapshot = harness.VoidShell.Snapshot with { SemVer = liveSemVer };
+
+        var report = await Runner(harness, restart: true).RunAsync(CancellationToken.None);
+
+        Assert.Empty(harness.Events);
+        Assert.Contains(report.Lines, l => l.Component == "VoidShell" && l.Status == SetupStatus.Ok && l.Message.Contains("is current", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Current_stored_VoidShell_stays_current_when_VoidShell_is_unavailable()
+    {
+        using var harness = await PreparedAsync();
+        harness.VoidShell.Snapshot = AppProviderSnapshot.Unavailable(AppProviderKind.VoidShell, "down");
+
+        var report = await Runner(harness, restart: true).RunAsync(CancellationToken.None);
+
+        Assert.Empty(harness.Events);
+        Assert.Contains(report.Lines, l => l.Component == "VoidShell" && l.Status == SetupStatus.Ok && l.Message.Contains("is current", StringComparison.Ordinal));
     }
 
     private static SetupHarness RunningStaleShadowMount(SetupHarness harness, int? pid = 42)

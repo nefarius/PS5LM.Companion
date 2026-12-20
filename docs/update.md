@@ -40,7 +40,9 @@ Exit codes: 0 current or updated, 1 bad arguments, 2 something failed, 3 `--chec
    reboot; this is a warning. Launching it again does not help when the new copy cannot bind the port the old one holds.
    A payload with neither a `pidFile` nor `selfReplacing` says that `update --restart` cannot replace it while it runs.
    The stock VoidShell payload is the pinned [nefarius/voidshell](https://github.com/nefarius/voidshell) fork. `--restart` and `--apps`
-   both need that fork. With `--restart` a payload that lists a `pidFile` in the manifest (VoidShell: `/data/voidshell/voidshell.pid`) is replaced
+   both need that fork. When the stored VoidShell ELF already matches the pin, `update` still compares the live SemVer: an older
+   running build is a warning, `--check` reports it, and `--restart` stops that copy through the pid file and launches the stored pin.
+   With `--restart` a payload that lists a `pidFile` in the manifest (VoidShell: `/data/voidshell/voidshell.pid`) is replaced
    at the end of the run: the pid is read over FTP, must be a running process named `payload.elf` (how elfldr names every payload it
    loads) or the manifest's `<id>.elf` filename (never `pldmgr.elf`, `elfldr.elf`, `mini-syscore.elf`), is stopped through Payload Manager's `/process_kill`, and once the payload no longer answers the new
    build is launched. If it still answers, another copy holds the port (a copy that was launched by hand and failed to start
@@ -96,7 +98,7 @@ refreshes both.
 
 ## From the web interface
 
-**Update...** on a console (menu, console list or status page) runs `update` for that console. **Update consoles** on the overview, or **Update all** on the console list, walks several consoles one after the other, with those that differ from the pin pre-selected. Options: include installed apps, close and relaunch a running app, boot settings, restart, force, check only. Closing and relaunching the app is on by default when an installed PS5LM or PS5LM Plus app differs from the pin. A console that is transferring, loading a model or booting is skipped in a fleet run and refused for a single update. Editing or removing a console is refused while a job runs on it, and the background component check pauses for it. After a real update the console is checked again so the dashboard reflects the new state.
+**Update...** on a console (menu, console list or status page) runs `update` for that console. **Update consoles** on the overview, or **Update all** on the console list, walks several consoles one after the other, with those that differ from the pin pre-selected. Options: include installed apps, close and relaunch a running app, boot settings, restart, force, check only. Closing and relaunching the app is on by default when an installed PS5LM or PS5LM Plus app differs from the pin. Restarting updated payloads is on by default when a restartable payload (VoidShell, ftpsrv, or ShadowMountPlus) is outdated. A console that is transferring, loading a model or booting is skipped in a fleet run and refused for a single update. Editing or removing a console is refused while a job runs on it, and the background component check pauses for it. After a real update the console is checked again so the dashboard reflects the new state.
 
 REST: `POST /api/consoles/{consoleId}/update` and `POST /api/provisioning/update-fleet` (both 202 with `Location`; 400, 404, 409 as for setup), plus the job endpoints listed in `docs/setup.md`.
 
