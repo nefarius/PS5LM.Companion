@@ -188,6 +188,19 @@ public sealed class UpdateRunnerTests
     }
 
     [Fact]
+    public async Task Restart_stops_a_v1_3_0_VoidShell_named_voidshell_elf()
+    {
+        using var harness = RunningStaleVoidShell(await PreparedAsync());
+        harness.Pids[116] = "voidshell.elf";
+
+        var report = await Runner(harness, restart: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(["upload:voidshell.elf", "kill:116", "load:voidshell.elf"], harness.Events);
+        Assert.Contains(report.Lines, l => l.Component == "VoidShell" && l.Status == SetupStatus.Ok && l.Message.Contains("old copy was stopped", StringComparison.Ordinal));
+        Assert.Equal(0, report.ExitCode);
+    }
+
+    [Fact]
     public async Task Running_payload_is_not_restarted_without_the_restart_option()
     {
         using var harness = RunningStaleVoidShell(await PreparedAsync());
@@ -314,8 +327,8 @@ public sealed class UpdateRunnerTests
     }
 
     [Theory]
-    [InlineData("1.2.0")]
-    [InlineData("1.2.1")]
+    [InlineData("1.3.0")]
+    [InlineData("1.3.1")]
     [InlineData(null)]
     public async Task Current_stored_VoidShell_stays_current_when_the_live_version_is_not_older(string? liveSemVer)
     {

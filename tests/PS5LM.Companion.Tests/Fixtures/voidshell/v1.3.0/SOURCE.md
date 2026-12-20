@@ -1,0 +1,4 @@
+Not a live console capture: the release needs hardware. The responses follow the contract of the pinned `v1.3.0` release (voidshell.elf sha256 `7b2add957a65968786fe4930a7adb33144924a96bc57a01ed41368ff6c9f3ab2`, index.html sha256 `4f8f53b8d686eb7ac01def1cb93710ab7100ff4c2dd71d5bdf5f232e858ca3e6`), checked two ways:
+- `strings voidshell.elf` of the release contains `V1.1`, `1.3.0` and `voidshell.elf`. The tagged source (`src/webserver.c`) still emits `{"version":"V1.1","semver":"..."}` from `GET /api/version`, and `GET /api/stats` still includes `"semver"` next to the frozen `"version"` and `firmware`.
+- `stats.json` is the `v1.2.0` contract body with `"semver":"1.3.0"`. `library.json` is unchanged from that folder.
+Replace these with a real capture from a console running `v1.3.0` when one is at hand.
