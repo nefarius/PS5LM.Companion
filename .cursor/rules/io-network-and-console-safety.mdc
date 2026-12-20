@@ -22,3 +22,4 @@ alwaysApply: false
   - For an unverified OnionHEN, leave `config.ini` and `autoload.txt` untouched with a warning, and refuse launches whenever kstuff is running.
 - Preserve filename case sensitivity for remote PS5 and Hub file/weight maps; do not collapse case-distinct remote names.
 - Keep tests deterministic on both Windows and Linux CI: avoid CRLF-sensitive string literals/hashes, case-insensitive path assumptions, and unguarded concurrent file moves on Windows.
+- VoidShell `/api/version` still reports frozen `"version":"V1.1"`. Read `"semver"` as the release identity and keep the legacy field only as a fallback; see `.cursor/rules/voidshell-versioning.mdc`.

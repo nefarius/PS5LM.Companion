@@ -201,11 +201,9 @@ public sealed class CompanionStatusService(
             return (false, snapshot.Message ?? "The required VoidShell fork did not answer.");
         }
 
-        var label = string.IsNullOrWhiteSpace(snapshot.Version) ? null : snapshot.Version;
-        if (!string.IsNullOrWhiteSpace(snapshot.SemVer))
-        {
-            label = label is null ? snapshot.SemVer : $"{label}, fork {snapshot.SemVer}";
-        }
+        var label = !string.IsNullOrWhiteSpace(snapshot.SemVer)
+            ? snapshot.SemVer
+            : (string.IsNullOrWhiteSpace(snapshot.Version) ? null : snapshot.Version);
 
         return (true, label is null ? "VoidShell is answering." : $"VoidShell is answering ({label}).");
     }

@@ -101,6 +101,18 @@ public sealed class AppControlTests
     }
 
     [Fact]
+    public void App_control_prefers_semver_and_falls_back_to_the_legacy_version()
+    {
+        var withSemVer = AppControlEvaluator.Evaluate(
+            [new AppProviderSnapshot(AppProviderKind.VoidShell, true, "V1.1", [Lm], true, null, null, SemVer: "1.2.0")]);
+        var legacyOnly = AppControlEvaluator.Evaluate(
+            [new AppProviderSnapshot(AppProviderKind.VoidShell, true, "V1.1", [Lm], true, null, null)]);
+
+        Assert.Equal("1.2.0", withSemVer.Version);
+        Assert.Equal("V1.1", legacyOnly.Version);
+    }
+
+    [Fact]
     public void VoidShell_V1_1_eight_character_ids_still_identify_the_variant()
     {
         // The demo console reports "PPSA9957" for PS5LM (PPSA99575): the prefix is unique to one variant.

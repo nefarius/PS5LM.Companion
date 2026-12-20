@@ -18,9 +18,10 @@ public sealed class ComponentUpdatesTests
     }
 
     [Theory]
-    [InlineData("0.6.6", "1.1.1-nefarius.5")]
+    [InlineData("0.6.6", "1.2.0")]
     [InlineData("0.6.7", "2.0.0-nefarius.0")]
-    [InlineData("v0.6.6", "v1.1.1-nefarius.5")]
+    [InlineData("v0.6.6", "v1.2.0")]
+    [InlineData("0.6.6", "1.2.1")]
     public void An_equal_or_newer_live_version_is_not_flagged(string manager, string voidShell)
     {
         Assert.Empty(ComponentUpdates.Live(Manifest, manager, voidShell));
@@ -29,7 +30,7 @@ public sealed class ComponentUpdatesTests
     [Fact]
     public void Previous_payload_manager_pin_is_flagged_as_outdated()
     {
-        var live = ComponentUpdates.Live(Manifest, "0.6.5", "1.1.1-nefarius.5");
+        var live = ComponentUpdates.Live(Manifest, "0.6.5", "1.2.0");
 
         var update = Assert.Single(live);
         Assert.Equal(PayloadDependencies.ManagerId, update.Id);
@@ -39,11 +40,19 @@ public sealed class ComponentUpdatesTests
     [Fact]
     public void Previous_voidshell_pin_is_flagged_as_outdated()
     {
-        var live = ComponentUpdates.Live(Manifest, Manifest.PayloadManager.Version, "1.1.1-nefarius.4");
+        var live = ComponentUpdates.Live(Manifest, Manifest.PayloadManager.Version, "1.1.1-nefarius.5");
 
         var update = Assert.Single(live);
         Assert.Equal(PayloadDependencies.VoidShell, update.Id);
-        Assert.Equal("v1.1.1-nefarius.5", update.Pinned);
+        Assert.Equal("v1.2.0", update.Pinned);
+    }
+
+    [Fact]
+    public void The_previous_voidshell_pin_is_older_than_1_2_0()
+    {
+        Assert.True(SemanticVersion.IsNewer("1.2.0", "1.1.1-nefarius.5"));
+        Assert.False(SemanticVersion.IsNewer("1.1.1-nefarius.5", "1.2.0"));
+        Assert.Empty(ComponentUpdates.Live(Manifest, Manifest.PayloadManager.Version, "1.2.0"));
     }
 
     [Fact]

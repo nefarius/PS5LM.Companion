@@ -9,7 +9,7 @@ using PS5LM.Companion.Tests.Support;
 
 namespace PS5LM.Companion.Tests.Contracts;
 
-/// <summary>VoidShellClient and the rescan probe against the recorded V1.1 responses.</summary>
+/// <summary>VoidShellClient and the rescan probe against the recorded V1.1 responses. Those captures keep the frozen legacy <c>version</c> and have no <c>semver</c>.</summary>
 public sealed class VoidShellContractTests
 {
     [Fact]
@@ -22,6 +22,8 @@ public sealed class VoidShellContractTests
         Assert.True(empty.Available);
         Assert.Empty(empty.InstalledTitleIds);
         Assert.Equal("V1.1", listed.Version);
+        Assert.Null(listed.SemVer);
+        Assert.Equal("V1.1", AppControlEvaluator.Evaluate([listed]).Version);
     }
 
     [Fact]
@@ -71,6 +73,19 @@ public sealed class VoidShellContractTests
         var snapshot = await Probe("library.json", "stats.json", "V1.1.1-nefarius.3");
 
         Assert.Equal("13.40", snapshot.Firmware);
+    }
+
+    [Fact]
+    public async Task The_v1_2_0_pin_reports_semver_and_keeps_the_frozen_version()
+    {
+        var snapshot = await Probe("library.json", "stats.json", "v1.2.0");
+
+        Assert.True(snapshot.Available);
+        Assert.Equal("V1.1", snapshot.Version);
+        Assert.Equal("1.2.0", snapshot.SemVer);
+        Assert.Equal("13.40", snapshot.Firmware);
+        Assert.Equal("PPSA99575", snapshot.ActiveTitleId);
+        Assert.Equal("1.2.0", AppControlEvaluator.Evaluate([snapshot]).Version);
     }
 
     [Fact]

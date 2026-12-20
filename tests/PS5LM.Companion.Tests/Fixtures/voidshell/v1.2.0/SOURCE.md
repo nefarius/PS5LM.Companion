@@ -1,0 +1,4 @@
+Not a live console capture: the release needs hardware. The responses follow the contract of the pinned `v1.2.0` release (voidshell.elf sha256 `d272c7c10a29756fa6d62fb8948ac0aaccccb6eff5240e0efb64593715f5f9bf`, index.html sha256 `4f8f53b8d686eb7ac01def1cb93710ab7100ff4c2dd71d5bdf5f232e858ca3e6`), checked two ways:
+- `strings voidshell.elf` of the release contains `V1.1` and `1.2.0`. The tagged source (`src/webserver.c`) still emits `{"version":"V1.1","semver":"..."}` from `GET /api/version`, and `GET /api/stats` now also includes `"semver"` next to the frozen `"version"` and `firmware`.
+- `stats.json` is the `v1.1.1-nefarius.3` contract body with `"semver":"1.2.0"` added. `library.json` is unchanged from that folder.
+Replace these with a real capture from a console running `v1.2.0` when one is at hand.

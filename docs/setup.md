@@ -182,13 +182,15 @@ firmware or `update --apps`.
 Upstream VoidShell v1.1.1 imports `sceAppInstUtilAppInstallTitleDir` statically. Firmware such as 13.40 does not export it, so the
 loader logs `Unable to resolve 'sceAppInstUtilAppInstallTitleDir'` and the payload exits before `main()` (found with klogsrv, kernel
 log on port 3232). The upstream fix ([amilarajans/voidshell#2](https://github.com/amilarajans/voidshell/pull/2)) has had no response,
-so the manifest uses the reproducible fork build [nefarius/voidshell `v1.1.1-nefarius.5`](https://github.com/nefarius/voidshell/releases/tag/v1.1.1-nefarius.5)
+so the manifest uses the reproducible fork build [nefarius/voidshell `v1.2.0`](https://github.com/nefarius/voidshell/releases/tag/v1.2.0)
 (Docker build, ps5-payload-sdk v0.45). It also adds `running_app` to `/api/stats`, the running title regardless of focus,
 which the companion uses for the app check, `firmware` (e.g. `13.40`), the console's system software version shown on the overview tiles and
 the status page, and working `/api/processes` and `/api/kill` endpoints on PS5 (`KERN_PROC_PROC` instead of `KERN_PROC_ALL`). Verified on FW 13.40 and 10.00.
+The JSON `version` field stays frozen at `V1.1`. From `v1.1.1-nefarius.4` the fork also reports `semver`, which the companion treats as the release identity.
+`v1.2.0` keeps those fields and also puts `semver` on `/api/stats`. Consoles still on `v1.1.1-nefarius.5` or older fork builds keep working: the companion reads `semver` from `/api/version` when present and falls back to the frozen `version`. The dashboard flags a live VoidShell only when it is older than the pin.
 
-**Upgrading from `v1.1.1-nefarius.2`.** A normal `setup` rerun skips payloads that are already on the console, so it keeps the old
-build and no firmware appears. Run [`update --restart`](update.md) to upload the new `voidshell.elf` and `index.html`, stop the running VoidShell, and launch the uploaded build:
+**Upgrading from an older fork pin.** A normal `setup` rerun skips payloads that are already on the console, so it keeps the old
+build. Run [`update --restart`](update.md) to upload the new `voidshell.elf` and `index.html`, stop the running VoidShell, and launch the uploaded build:
 
 ```sh
 docker run -it --rm --pull always -v ps5lm-companion:/data containinger/ps5lm-companion \

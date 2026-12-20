@@ -46,7 +46,7 @@ public sealed class PS5Options
 
     /// <summary>
     /// Port of the required <c>nefarius/voidshell</c> fork (title library, running title, firmware and launching).
-    /// Setup listens on 7007. The API version does not identify the release.
+    /// Setup listens on 7007. <c>semver</c> identifies the release; the legacy <c>version</c> field stays <c>V1.1</c>.
     /// </summary>
     [Range(1, 65535, ErrorMessage = "The VoidShell port is required and must be between 1 and 65535.")]
     public int VoidShellPort { get; set; } = 7007;
