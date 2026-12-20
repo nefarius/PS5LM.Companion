@@ -35,7 +35,7 @@ replacement even if the HTTP caller disconnects.
 
 - elfldr listening on its port.
 - For a manager that does not exit by itself: the VoidShell fork release that serves working `/api/processes` and `/api/kill`
-  on PS5 (`v1.1.1-nefarius.5` or newer, including the current pin `v1.2.0`; `v1.1.1-nefarius.4` exposed the endpoints but failed `sysctl` with `KERN_PROC_ALL` on PS5).
+  on PS5 (`v1.1.1-nefarius.5` or newer, including the current pin `v1.3.0`; `v1.1.1-nefarius.4` exposed the endpoints but failed `sysctl` with `KERN_PROC_ALL` on PS5).
   JSON `version` stays frozen at `V1.1`; `semver` identifies the release. An older VoidShell answers `404`, and the restart then says to run `update`.
 
 ## When a restart will not help
