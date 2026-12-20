@@ -76,6 +76,19 @@ public sealed class VoidShellContractTests
     }
 
     [Fact]
+    public async Task The_v1_2_0_pin_reports_semver_and_keeps_the_frozen_version()
+    {
+        var snapshot = await Probe("library.json", "stats.json", "v1.2.0");
+
+        Assert.True(snapshot.Available);
+        Assert.Equal("V1.1", snapshot.Version);
+        Assert.Equal("1.2.0", snapshot.SemVer);
+        Assert.Equal("13.40", snapshot.Firmware);
+        Assert.Equal("PPSA99575", snapshot.ActiveTitleId);
+        Assert.Equal("1.2.0", AppControlEvaluator.Evaluate([snapshot]).Version);
+    }
+
+    [Fact]
     public async Task Stats_without_a_firmware_field_leave_it_unknown()
     {
         var snapshot = await Probe("library.json", "stats-idle.json", "V1.1.1-nefarius.2");

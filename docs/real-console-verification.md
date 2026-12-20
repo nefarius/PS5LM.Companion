@@ -94,9 +94,10 @@ Start the companion with `PS5__Consoles__<id>__Host=<console>` and open the dash
    On 0.12.0, Downloads may show `q8_0/q4_0` when that cache fits. Confirm Payload Manager's process list can
    show `ps5lm-ftpsrv` while FTP on 2121 still answers, and that `update --restart` still hands over `ftpsrv.elf`.
 9. **Both installed**: with both apps present and `PS5:Consoles:{id}:Variant` unset, the dashboard explains how to choose.
-10. **App check**: the pinned fork `v1.1.1-nefarius.5` on port 7007 is required. The *PS5LM app* card lists both titles
+10. **App check**: the pinned fork `v1.2.0` on port 7007 is required. The *PS5LM app* card lists both titles
     as installed and marks the running one as running (`running_app`, including while the home screen has focus). The
     VoidShell payload row is Verified. `/api/version` still reports frozen `version` `V1.1`; `semver` identifies the fork tag.
+    A console still on `v1.1.1-nefarius.5` keeps working and is flagged as older than the pin.
 11. **App launch**: stop PS5LM, press Launch on its row. The app opens on the TV; launching again while it runs is accepted.
     With the fork stopped, Launch is unavailable and the VoidShell payload row stays unhealthy.
 12. **App close**: with PS5LM running, press Close. The `quit` file disappears within a few seconds, the app exits to the
