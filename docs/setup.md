@@ -208,16 +208,17 @@ so a failed start is a warning; that does not make the companion work without Vo
 ## ftpsrv fork build
 
 The manifest pins the reproducible fork build
-[nefarius/ftpsrv `v0.23-nefarius.2`](https://github.com/nefarius/ftpsrv/releases/tag/v0.23-nefarius.2):
+[nefarius/ftpsrv `v0.23-nefarius.3`](https://github.com/nefarius/ftpsrv/releases/tag/v0.23-nefarius.3):
 upstream [v0.23](https://github.com/ps5-payload-dev/ftpsrv/releases/tag/v0.23) (kernel offsets for firmware 14.00 to
 14.23, active-mode transfers, `PASV`/`PORT` switching, FTP bounce rejection, `APPE` creating a missing file, and
 partial-transfer recovery) with BFS-accelerated uploads from
 [ps5-payload-dev/ftpsrv#34](https://github.com/ps5-payload-dev/ftpsrv/pull/34), `fsync` durability on internal SSD
-`STOR`/`APPE`/`RNTO` mutations and their parent directories, and graceful `SIGTERM` self-replace handoff.
-`sceFsBfsExtendFile` is resolved with `dlopen`/`dlsym` so a missing `libSceFsInternalForVsh` export does not prevent
-`ftpsrv` from starting. BFS preallocation stays on by default for a new empty file on the internal SSD. `APPE`
-without `REST` starts at the size of the opened file, and a failed upload does not extend a file when `REST` is past
-EOF. Built with ps5-payload-sdk v0.45 in Docker.
+`STOR`/`APPE`/`RNTO` mutations and their parent directories, and graceful `SIGTERM` self-replace handoff that wakes
+idle sessions and drains in-flight transfers. `sceFsBfsExtendFile` is resolved with `dlopen`/`dlsym` so a missing
+`libSceFsInternalForVsh` export does not prevent `ftpsrv` from starting. Offset-zero `STOR` on the internal SSD uses
+BFS preallocation and zero-extra-copy receives for both new and overwritten files. `APPE` without `REST` starts at the
+size of the opened file, and a failed upload does not extend a file when `REST` is past EOF. Built with `-O2` and
+ps5-payload-sdk v0.45 in Docker.
 
 The fork stays pinned because #34 is not merged yet: internal SSD `STOR` of a new empty file (the companion's
 `{model}.part` uploads) preallocates on BFS and overlaps TCP reception with disk writes. Uploads to the app sandbox,
