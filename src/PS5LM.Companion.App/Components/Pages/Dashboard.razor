@@ -17,10 +17,10 @@ else
 {
 <MudGrid>
     <MudItem xs="12">
-        <MudText Typo="Typo.h4" HtmlTag="h1" Class="@(Target.Location is null ? "mb-2" : null)">Status<MudText Typo="Typo.subtitle1" Color="Color.Secondary" Inline="true" Class="ml-3">@Target.Name (@Target.Host)</MudText></MudText>
+        <MudText Typo="Typo.h4" HtmlTag="h1" Class="@(Target.Location is null ? "mb-2" : null)">Status<MudText Typo="Typo.subtitle1" Inline="true" Class="ml-3 mud-text-secondary">@Target.Name (@Target.Host)</MudText></MudText>
         @if (Target.Location is { } location)
         {
-            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="console-location mb-2">@location</MudText>
+            <MudText Typo="Typo.body2" Class="console-location mb-2 mud-text-secondary">@location</MudText>
         }
         @if (Status.Message is { Length: > 0 })
         {
@@ -167,7 +167,7 @@ else
             <MudText Typo="Typo.h6" Class="mb-2">PS5LM app</MudText>
             @if (Status.AppControl is { Available: true } apps)
             {
-                <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">
+                <MudText Typo="Typo.body2" Class="mb-2 mud-text-secondary">
                     Checked and launched through @apps.Provider.
                     @apps.Message
                 </MudText>
@@ -215,7 +215,7 @@ else
             }
             else
             {
-                <MudText Color="Color.Secondary">
+                <MudText Class="mud-text-secondary">
                     @(Checked ? Status.AppControl?.Message : "Waiting for the first status check.")
                     The pinned nefarius VoidShell fork is required.
                 </MudText>
@@ -226,11 +226,13 @@ else
     <MudItem xs="12">
         <MudPaper Class="pa-4" Elevation="1">
             <MudText Typo="Typo.h6" Class="mb-2">Payloads</MudText>
-            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">
-                The pinned nefarius VoidShell fork is required and is checked on its own port. Its <c>semver</c> identifies the release; the legacy <c>version</c> field stays <c>V1.1</c>.
-                kstuff-lite, etaHEN (or onionHEN) and ShadowMountPlus are checked against Payload Manager's process list.
-                When that list cannot be read, Launch recorded only means Payload Manager sent the file.
+            <MudText Typo="Typo.body2" Class="mb-2 mud-text-secondary">
+                Network services are checked directly on their ports; background payloads are verified through Payload Manager's process list.
             </MudText>
+            @if (HasLaunchRecorded)
+            {
+                <MudText Typo="Typo.body2" Class="mb-2 mud-text-secondary">@LaunchRecordedHint</MudText>
+            }
             <MudTable Items="Status.Dependencies" Hover="true" Dense="true" T="DependencyStatus">
                 <HeaderContent>
                     <MudTh>Payload</MudTh>
@@ -253,7 +255,16 @@ else
                     <MudTd DataLabel="Need">@Display.Requirement(context.Requirement)</MudTd>
                     <MudTd DataLabel="Installed">@Display.Presence(context.Presence)</MudTd>
                     <MudTd DataLabel="State">
-                        <MudChip T="string" Size="Size.Small" Color="@Display.HealthColor(context.Health)">@Display.Health(context.Health)</MudChip>
+                        @if (context.Health == DependencyHealth.LaunchRecorded)
+                        {
+                            <MudTooltip Text="@LaunchRecordedHint">
+                                <MudChip T="string" Size="Size.Small" Color="@Display.HealthColor(context.Health)">@Display.Health(context.Health)</MudChip>
+                            </MudTooltip>
+                        }
+                        else
+                        {
+                            <MudChip T="string" Size="Size.Small" Color="@Display.HealthColor(context.Health)">@Display.Health(context.Health)</MudChip>
+                        }
                     </MudTd>
                     <MudTd DataLabel="Detail">@context.Message</MudTd>
                     <MudTd>
@@ -318,7 +329,7 @@ else
             }
             else
             {
-                <MudText Color="Color.Secondary">Available once a model is loaded and llama-server answers on its port.</MudText>
+                <MudText Class="mud-text-secondary">Available once a model is loaded and llama-server answers on its port.</MudText>
             }
         </MudPaper>
     </MudItem>
@@ -339,7 +350,7 @@ else
             }
             else
             {
-                <MudText Color="Color.Secondary">ps5-exporter is not reachable on the console.</MudText>
+                <MudText Class="mud-text-secondary">ps5-exporter is not reachable on the console.</MudText>
             }
         </MudPaper>
     </MudItem>
@@ -360,7 +371,7 @@ else
             }
             else
             {
-                <MudText Color="Color.Secondary">Free space is only known when ps5-exporter is running.</MudText>
+                <MudText Class="mud-text-secondary">Free space is only known when ps5-exporter is running.</MudText>
             }
         </MudPaper>
     </MudItem>
@@ -569,7 +580,13 @@ else
         }
     }
 
+    private const string LaunchRecordedHint =
+        "Launch recorded means Payload Manager sent the payload, though its process list could not be read to confirm it is still running.";
+
     private bool Checked => Status.UpdatedAt != DateTimeOffset.MinValue;
+
+    private bool HasLaunchRecorded =>
+        Status.Dependencies.Any(dependency => dependency.Health == DependencyHealth.LaunchRecorded);
 
     private bool ShowManagerWarning => Checked && !Status.PayloadManagerAvailable;
 

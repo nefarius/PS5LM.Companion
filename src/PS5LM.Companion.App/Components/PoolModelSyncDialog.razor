@@ -19,14 +19,14 @@
         }
         else
         {
-            <MudText Class="mb-2" Color="Color.Secondary">Pick a model to download onto the consoles that lack it. Its source must be known.</MudText>
+            <MudText Class="mb-2 mud-text-secondary">Pick a model to download onto the consoles that lack it. Its source must be known.</MudText>
             <MudList T="string" SelectedValue="_selected" SelectedValueChanged="OnSelected" Dense="true">
                 @foreach (var model in _models)
                 {
                     var complete = model.Holders.Count >= _total;
                     <MudListItem T="string" Value="@model.FileName" Disabled="@(complete || !model.HasSource)">
                         <div style="overflow-wrap:anywhere;">@model.FileName</div>
-                        <MudText Typo="Typo.caption" Color="Color.Secondary">
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary">
                             @Size(model.SizeBytes) - on @string.Join(", ", model.Holders) (@model.Holders.Count of @_total)@(model.IsPoolModel ? " - pool model" : "")@(!complete && !model.HasSource ? " - source unknown" : "")
                         </MudText>
                     </MudListItem>

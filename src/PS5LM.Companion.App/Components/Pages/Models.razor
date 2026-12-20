@@ -13,7 +13,7 @@
 else
 {
 <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
-    <MudText Typo="Typo.h4" HtmlTag="h1">Models<MudText Typo="Typo.subtitle1" Color="Color.Secondary" Inline="true" Class="ml-3">on @Target.Name (@Target.Host)</MudText></MudText>
+    <MudText Typo="Typo.h4" HtmlTag="h1">Models<MudText Typo="Typo.subtitle1" Inline="true" Class="ml-3 mud-text-secondary">on @Target.Name (@Target.Host)</MudText></MudText>
     <MudSpacer />
     <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" OnClick="ReloadAsync" Disabled="_loading">Refresh</MudButton>
     <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.CopyAll" OnClick="CopyModelsAsync" Disabled="_loading">Copy models...</MudButton>
@@ -56,7 +56,7 @@ else if (_settingsKnown)
                     }
                 </MudSelect>
             </MudStack>
-            <MudText Typo="Typo.body2" Color="Color.Secondary">Applies the next time the app starts. Saving settings on the console before then can overwrite it.</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">Applies the next time the app starts. Saving settings on the console before then can overwrite it.</MudText>
             @if (_autoLoad && string.IsNullOrEmpty(_defaultModel))
             {
                 <MudAlert Severity="Severity.Warning" Dense="true">Auto-load is on, but no model is chosen, so the app loads nothing. Choose a model, or select None to turn it off.</MudAlert>
@@ -118,7 +118,7 @@ else if (_settingsKnown)
             </MudTd>
         </RowTemplate>
         <NoRecordsContent>
-            <MudText Class="pa-4" Color="Color.Secondary">No models on the console yet. Download one on the Downloads page.</MudText>
+            <MudText Class="pa-4 mud-text-secondary">No models on the console yet. Download one on the Downloads page.</MudText>
         </NoRecordsContent>
     </MudTable>
 </MudPaper>

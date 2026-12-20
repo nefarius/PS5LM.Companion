@@ -25,7 +25,7 @@
                     <MudText Typo="Typo.body1">@(console.HostName ?? console.Host)</MudText>
                     @if (console.HostName is not null)
                     {
-                        <MudText Typo="Typo.caption" Color="Color.Secondary">@console.Host</MudText>
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary">@console.Host</MudText>
                     }
                 </MudStack>
                 <MudText Typo="Typo.body2" Class="mt-1">
