@@ -24,6 +24,13 @@ public sealed record UpdateOptions(string Host, string? AppId = null)
     /// <summary>Replace an updated payload that is still running (a <c>pidFile</c>, or one that stops its own old copy when launched).</summary>
     public bool Restart { get; init; }
 
+    /// <summary>
+    /// When the stored VoidShell ELF already matches the pin, still compare the live SemVer.
+    /// CLI <c>update --check</c> and the web check-only run leave this on. The background hash pass turns it off
+    /// so a live-version finding is not cached in the hash snapshot; <c>ComponentUpdates.Live</c> already flags that.
+    /// </summary>
+    public bool CheckRunningPayloads { get; init; } = true;
+
     /// <summary>Replace an installed app that is newer than the pin. Without this, a newer app is left in place.</summary>
     public bool Force { get; init; }
 

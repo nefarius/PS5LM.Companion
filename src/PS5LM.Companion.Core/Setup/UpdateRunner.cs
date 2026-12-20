@@ -6,6 +6,7 @@ using PS5LM.Companion.Core.Abstractions;
 using PS5LM.Companion.Core.Discovery;
 using PS5LM.Companion.Core.Domain;
 using PS5LM.Companion.Core.Status;
+using PS5LM.Companion.Core.Updates;
 
 namespace PS5LM.Companion.Core.Setup;
 
@@ -33,7 +34,7 @@ public sealed class UpdateRunner
     private readonly UpdateOptions _options;
     private readonly SetupServices _services;
     private readonly SetupRunner _setup;
-    private readonly List<(ManifestPayload Payload, ManagedPayload Stored)> _stillOld = [];
+    private readonly List<(ManifestPayload Payload, ManagedPayload Stored, bool Uploaded, string? RunningVersion)> _stillOld = [];
     private readonly List<ManifestApp> _appsToRelaunch = [];
     private readonly List<ComponentUpdate> _updates = [];
     private readonly List<SettingDrift> _settings = [];
@@ -160,14 +161,14 @@ public sealed class UpdateRunner
             var remote = await _services.Files.ReadBytesAsync(stored.Path, MaxPayloadBytes, cancellationToken);
             if (remote is not null && Sha256Matches(remote, payload.Sha256))
             {
-                Add(payload.Name, SetupStatus.Ok, $"{payload.Version} is current.");
+                await ReportCurrentOrQueueLiveRestartAsync(payload, stored, cancellationToken);
                 continue;
             }
 
             var local = await _services.Artifacts.FetchAsync(payload.Url, payload.Sha256, cancellationToken);
             if (remote is not null && HashEquals(remote, local))
             {
-                Add(payload.Name, SetupStatus.Ok, $"{payload.Version} is current.");
+                await ReportCurrentOrQueueLiveRestartAsync(payload, stored, cancellationToken);
                 continue;
             }
 
@@ -184,7 +185,7 @@ public sealed class UpdateRunner
                     remote = await _services.Files.ReadBytesAsync(stored.Path, MaxPayloadBytes, cancellationToken);
                     if (remote is not null && (Sha256Matches(remote, payload.Sha256) || HashEquals(remote, local)))
                     {
-                        Add(payload.Name, SetupStatus.Ok, $"{payload.Version} is current.");
+                        await ReportCurrentOrQueueLiveRestartAsync(payload, stored, cancellationToken);
                         continue;
                     }
                 }
@@ -263,7 +264,7 @@ public sealed class UpdateRunner
             }
             else if (await _setup.IsReadyAsync(payload, cancellationToken))
             {
-                _stillOld.Add((payload, stored));
+                _stillOld.Add((payload, stored, true, null));
             }
             else
             {
@@ -291,9 +292,11 @@ public sealed class UpdateRunner
     // pid file is stopped through that pid; one that replaces itself (ShadowMountPlus) is launched and then takes over.
     private async Task RestartOrWarnAsync(CancellationToken cancellationToken)
     {
-        foreach (var (payload, stored) in _stillOld)
+        foreach (var (payload, stored, uploaded, runningVersion) in _stillOld)
         {
-            var uploadedNote = $"Uploaded {payload.Version}, but the old build is still running. The new one loads at the next autoload or console reboot";
+            var uploadedNote = uploaded
+                ? $"Uploaded {payload.Version}, but the old build is still running. The new one loads at the next autoload or console reboot"
+                : $"Stored {payload.Version} is current, but {runningVersion} is still running. The new one loads at the next autoload or console reboot";
             if (!_options.Restart)
             {
                 Add(payload.Name, SetupStatus.Warn, uploadedNote + RestartHint(payload));
@@ -480,6 +483,57 @@ public sealed class UpdateRunner
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// When the stored file already matches the pin, still notice an older live VoidShell so <c>update --restart</c>
+    /// can replace it. Unreachable, unparseable, or current live versions keep the existing "is current" line.
+    /// </summary>
+    private async Task ReportCurrentOrQueueLiveRestartAsync(ManifestPayload payload, ManagedPayload stored, CancellationToken cancellationToken)
+    {
+        var running = await GetOutdatedRunningVoidShellAsync(payload, cancellationToken);
+        if (running is null)
+        {
+            Add(payload.Name, SetupStatus.Ok, $"{payload.Version} is current.");
+            return;
+        }
+
+        if (_options.CheckOnly)
+        {
+            if (_options.CheckRunningPayloads)
+            {
+                Pending(payload.Id, payload.Name, payload.Version, $"stored {payload.Version} is current, but {running} is still running");
+            }
+            else
+            {
+                Add(payload.Name, SetupStatus.Ok, $"{payload.Version} is current.");
+            }
+
+            return;
+        }
+
+        _stillOld.Add((payload, stored, false, running));
+    }
+
+    /// <summary>The live VoidShell SemVer when it is strictly older than the pin; otherwise null.</summary>
+    private async Task<string?> GetOutdatedRunningVoidShellAsync(ManifestPayload payload, CancellationToken cancellationToken)
+    {
+        if (!payload.Id.Equals(PayloadDependencies.VoidShell, StringComparison.OrdinalIgnoreCase)
+            || _services.VoidShell is null)
+        {
+            return null;
+        }
+
+        var snapshot = await _services.VoidShell.ProbeAsync(cancellationToken);
+        if (!snapshot.Available
+            || !SemanticVersion.TryParse(snapshot.SemVer, out var running)
+            || !SemanticVersion.TryParse(payload.Version, out var pinned)
+            || running.CompareTo(pinned) >= 0)
+        {
+            return null;
+        }
+
+        return snapshot.SemVer;
     }
 
     /// <summary>True when a title is in the foreground, false when none is, null when VoidShell cannot say.</summary>
