@@ -18,7 +18,7 @@
         <MudSpacer />
         <MudChip T="string" Size="Size.Small" Color="@Display.ConsoleStateColor(status)">@Display.ConsoleState(status)</MudChip>
     </MudStack>
-    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">@Console.Host</MudText>
+    <MudText Typo="Typo.body2" Class="mb-2 mud-text-secondary">@Console.Host</MudText>
     @if (Warning(status) is { } warning)
     {
         <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-2" NoIcon="true">
@@ -42,7 +42,7 @@
     }
     @if (queued > 0)
     {
-        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-2">@queued queued</MudText>
+        <MudText Typo="Typo.caption" Class="mb-2 mud-text-secondary">@queued queued</MudText>
     }
     <MudStack Row="true" Spacing="1" Class="mt-2">
         <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" Href="@($"consoles/{Console.Id}")">Open</MudButton>

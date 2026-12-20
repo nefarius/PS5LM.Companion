@@ -459,7 +459,7 @@ public sealed class DashboardTests
     }
 
     [Fact]
-    public async Task The_status_page_explains_the_payload_launch_limit()
+    public async Task The_status_page_explains_how_payloads_are_checked()
     {
         await using var factory = new CompanionFactory();
         using var client = factory.CreateClient();
@@ -467,11 +467,53 @@ public sealed class DashboardTests
         var html = await client.GetStringAsync("/consoles/ps5");
 
         Assert.Contains("Payloads", html);
-        Assert.Contains("semver", html);
-        Assert.Contains("legacy", html);
+        Assert.Contains("Network services are checked directly on their ports", html);
+        Assert.Contains("background payloads are verified through Payload Manager's process list", html);
         Assert.Contains("kstuff-lite", html);
-        Assert.Contains("only means Payload Manager sent the file", html);
+        Assert.DoesNotContain("semver", html);
+        Assert.DoesNotContain("legacy", html);
+        Assert.DoesNotContain("<c>", html);
+        Assert.DoesNotContain("only means Payload Manager sent the file", html);
+        Assert.DoesNotContain("Launch recorded means Payload Manager sent the payload", html);
         Assert.Contains("ps5 · 127.0.0.1", html);
+        Assert.Contains("mud-text-secondary", html);
+        Assert.DoesNotContain("mud-secondary-text", html);
+    }
+
+    [Fact]
+    public async Task Launch_recorded_is_explained_only_when_a_payload_has_that_state()
+    {
+        await using var factory = new CompanionFactory();
+        await factory.WaitForFirstCheckAsync();
+        var checkedAt = DateTimeOffset.UtcNow;
+        var console = factory.Registry.Find("ps5")!;
+        console.Store.Publish(CompanionStatus.Initial with
+        {
+            UpdatedAt = checkedAt,
+            PayloadManagerAvailable = true,
+            Dependencies =
+            [
+                new DependencyStatus("kstuff-lite", "kstuff-lite", DependencyRequirement.Required, DependencyPresence.Installed, DependencyHealth.Verified, false, "kstuff-lite is running."),
+            ],
+        });
+        using var client = factory.CreateClient();
+
+        var verified = await client.GetStringAsync("/consoles/ps5");
+        Assert.DoesNotContain("Launch recorded means Payload Manager sent the payload", verified);
+
+        console.Store.Publish(CompanionStatus.Initial with
+        {
+            UpdatedAt = checkedAt,
+            PayloadManagerAvailable = true,
+            Dependencies =
+            [
+                new DependencyStatus("kstuff-lite", "kstuff-lite", DependencyRequirement.Required, DependencyPresence.Installed, DependencyHealth.LaunchRecorded, false, "Payload Manager recorded a launch."),
+            ],
+        });
+
+        var recorded = await client.GetStringAsync("/consoles/ps5");
+        Assert.Contains("Launch recorded", recorded);
+        Assert.Contains("Launch recorded means Payload Manager sent the payload, though its process list could not be read to confirm it is still running.", recorded);
     }
 
     [Fact]

@@ -32,7 +32,7 @@
                     {
                         <MudCheckBox T="bool" Value="@_selected.Contains(model.AppPath)" ValueChanged="@(on => ToggleModel(model.AppPath, on))" Disabled="_busy" Color="Color.Primary">
                             @model.FileName
-                            <MudText Typo="Typo.caption" Color="Color.Secondary">@model.Location · @Display.Bytes(model.SizeBytes)</MudText>
+                            <MudText Typo="Typo.caption" Class="mud-text-secondary">@model.Location · @Display.Bytes(model.SizeBytes)</MudText>
                             @if (model.IsProjector)
                             {
                                 <MudChip T="string" Size="Size.Small" Class="ml-2">Vision projector</MudChip>

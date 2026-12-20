@@ -14,7 +14,7 @@
 }
 else
 {
-<MudText Typo="Typo.h4" HtmlTag="h1" Class="mb-2">Downloads<MudText Typo="Typo.subtitle1" Color="Color.Secondary" Inline="true" Class="ml-3">to @Target.Name (@Target.Host)</MudText></MudText>
+<MudText Typo="Typo.h4" HtmlTag="h1" Class="mb-2">Downloads<MudText Typo="Typo.subtitle1" Inline="true" Class="ml-3 mud-text-secondary">to @Target.Name (@Target.Host)</MudText></MudText>
 
 <MudPaper Class="pa-4 mb-4" Elevation="1">
     <MudText Typo="Typo.h6" Class="mb-2">Find a model on Hugging Face</MudText>
@@ -73,14 +73,14 @@ else
                             </MudTooltip>
                         }
                     </div>
-                    <MudText Typo="Typo.caption" Color="Color.Secondary">@($"{repo.Downloads:N0} downloads")</MudText>
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary">@($"{repo.Downloads:N0} downloads")</MudText>
                 </MudListItem>
             }
         </MudList>
     }
     @if (HiddenTooBigRepos > 0)
     {
-        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-2">@HiddenReposCaption</MudText>
+        <MudText Typo="Typo.caption" Class="mt-2 mud-text-secondary">@HiddenReposCaption</MudText>
     }
 
     @if (_loadingRepo is not null)
@@ -125,11 +125,11 @@ else
         </MudSimpleTable>
         @if (_files.Count(f => !f.IsLoadableModel) is > 0 and var hidden)
         {
-            <MudText Typo="Typo.caption" Color="Color.Secondary">@hidden vision projector or imatrix @(hidden == 1 ? "file is" : "files are") not listed: they cannot be loaded on their own.</MudText>
+            <MudText Typo="Typo.caption" Class="mud-text-secondary">@hidden vision projector or imatrix @(hidden == 1 ? "file is" : "files are") not listed: they cannot be loaded on their own.</MudText>
         }
         @if (_budget is { } budget)
         {
-            <MudText Typo="Typo.caption" Color="Color.Secondary">Fit uses @budget.Caption. It follows the app's planner and does not check whether this llama.cpp build knows the architecture. Downloading stays available either way.</MudText>
+            <MudText Typo="Typo.caption" Class="mud-text-secondary">Fit uses @budget.Caption. It follows the app's planner and does not check whether this llama.cpp build knows the architecture. Downloading stays available either way.</MudText>
         }
     }
 </MudPaper>
@@ -147,7 +147,7 @@ else
         <RowTemplate>
             <MudTd DataLabel="File">
                 @context.FileName<br />
-                <MudText Typo="Typo.caption" Color="Color.Secondary">@Display.TransferOrigin(context, Consoles) · @Display.Bytes(context.SizeBytes)</MudText>
+                <MudText Typo="Typo.caption" Class="mud-text-secondary">@Display.TransferOrigin(context, Consoles) · @Display.Bytes(context.SizeBytes)</MudText>
             </MudTd>
             <MudTd DataLabel="State">
                 <MudChip T="string" Size="Size.Small" Color="@Display.TransferColor(context.State)">@context.State</MudChip>
@@ -175,7 +175,7 @@ else
             </MudTd>
         </RowTemplate>
         <NoRecordsContent>
-            <MudText Class="pa-4" Color="Color.Secondary">No transfers yet.</MudText>
+            <MudText Class="pa-4 mud-text-secondary">No transfers yet.</MudText>
         </NoRecordsContent>
     </MudTable>
 </MudPaper>
