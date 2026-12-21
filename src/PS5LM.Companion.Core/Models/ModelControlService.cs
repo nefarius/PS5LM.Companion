@@ -96,7 +96,14 @@ public sealed class ModelControlService(
             }
 
             await fileSystem.WriteTextAsync($"{root.FtpPath}/{VariantProfile.LoadCommandFile}", model.AppPath + "\n", cancellationToken);
-            loadTracker.MarkRequested(model.AppPath);
+            loadTracker.MarkRequested(model.AppPath, store.Current.LoadedModel);
+            store.Update(current =>
+            {
+                var next = current with { CommandPending = true, LoadingModel = model.AppPath };
+                return current.Lifecycle is CompanionLifecycle.Ready or CompanionLifecycle.Generating
+                    ? next
+                    : next with { Lifecycle = CompanionLifecycle.Loading, Message = null };
+            });
             return new OperationResult(OperationOutcome.Accepted, "Load requested; the app restarts to give the model all memory.");
         }
         finally
@@ -124,6 +131,7 @@ public sealed class ModelControlService(
 
             await fileSystem.WriteTextAsync($"{root.FtpPath}/{VariantProfile.UnloadCommandFile}", "-\n", cancellationToken);
             loadTracker.Clear();
+            store.Update(current => current with { CommandPending = true, LoadingModel = null });
             return new OperationResult(OperationOutcome.Accepted, "Unload requested; the app restarts without a model.");
         }
         finally

@@ -64,6 +64,26 @@ public sealed class NavActivityTests
     }
 
     [Fact]
+    public void Model_activity_names_the_model_the_companion_asked_to_load()
+    {
+        var named = CompanionStatus.Initial with
+        {
+            Lifecycle = CompanionLifecycle.Loading,
+            LoadingModel = "/data/PS5LM/models/Qwen2.5-VL-7B-Instruct Q4_K_M.gguf",
+        };
+        var switching = CompanionStatus.Initial with
+        {
+            Lifecycle = CompanionLifecycle.Ready,
+            LoadedModel = "/data/PS5LM/models/a.gguf",
+            LoadingModel = "/data/PS5LM/models/b.gguf",
+        };
+
+        Assert.Equal("Loading Qwen2.5-VL-7B-Instruct Q4_K_M.gguf", Display.ModelActivity(named));
+        Assert.Equal("Loading b.gguf", Display.ModelActivity(switching));
+        Assert.Equal("Qwen2.5-VL-7B-Instruct Q4_K_M.gguf", Display.ModelName(named.LoadingModel!));
+    }
+
+    [Fact]
     public void Transfer_activity_separates_a_running_transfer_from_queued_ones()
     {
         var transfers = new List<Transfer>

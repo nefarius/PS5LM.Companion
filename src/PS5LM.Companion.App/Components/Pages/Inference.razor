@@ -86,7 +86,7 @@ else
                 <RowTemplate>
                     <MudTd DataLabel="Console">@context.ConsoleId</MudTd>
                     <MudTd DataLabel="Lifecycle">@context.Lifecycle</MudTd>
-                    <MudTd DataLabel="Loaded model">@(context.LoadedModel ?? "None")</MudTd>
+                    <MudTd DataLabel="Loaded model">@LoadedOrLoading(context)</MudTd>
                     <MudTd DataLabel="Active">@context.ActiveRequests</MudTd>
                     <MudTd DataLabel="Serving this alias">
                         <MudChip T="string" Size="Size.Small" Color="@(context.Eligible ? Color.Success : Color.Default)">@(context.Eligible ? "Yes" : "No")</MudChip>
@@ -321,6 +321,18 @@ else
         CheckOutcome.Failed => Color.Error,
         _ => Color.Default,
     };
+
+    private static string LoadedOrLoading(ReplicaSnapshot replica)
+    {
+        if (replica.LoadedModel is { } loaded)
+        {
+            return replica.LoadingModel is { } switching
+                ? $"{loaded} (loading {Display.ModelName(switching)})"
+                : loaded;
+        }
+
+        return replica.LoadingModel is { } loading ? $"Loading {Display.ModelName(loading)}" : "None";
+    }
 
     private static string Seconds(double? milliseconds) => milliseconds is { } ms ? $"{ms / 1000:0.00} s" : "-";
 

@@ -301,6 +301,10 @@ else
                     <tr><td>App</td><td>@Display.AppText(Status)</td></tr>
                     <tr><td>Firmware</td><td>@(Status.FirmwareVersion ?? "n/a")</td></tr>
                     <tr><td>Loaded model</td><td>@(Status.LoadedModel ?? "None")</td></tr>
+                    @if (Status.LoadingModel is { } loadingModel)
+                    {
+                        <tr><td>Loading model</td><td>@Display.ModelName(loadingModel)</td></tr>
+                    }
                     <tr><td>Command folder</td><td>@(Status.ControlRoot ?? "Unknown")</td></tr>
                 </tbody>
             </MudSimpleTable>

@@ -42,7 +42,8 @@ public sealed record StorageRoot(string Name, string FtpPath, string AppPath, bo
 /// <param name="Location">The storage root's display name (e.g. "Internal storage", "USB 0").</param>
 /// <param name="Loaded">Whether llama-server reports this model as the loaded one.</param>
 /// <param name="Writable">Whether the storage root accepts deletion. The PS5LM Plus app folder is listed and read-only.</param>
-public sealed record ModelFile(string FileName, string FtpPath, string AppPath, long SizeBytes, string Location, bool Loaded, bool Writable)
+/// <param name="Loading">Whether the companion asked the app to load this model and the load is still in progress.</param>
+public sealed record ModelFile(string FileName, string FtpPath, string AppPath, long SizeBytes, string Location, bool Loaded, bool Writable, bool Loading = false)
 {
     /// <summary>Vision projector files (<c>mmproj-*.gguf</c>) sit beside a model and are not loadable on their own.</summary>
     public bool IsProjector => FileName.StartsWith("mmproj", StringComparison.OrdinalIgnoreCase);
@@ -118,7 +119,12 @@ public sealed record CompanionStatus(
     string? AppVersion = null,
     ComponentUpdateStatus? Updates = null,
     /// <summary>The text from Payload Manager <c>/version</c>, when it parsed as a version.</summary>
-    string? PayloadManagerVersion = null)
+    string? PayloadManagerVersion = null,
+    /// <summary>
+    /// The model the companion asked the app to load, while that load is still in progress.
+    /// Null when no companion-initiated load is pending, including loads started on the console.
+    /// </summary>
+    string? LoadingModel = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public string? LlamaPeerAddress { get; init; }

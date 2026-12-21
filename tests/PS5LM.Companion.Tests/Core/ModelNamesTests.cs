@@ -44,4 +44,15 @@ public sealed class ModelNamesTests
     [InlineData(null, "a.gguf", "/data/PS5LM/models/a.gguf", false)]
     public void Matches_the_loaded_model_id_by_path_or_file_name(string? id, string file, string appPath, bool expected) =>
         Assert.Equal(expected, ModelNames.IsSameModel(id, file, appPath));
+
+    [Theory]
+    [InlineData("/data/PS5LM/models/a.gguf", "a.gguf")]
+    [InlineData(@"\data\PS5LM\models\a.gguf", "a.gguf")]
+    [InlineData("a.gguf", "a.gguf")]
+    [InlineData("/data/PS5LM/models/", "models")]
+    [InlineData("", null)]
+    [InlineData("   ", null)]
+    [InlineData(null, null)]
+    public void File_name_of_a_model_id_is_the_trailing_segment(string? id, string? expected) =>
+        Assert.Equal(expected, ModelNames.FileNameOf(id));
 }

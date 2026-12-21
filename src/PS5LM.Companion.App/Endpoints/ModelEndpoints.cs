@@ -33,7 +33,11 @@ public sealed class GetModelsEndpoint(IConsoleRegistry registry) : EndpointWitho
             return ApiResults.Error(installation?.Message ?? "The console is not reachable.", StatusCodes.Status503ServiceUnavailable);
         }
 
-        var models = await console.Models.ListAsync(installation, console.Store.Current.LoadedModel, ct);
+        var models = await console.Models.ListAsync(
+            installation,
+            console.Store.Current.LoadedModel,
+            ct,
+            console.Store.Current.LoadingModel);
         var targets = await console.Models.UploadTargetsAsync(installation, ct);
         return Results.Ok(new ModelsResponse(models, targets.Select(t => t.Name).ToList()));
     }));

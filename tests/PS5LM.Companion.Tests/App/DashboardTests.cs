@@ -747,6 +747,45 @@ public sealed class DashboardTests
     }
 
     [Fact]
+    public async Task The_status_page_and_overview_name_the_model_that_is_loading()
+    {
+        await using var factory = new CompanionFactory { ConsoleIds = ["den", "room"] };
+        await factory.WaitForFirstCheckAsync();
+        var checkedAt = DateTimeOffset.UtcNow;
+        factory.Registry.Find("den")!.Store.Publish(CompanionStatus.Initial with
+        {
+            Lifecycle = CompanionLifecycle.Loading,
+            Variant = PS5Variant.PS5LM,
+            LoadingModel = "/data/PS5LM/models/b.gguf",
+            UpdatedAt = checkedAt,
+            PayloadManagerAvailable = true,
+            Dependencies = [],
+        });
+        factory.Registry.Find("room")!.Store.Publish(CompanionStatus.Initial with
+        {
+            Lifecycle = CompanionLifecycle.Ready,
+            Variant = PS5Variant.PS5LM,
+            LoadedModel = "/data/PS5LM/models/a.gguf",
+            LoadingModel = "/data/PS5LM/models/c.gguf",
+            UpdatedAt = checkedAt,
+            PayloadManagerAvailable = true,
+            Dependencies = [],
+        });
+        using var client = factory.CreateClient();
+
+        var status = await client.GetStringAsync("/consoles/den");
+        var overview = await client.GetStringAsync("/");
+        var models = await client.GetStringAsync("/consoles/den/models");
+
+        Assert.Contains("<td>Loading model</td><td>b.gguf</td>", status);
+        Assert.Contains("Loading b.gguf", status);
+        Assert.Contains("<td>Loading model</td><td>b.gguf</td>", overview);
+        Assert.Contains("<td>Loaded model</td><td>/data/PS5LM/models/a.gguf</td>", overview);
+        Assert.Contains("<td>Loading model</td><td>c.gguf</td>", overview);
+        Assert.Contains("Loading b.gguf...", models);
+    }
+
+    [Fact]
     public async Task The_status_page_flags_outdated_payloads_and_apps()
     {
         await using var factory = new CompanionFactory();

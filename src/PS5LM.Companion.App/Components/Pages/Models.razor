@@ -31,6 +31,15 @@ else
     <MudAlert Severity="Severity.Info" Class="mb-2">A command is waiting on the console; further load, unload or delete requests are refused until it was picked up.</MudAlert>
 }
 
+@if (Status.LoadingModel is { } loadingModel)
+{
+    <MudAlert Severity="Severity.Info" Class="mb-2">Loading @Display.ModelName(loadingModel)...</MudAlert>
+}
+else if (Status.Lifecycle == CompanionLifecycle.Loading)
+{
+    <MudAlert Severity="Severity.Info" Class="mb-2">Loading a model on the console...</MudAlert>
+}
+
 @if (_settingsError is not null)
 {
     <MudAlert Severity="Severity.Warning" Class="mb-2">@_settingsError</MudAlert>
@@ -84,6 +93,13 @@ else if (_settingsKnown)
                 {
                     <MudChip T="string" Size="Size.Small" Color="Color.Success" Class="ml-2">Loaded</MudChip>
                 }
+                @if (IsLoading(context))
+                {
+                    <MudChip T="string" Size="Size.Small" Color="Color.Info" Class="ml-2 model-loading-chip">
+                        <MudProgressCircular Indeterminate="true" Size="Size.Small" Class="mr-1" aria-hidden="true" />
+                        Loading
+                    </MudChip>
+                }
                 @if (IsDefault(context))
                 {
                     <MudChip T="string" Size="Size.Small" Color="Color.Info" Class="ml-2">Default</MudChip>
@@ -105,7 +121,7 @@ else if (_settingsKnown)
                     {
                         <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary"
                                    StartIcon="@Icons.Material.Filled.PlayArrow"
-                                   Disabled="@(IsLoaded(context) || Status.CommandPending || _acting)"
+                                   Disabled="@(IsLoaded(context) || IsLoading(context) || Status.CommandPending || _acting)"
                                    OnClick="@(() => LoadAsync(context))">Load</MudButton>
                     }
                     <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.CopyAll"
@@ -192,6 +208,8 @@ else if (_settingsKnown)
     private int CompletedCount() => Target is null ? 0 : Transfers.Snapshot(Target.Id).Count(t => t.State == TransferState.Completed);
 
     private bool IsLoaded(ModelFile model) => !model.IsProjector && ModelNames.IsSameModel(Status.LoadedModel, model.FileName, model.AppPath);
+
+    private bool IsLoading(ModelFile model) => !model.IsProjector && ModelNames.IsSameModel(Status.LoadingModel, model.FileName, model.AppPath);
 
     private bool IsDefault(ModelFile model) => !model.IsProjector && model.AppPath == _defaultModel;
 
@@ -386,7 +404,7 @@ else if (_settingsKnown)
 
     private Task LoadAsync(ModelFile model)
     {
-        if (Target is not { } console || IsLoaded(model) || Status.CommandPending)
+        if (Target is not { } console || IsLoaded(model) || IsLoading(model) || Status.CommandPending)
         {
             return Task.CompletedTask;
         }

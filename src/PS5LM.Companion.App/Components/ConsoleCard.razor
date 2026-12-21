@@ -29,7 +29,18 @@
         <tbody>
             <tr><td>App</td><td>@Display.AppText(status)</td></tr>
             <tr><td>Firmware</td><td>@(status.FirmwareVersion ?? "n/a")</td></tr>
-            <tr><td>Loaded model</td><td>@(status.LoadedModel ?? "None")</td></tr>
+            @if (status.LoadingModel is { } loading && status.LoadedModel is null)
+            {
+                <tr><td>Loading model</td><td>@Display.ModelName(loading)</td></tr>
+            }
+            else
+            {
+                <tr><td>Loaded model</td><td>@(status.LoadedModel ?? "None")</td></tr>
+                @if (status.LoadingModel is { } switching)
+                {
+                    <tr><td>Loading model</td><td>@Display.ModelName(switching)</td></tr>
+                }
+            }
             <tr><td>Generation</td><td>@(status.Telemetry is { } telemetry ? $"{telemetry.GenerationTokensPerSecond:0.0} tokens/s" : "n/a")</td></tr>
             <tr><td>SoC temperature</td><td>@(status.Sensors?.SocTemperatureC is { } temp ? $"{temp:0.#} °C" : "n/a")</td></tr>
             <tr><td>Free space</td><td>@(space is { } drive ? $"{Display.Bytes(drive.FreeBytes)} free" : "n/a")</td></tr>

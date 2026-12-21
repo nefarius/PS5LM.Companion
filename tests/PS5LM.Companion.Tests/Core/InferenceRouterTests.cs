@@ -47,6 +47,22 @@ public sealed class InferenceRouterTests
         Assert.Equal(expected, ModelNames.MatchesConfigured(loaded, configured));
 
     [Fact]
+    public void A_loading_replica_names_the_model_being_loaded()
+    {
+        var (router, registry) = Create(["a"]);
+        registry.Find("a")!.Store.Publish(CompanionStatus.Initial with
+        {
+            Lifecycle = CompanionLifecycle.Loading,
+            LoadingModel = "/data/PS5LM/models/qwen.gguf",
+        });
+
+        var replica = Assert.Single(Assert.Single(router.Snapshot()).Replicas);
+
+        Assert.Equal("/data/PS5LM/models/qwen.gguf", replica.LoadingModel);
+        Assert.Contains("loading /data/PS5LM/models/qwen.gguf", replica.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Only_consoles_serving_the_configured_model_are_chosen()
     {
         var (router, registry) = Create(["a", "b", "c"]);

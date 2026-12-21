@@ -28,6 +28,26 @@ public sealed class ModelCatalogTests
         Assert.True(models.Single(m => m.FileName == "b.gguf").Loaded);
         Assert.False(models.Single(m => m.FileName == "a.gguf").Loaded);
         Assert.True(models[^1].IsProjector);
+        Assert.All(models, m => Assert.False(m.Loading));
+    }
+
+    [Fact]
+    public async Task Flags_the_model_the_companion_asked_to_load()
+    {
+        var fs = ConsoleFixtures.PS5LMInstalled()
+            .AddFile("/data/PS5LM/models/a.gguf", new byte[10])
+            .AddFile("/data/PS5LM/models/b.gguf", new byte[10]);
+
+        var models = await new ModelCatalog(fs).ListAsync(
+            await DetectAsync(fs),
+            "/data/PS5LM/models/a.gguf",
+            CancellationToken.None,
+            "/data/PS5LM/models/b.gguf");
+
+        Assert.True(models.Single(m => m.FileName == "a.gguf").Loaded);
+        Assert.False(models.Single(m => m.FileName == "a.gguf").Loading);
+        Assert.False(models.Single(m => m.FileName == "b.gguf").Loaded);
+        Assert.True(models.Single(m => m.FileName == "b.gguf").Loading);
     }
 
     [Fact]

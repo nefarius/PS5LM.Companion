@@ -60,6 +60,20 @@ public static partial class ModelNames
         return loaded[(slash + 1)..].Equals(wanted, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>The trailing file name of a model id or path, or <see langword="null"/> when <paramref name="modelId"/> is empty.</summary>
+    public static string? FileNameOf(string? modelId)
+    {
+        if (string.IsNullOrWhiteSpace(modelId))
+        {
+            return null;
+        }
+
+        var normalized = modelId.Replace('\\', '/').TrimEnd('/');
+        var slash = normalized.LastIndexOf('/');
+        var name = slash < 0 ? normalized : normalized[(slash + 1)..];
+        return name.Length == 0 ? null : name;
+    }
+
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._\-+()\[\] ]*$")]
     private static partial Regex FileNamePattern();
 

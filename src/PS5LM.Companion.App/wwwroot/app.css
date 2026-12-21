@@ -73,6 +73,11 @@
     background: var(--mud-palette-info);
 }
 
+.model-loading-chip .mud-progress-circular {
+    height: 12px;
+    width: 12px;
+}
+
 #blazor-error-ui {
     background: #b32121;
     color: #fff;

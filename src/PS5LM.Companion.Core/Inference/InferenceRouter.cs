@@ -96,7 +96,7 @@ internal sealed class ConsoleSlot
 }
 
 /// <summary>Why one configured console is or is not serving a pool.</summary>
-public sealed record ReplicaSnapshot(string ConsoleId, CompanionLifecycle Lifecycle, string? LoadedModel, int ActiveRequests, bool Eligible, string Reason);
+public sealed record ReplicaSnapshot(string ConsoleId, CompanionLifecycle Lifecycle, string? LoadedModel, int ActiveRequests, bool Eligible, string Reason, string? LoadingModel = null);
 
 /// <summary>One public model alias with its replicas.</summary>
 public sealed record PoolSnapshot(string Alias, string Model, int EligibleReplicas, IReadOnlyList<ReplicaSnapshot> Replicas, InferencePoolOrigin Origin = InferencePoolOrigin.Configuration, IReadOnlyList<string>? AlternateNames = null);
@@ -292,14 +292,16 @@ public sealed class InferenceRouter
     {
         var status = console.Store.Current;
         var reason = EligibilityReason(status, pool);
-        return new ReplicaSnapshot(console.Id, status.Lifecycle, status.LoadedModel, ActiveOf(console), reason is null, reason ?? "Serving the model.");
+        return new ReplicaSnapshot(console.Id, status.Lifecycle, status.LoadedModel, ActiveOf(console), reason is null, reason ?? "Serving the model.", status.LoadingModel);
     }
 
     private static string? EligibilityReason(CompanionStatus status, InferencePoolOptions pool)
     {
         if (status.Lifecycle is not (CompanionLifecycle.Ready or CompanionLifecycle.Generating))
         {
-            return $"Not serving (lifecycle {status.Lifecycle}).";
+            return status.Lifecycle == CompanionLifecycle.Loading && status.LoadingModel is { } loading
+                ? $"Not serving (loading {loading})."
+                : $"Not serving (lifecycle {status.Lifecycle}).";
         }
 
         return ModelNames.MatchesConfigured(status.LoadedModel, pool.Model)

@@ -37,6 +37,9 @@ public sealed class ModelControlServiceTests
         Assert.Equal(1, fs.WritesDuringHold);
         Assert.True(_tracker.IsLoading(TimeSpan.FromMinutes(1)));
         Assert.Equal("/data/PS5LM/models/a.gguf", _tracker.RequestedModel);
+        Assert.Equal("/data/PS5LM/models/a.gguf", _store.Current.LoadingModel);
+        Assert.True(_store.Current.CommandPending);
+        Assert.Equal(CompanionLifecycle.Loading, _store.Current.Lifecycle);
     }
 
     [Fact]
@@ -141,6 +144,28 @@ public sealed class ModelControlServiceTests
     }
 
     [Fact]
+    public async Task Load_of_another_model_keeps_ready_and_publishes_the_loading_model()
+    {
+        var fs = ConsoleFixtures.PS5LMInstalled()
+            .AddFile("/data/PS5LM/models/a.gguf", new byte[1])
+            .AddFile("/data/PS5LM/models/b.gguf", new byte[1]);
+        _store.Publish(CompanionStatus.Initial with
+        {
+            Lifecycle = CompanionLifecycle.Ready,
+            LoadedModel = "/data/PS5LM/models/a.gguf",
+        });
+
+        var result = await Create(fs).LoadAsync("/data/PS5LM/models/b.gguf", CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Accepted, result.Outcome);
+        Assert.Equal("/data/PS5LM/models/b.gguf", _tracker.RequestedModel);
+        Assert.Equal(CompanionLifecycle.Ready, _store.Current.Lifecycle);
+        Assert.Equal("/data/PS5LM/models/a.gguf", _store.Current.LoadedModel);
+        Assert.Equal("/data/PS5LM/models/b.gguf", _store.Current.LoadingModel);
+        Assert.True(_store.Current.CommandPending);
+    }
+
+    [Fact]
     public async Task A_load_that_waited_for_the_gate_rechecks_whether_the_model_is_still_loaded()
     {
         var fs = ConsoleFixtures.PS5LMInstalled().AddFile("/data/PS5LM/models/a.gguf", new byte[1]);
@@ -203,6 +228,8 @@ public sealed class ModelControlServiceTests
         Assert.Equal(OperationOutcome.Accepted, result.Outcome);
         Assert.Equal("-\n", fs.Text("/data/PS5LM/unload"));
         Assert.False(_tracker.IsLoading(TimeSpan.FromMinutes(1)));
+        Assert.Null(_store.Current.LoadingModel);
+        Assert.True(_store.Current.CommandPending);
     }
 
     [Fact]
