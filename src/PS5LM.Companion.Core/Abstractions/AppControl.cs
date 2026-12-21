@@ -36,8 +36,18 @@ public sealed record AppProviderSnapshot(
 
 /// <summary>Outcome of one launch request to a service.</summary>
 /// <param name="Dispatched">Whether the request reached the service. False lets the caller try another one.</param>
-/// <param name="Accepted">Whether the service accepted it. For VoidShell this only means the title was queued.</param>
-public sealed record AppLaunchResult(bool Dispatched, bool Accepted, string Message);
+/// <param name="Accepted">Whether the service accepted the launch. A confirmed start, an already-running title, and a queued request from an older VoidShell all count.</param>
+/// <param name="Message">What the service reported, shown to the caller.</param>
+/// <param name="Confirmed">Whether VoidShell reported <c>confirmed: true</c>. False on builds that only queue the title.</param>
+/// <param name="AlreadyRunning">Whether VoidShell reported the title was already the running big app.</param>
+/// <param name="Conflict">Whether VoidShell refused because another synchronous launch is already waiting.</param>
+public sealed record AppLaunchResult(
+    bool Dispatched,
+    bool Accepted,
+    string Message,
+    bool Confirmed = false,
+    bool AlreadyRunning = false,
+    bool Conflict = false);
 
 /// <summary>Lists and launches titles through the required VoidShell fork.</summary>
 public interface IAppControlProvider

@@ -351,6 +351,7 @@ public sealed class LiveConsoleSmokeTests
         private readonly HttpClient _managerHttp;
         private readonly HttpClient _probeHttp;
         private readonly HttpClient _voidShellHttp;
+        private readonly HttpClient _launchHttp;
         private readonly HttpClient _artifactHttp;
         private readonly string _cacheDir;
 
@@ -368,7 +369,8 @@ public sealed class LiveConsoleSmokeTests
 
             Manager = new PayloadManagerAdminClient(_managerHttp);
             Probe = new ConsoleProbe(options.Host, _probeHttp);
-            VoidShell = new VoidShellClient(_voidShellHttp);
+            _launchHttp = new HttpClient { BaseAddress = _voidShellHttp.BaseAddress, Timeout = VoidShellClient.LaunchHttpTimeout };
+            VoidShell = new VoidShellClient(_voidShellHttp, _launchHttp);
             Elfldr = new ElfldrSender(options.Host, options.ElfldrPort);
             Artifacts = new HttpArtifactStore(_artifactHttp, _cacheDir);
             Files = new FtpFileSystem(options, NullLogger<FtpFileSystem>.Instance);
@@ -401,6 +403,7 @@ public sealed class LiveConsoleSmokeTests
             _managerHttp.Dispose();
             _probeHttp.Dispose();
             _voidShellHttp.Dispose();
+            _launchHttp.Dispose();
             _artifactHttp.Dispose();
         }
     }

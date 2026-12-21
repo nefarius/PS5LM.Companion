@@ -327,8 +327,8 @@ public sealed class UpdateRunnerTests
     }
 
     [Theory]
-    [InlineData("1.3.0")]
-    [InlineData("1.3.1")]
+    [InlineData("1.4.0")]
+    [InlineData("1.4.1")]
     [InlineData(null)]
     public async Task Current_stored_VoidShell_stays_current_when_the_live_version_is_not_older(string? liveSemVer)
     {
@@ -1066,11 +1066,17 @@ public sealed class UpdateRunnerTests
         Assert.Empty(harness.VoidShell.Launched);
     }
 
-    [Fact]
-    public async Task Restart_apps_closes_a_running_outdated_app_updates_it_and_launches_it_again()
+    [Theory]
+    [InlineData(true, true, false, "Launched")]
+    [InlineData(true, true, true, "already running")]
+    [InlineData(true, false, false, "Queued")]
+    [InlineData(false, false, false, "timed out")]
+    public async Task Restart_apps_closes_a_running_outdated_app_updates_it_and_launches_it_again(
+        bool accepted, bool confirmed, bool already, string expected)
     {
         using var harness = await PreparedAsync();
         RunningOutdatedPlus(harness);
+        harness.VoidShell.Result = new(true, accepted, accepted ? "ok" : "timed out", confirmed, already);
 
         var report = await Runner(harness, apps: true, restartApps: true).RunAsync(CancellationToken.None);
 
@@ -1080,7 +1086,8 @@ public sealed class UpdateRunnerTests
         Assert.DoesNotContain(PlusQuit, harness.Files.Files.Keys);
         Assert.Equal([SetupHarness.TitleId], harness.VoidShell.Launched);
         Assert.Contains(report.Lines, l => l.Component == "PS5LM Plus" && l.Status == SetupStatus.Ok && l.Message.Contains("Closed", StringComparison.Ordinal));
-        Assert.Contains(report.Lines, l => l.Component == "PS5LM Plus" && l.Status == SetupStatus.Ok && l.Message.Contains("Launched", StringComparison.Ordinal));
+        var status = accepted ? SetupStatus.Ok : SetupStatus.Warn;
+        Assert.Contains(report.Lines, l => l.Component == "PS5LM Plus" && l.Status == status && l.Message.Contains(expected, StringComparison.Ordinal));
     }
 
     [Fact]

@@ -80,10 +80,21 @@ public sealed class AppLaunchService(
 
             if (!result.Accepted)
             {
-                return new OperationResult(OperationOutcome.Unavailable, $"{ProviderLabel(provider.Kind)} could not launch {profile.DisplayName}: {result.Message}");
+                var outcome = result.Conflict ? OperationOutcome.Conflict : OperationOutcome.Unavailable;
+                return new OperationResult(outcome, $"{ProviderLabel(provider.Kind)} could not launch {profile.DisplayName}: {result.Message}");
             }
 
             store.Publish(await status.RefreshAsync(cancellationToken));
+            if (result.AlreadyRunning)
+            {
+                return new OperationResult(OperationOutcome.NoChange, $"{profile.DisplayName} ({profile.TitleId}) is already running.");
+            }
+
+            if (result.Confirmed)
+            {
+                return new OperationResult(OperationOutcome.Completed, $"{ProviderLabel(provider.Kind)} launched {profile.DisplayName} ({profile.TitleId}).");
+            }
+
             return new OperationResult(
                 OperationOutcome.Accepted,
                 $"{ProviderLabel(provider.Kind)} accepted the launch of {profile.DisplayName} ({profile.TitleId}). {result.Message}".TrimEnd());

@@ -67,6 +67,9 @@ public static class ServiceCollectionExtensions
             .AddHttpClient(ConsoleConnectorFactory.VoidShellHttpClient)
             .ConfigurePrimaryHttpMessageHandler(ConsoleHandler)
             .AddResilienceHandler("voidshell", builder => builder.AddTimeout(ProbeTimeout));
+        services
+            .AddHttpClient(ConsoleConnectorFactory.VoidShellLaunchClient, client => client.Timeout = Http.VoidShellClient.LaunchHttpTimeout)
+            .ConfigurePrimaryHttpMessageHandler(ConsoleHandler);
 
         // Connection tests must not reuse a keep-alive socket from the status poll after DNS changes.
         services
@@ -85,6 +88,9 @@ public static class ServiceCollectionExtensions
             .AddHttpClient(ConsoleConnectorFactory.VoidShellHttpClient + ConsoleConnectorFactory.FreshSuffix)
             .ConfigurePrimaryHttpMessageHandler(UnpooledConsoleHandler)
             .AddResilienceHandler("voidshell-check", builder => builder.AddTimeout(ProbeTimeout));
+        services
+            .AddHttpClient(ConsoleConnectorFactory.VoidShellLaunchClient + ConsoleConnectorFactory.FreshSuffix, client => client.Timeout = Http.VoidShellClient.LaunchHttpTimeout)
+            .ConfigurePrimaryHttpMessageHandler(UnpooledConsoleHandler);
         // Pinned payload and app downloads: first hash check fills setup-cache, then Recovery reuses it.
         services.AddHttpClient(ConsoleConnectorFactory.ArtifactClient, client => client.Timeout = TimeSpan.FromMinutes(30));
 

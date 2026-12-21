@@ -88,17 +88,44 @@ public sealed class VoidShellContractTests
         Assert.Equal("1.2.0", AppControlEvaluator.Evaluate([snapshot]).Version);
     }
 
-    [Fact]
-    public async Task The_v1_3_0_pin_reports_semver_and_keeps_the_frozen_version()
+    [Theory]
+    [InlineData("1.3.0")]
+    [InlineData("1.4.0")]
+    public async Task Fork_reports_semver_and_keeps_the_frozen_version(string version)
     {
-        var snapshot = await Probe("library.json", "stats.json", "v1.3.0");
+        var snapshot = await Probe("library.json", "stats.json", "v" + version);
 
         Assert.True(snapshot.Available);
         Assert.Equal("V1.1", snapshot.Version);
-        Assert.Equal("1.3.0", snapshot.SemVer);
+        Assert.Equal(version, snapshot.SemVer);
         Assert.Equal("13.40", snapshot.Firmware);
         Assert.Equal("PPSA99575", snapshot.ActiveTitleId);
-        Assert.Equal("1.3.0", AppControlEvaluator.Evaluate([snapshot]).Version);
+        Assert.Equal(version, AppControlEvaluator.Evaluate([snapshot]).Version);
+    }
+
+    [Theory]
+    [InlineData("confirmed", 200, "confirmed")]
+    [InlineData("already-running", 200, "Already running")]
+    [InlineData("timeout", 504, "PPSA99581")]
+    [InlineData("failed", 500, "0x80000001")]
+    [InlineData("conflict", 409, "launch already in progress")]
+    [InlineData("no-user", 503, "no foreground user")]
+    public async Task Launch_reads_v1_4_0_replies(string name, int code, string detail)
+    {
+        var body = FixtureFiles.Read("voidshell", "v1.4.0", $"launch-{name}.json");
+        using var http = new HttpClient(new StubHandler(_ => new HttpResponseMessage((HttpStatusCode)code)
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json"),
+        })) { BaseAddress = new Uri("http://voidshell.test/") };
+        var result = await new VoidShellClient(http).LaunchAsync("PPSA99575", CancellationToken.None);
+
+        Assert.True(result.Dispatched);
+        Assert.Equal(code == 200, result.Accepted);
+        Assert.Equal(code == 200, result.Confirmed);
+        Assert.Equal(name == "already-running", result.AlreadyRunning);
+        Assert.Equal(code == 409, result.Conflict);
+        Assert.Contains(detail, result.Message);
+        Assert.DoesNotContain("0x00000000", result.Message);
     }
 
     [Fact]

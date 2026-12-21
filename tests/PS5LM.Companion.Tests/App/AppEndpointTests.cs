@@ -68,6 +68,22 @@ public sealed class AppEndpointTests
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
     }
 
+    [Theory]
+    [InlineData(true, false, false, HttpStatusCode.OK)]
+    [InlineData(true, true, false, HttpStatusCode.OK)]
+    [InlineData(false, false, true, HttpStatusCode.Conflict)]
+    [InlineData(false, false, false, HttpStatusCode.ServiceUnavailable)]
+    public async Task Launch_maps_synchronous_replies(bool confirmed, bool already, bool conflict, HttpStatusCode expected)
+    {
+        await using var factory = new CompanionFactory();
+        factory.Primary.VoidShell.SetUp(["PPSA99575"]);
+        factory.Primary.VoidShell.Result = new(true, confirmed, conflict ? "busy" : "timed out", confirmed, already, conflict);
+        using var client = factory.CreateClient();
+        var response = await client.PostAsync("/api/consoles/ps5/apps/ps5lm/launch", null);
+        Assert.Equal(expected, response.StatusCode);
+        Assert.Single(factory.Primary.VoidShell.Launched);
+    }
+
     [Fact]
     public async Task Launch_without_a_reachable_service_is_503()
     {

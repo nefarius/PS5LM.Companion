@@ -270,6 +270,7 @@ internal static class UpdateCommand
         using var managerHttp = new HttpClient(dns.CreateHandler()) { BaseAddress = baseAddress, Timeout = TimeSpan.FromMinutes(10) };
         using var probeHttp = new HttpClient(dns.CreateHandler()) { Timeout = TimeSpan.FromSeconds(5) };
         using var voidShellHttp = new HttpClient(dns.CreateHandler()) { BaseAddress = new UriBuilder(Uri.UriSchemeHttp, target.Host, options.VoidShellPort).Uri, Timeout = TimeSpan.FromSeconds(5) };
+        using var launchHttp = new HttpClient(dns.CreateHandler()) { BaseAddress = voidShellHttp.BaseAddress, Timeout = VoidShellClient.LaunchHttpTimeout };
         using var files = new FtpFileSystem(new PS5Options { Host = target.Host, FtpPort = options.FtpPort }, NullLogger<FtpFileSystem>.Instance, dns);
         var services = new SetupServices(
             new PayloadManagerAdminClient(managerHttp),
@@ -277,7 +278,7 @@ internal static class UpdateCommand
             files,
             new ConsoleProbe(target.Host, probeHttp, dns),
             new ElfldrSender(target.Host, options.ElfldrPort, dns),
-            new VoidShellClient(voidShellHttp),
+            new VoidShellClient(voidShellHttp, launchHttp),
             new ConsoleUi(),
             TimeProvider.System);
 

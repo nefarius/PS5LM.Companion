@@ -150,6 +150,20 @@ public sealed class AppControlTests
         return (new AppLaunchService(providers, status, new CompanionStatusStore()), voidShell);
     }
 
+    [Theory]
+    [InlineData(true, false, false, OperationOutcome.Completed)]
+    [InlineData(true, true, false, OperationOutcome.NoChange)]
+    [InlineData(false, false, true, OperationOutcome.Conflict)]
+    public async Task Synchronous_launch_reports_the_provider_outcome(bool confirmed, bool already, bool conflict, OperationOutcome expected)
+    {
+        var (service, provider) = Harness();
+        provider.SetUp([Lm]);
+        provider.Result = new(true, confirmed, "detail", confirmed, already, conflict);
+        var result = await service.LaunchAsync(PS5Variant.PS5LM, CancellationToken.None);
+        Assert.Equal(expected, result.Outcome);
+        Assert.Equal([Lm], provider.Launched);
+    }
+
     [Fact]
     public async Task Launch_uses_VoidShell()
     {
