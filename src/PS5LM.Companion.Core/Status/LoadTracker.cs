@@ -93,8 +93,14 @@ public sealed class LoadTracker(TimeProvider time)
                 return;
             }
 
-            if (!_sawNotServing
-                && (commandPending || (_replacedModel is not null && Matches(_replacedModel, loadedModel))))
+            // The previous model can still answer after a transient closed probe, including while the
+            // load command is waiting. That is not the restart finishing.
+            if (_replacedModel is not null && Matches(_replacedModel, loadedModel))
+            {
+                return;
+            }
+
+            if (!_sawNotServing && commandPending)
             {
                 return;
             }

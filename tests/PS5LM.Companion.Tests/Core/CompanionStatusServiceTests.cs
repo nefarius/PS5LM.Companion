@@ -361,6 +361,37 @@ public sealed class CompanionStatusServiceTests
     }
 
     [Fact]
+    public async Task A_transient_closed_probe_does_not_drop_a_switch_while_the_previous_model_is_still_serving()
+    {
+        var fs = ConsoleFixtures.PS5LMInstalled().AddFile("/data/PS5LM/load", "/data/PS5LM/models/b.gguf\n");
+        var service = Create(fs);
+        _llama.Result = new LlamaProbeResult(LlamaServerState.Serving, FakeLlamaProbe.Metrics(10, 1), "/data/PS5LM/models/a.gguf");
+        await service.RefreshAsync(CancellationToken.None);
+
+        _tracker.MarkRequested("/data/PS5LM/models/b.gguf", "/data/PS5LM/models/a.gguf");
+        _llama.Result = LlamaProbeResult.Closed;
+        var blip = await service.RefreshAsync(CancellationToken.None);
+        Assert.Equal("/data/PS5LM/models/b.gguf", blip.LoadingModel);
+
+        _llama.Result = new LlamaProbeResult(LlamaServerState.Serving, FakeLlamaProbe.Metrics(10, 1), "/data/PS5LM/models/a.gguf");
+        var stillSwitching = await service.RefreshAsync(CancellationToken.None);
+
+        Assert.Equal(CompanionLifecycle.Ready, stillSwitching.Lifecycle);
+        Assert.Equal("/data/PS5LM/models/a.gguf", stillSwitching.LoadedModel);
+        Assert.Equal("/data/PS5LM/models/b.gguf", stillSwitching.LoadingModel);
+        Assert.True(stillSwitching.CommandPending);
+
+        await fs.DeleteAsync("/data/PS5LM/load", CancellationToken.None);
+        _llama.Result = LlamaProbeResult.Closed;
+        await service.RefreshAsync(CancellationToken.None);
+        _llama.Result = new LlamaProbeResult(LlamaServerState.Serving, FakeLlamaProbe.Metrics(10, 1), "/data/PS5LM/models/a.gguf");
+        var consumed = await service.RefreshAsync(CancellationToken.None);
+
+        Assert.False(consumed.CommandPending);
+        Assert.Equal("/data/PS5LM/models/b.gguf", consumed.LoadingModel);
+    }
+
+    [Fact]
     public async Task A_disconnected_console_does_not_report_a_loading_model()
     {
         var fs = ConsoleFixtures.PS5LMInstalled();
