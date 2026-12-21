@@ -49,6 +49,14 @@ public sealed class ModelEndpointTests
 
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         Assert.Equal("/data/PS5LM/models/a.gguf\n", factory.FileSystem.Text("/data/PS5LM/load"));
+
+        var status = await client.GetFromJsonAsync<JsonElement>("/api/consoles/ps5/status");
+        var models = await client.GetFromJsonAsync<JsonElement>("/api/consoles/ps5/models");
+        var model = models.GetProperty("models").EnumerateArray().Single();
+
+        Assert.Equal("/data/PS5LM/models/a.gguf", status.GetProperty("status").GetProperty("loadingModel").GetString());
+        Assert.True(model.GetProperty("loading").GetBoolean());
+        Assert.Equal("a.gguf", model.GetProperty("fileName").GetString());
     }
 
     [Fact]

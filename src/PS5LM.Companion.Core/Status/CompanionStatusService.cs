@@ -95,13 +95,19 @@ public sealed class CompanionStatusService(
         var telemetry = probe.State == LlamaServerState.Serving ? _telemetry.Update(probe.MetricsText, probe.MetricsObservedAt ?? now) : ResetTelemetry();
         if (probe.State == LlamaServerState.Serving)
         {
-            loadTracker.Clear();
+            loadTracker.ObserveServing(probe.LoadedModel, ftp.CommandPending);
+        }
+        else
+        {
+            loadTracker.ObserveNotServing();
         }
 
-        var loadRequested = loadTracker.IsLoading(TimeSpan.FromSeconds(options.LoadGraceSeconds));
+        var loadGrace = TimeSpan.FromSeconds(options.LoadGraceSeconds);
+        var loadRequested = loadTracker.IsLoading(loadGrace);
 
         // A slow FTP read only counts as "still there" while a load is under way: the console is busy loading then.
         var lifecycle = DetermineLifecycle(probe, telemetry, ftp.Reachable || (ftp.Stale && loadRequested), loadRequested);
+        var loadingModel = lifecycle == CompanionLifecycle.Disconnected ? null : loadTracker.ActiveModel(loadGrace);
 
         var capabilities = new ConsoleCapabilities(
             Ftp: ftp.Reachable,
@@ -129,7 +135,8 @@ public sealed class CompanionStatusService(
             appSnapshots?.FirstOrDefault(snapshot => snapshot is { Available: true, Kind: AppProviderKind.VoidShell, Firmware: { Length: > 0 } })?.Firmware,
             FormatInstalledVersion(ftp.Installation),
             MergeUpdates(catalog.ManagerVersion, VoidShellSemVer(appSnapshots)),
-            catalog.ManagerVersion) { LlamaPeerAddress = probe.PeerAddress };
+            catalog.ManagerVersion,
+            loadingModel) { LlamaPeerAddress = probe.PeerAddress };
     }
 
     private static async Task ObserveAsync(Task[] tasks)

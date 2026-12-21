@@ -326,7 +326,51 @@ public sealed class CompanionStatusServiceTests
         var expired = await service.RefreshAsync(CancellationToken.None);
 
         Assert.Equal(CompanionLifecycle.Loading, loading.Lifecycle);
+        Assert.Equal("/data/PS5LM/models/a.gguf", loading.LoadingModel);
         Assert.Equal(CompanionLifecycle.AppAvailableNoModel, expired.Lifecycle);
+        Assert.Null(expired.LoadingModel);
+    }
+
+    [Fact]
+    public async Task A_model_switch_keeps_the_loading_model_while_the_previous_one_is_still_serving()
+    {
+        var service = Create(ConsoleFixtures.PS5LMInstalled());
+        _llama.Result = new LlamaProbeResult(LlamaServerState.Serving, FakeLlamaProbe.Metrics(10, 1), "/data/PS5LM/models/a.gguf");
+        var ready = await service.RefreshAsync(CancellationToken.None);
+        Assert.Equal(CompanionLifecycle.Ready, ready.Lifecycle);
+        Assert.Null(ready.LoadingModel);
+
+        _tracker.MarkRequested("/data/PS5LM/models/b.gguf", "/data/PS5LM/models/a.gguf");
+        var switching = await service.RefreshAsync(CancellationToken.None);
+
+        Assert.Equal(CompanionLifecycle.Ready, switching.Lifecycle);
+        Assert.Equal("/data/PS5LM/models/a.gguf", switching.LoadedModel);
+        Assert.Equal("/data/PS5LM/models/b.gguf", switching.LoadingModel);
+
+        _llama.Result = LlamaProbeResult.Closed;
+        var restarting = await service.RefreshAsync(CancellationToken.None);
+        Assert.Equal(CompanionLifecycle.Loading, restarting.Lifecycle);
+        Assert.Equal("/data/PS5LM/models/b.gguf", restarting.LoadingModel);
+
+        _llama.Result = new LlamaProbeResult(LlamaServerState.Serving, FakeLlamaProbe.Metrics(10, 1), "/data/PS5LM/models/b.gguf");
+        var loaded = await service.RefreshAsync(CancellationToken.None);
+        Assert.Equal(CompanionLifecycle.Ready, loaded.Lifecycle);
+        Assert.Equal("/data/PS5LM/models/b.gguf", loaded.LoadedModel);
+        Assert.Null(loaded.LoadingModel);
+        Assert.False(_tracker.IsLoading(TimeSpan.FromHours(1)));
+    }
+
+    [Fact]
+    public async Task A_disconnected_console_does_not_report_a_loading_model()
+    {
+        var fs = ConsoleFixtures.PS5LMInstalled();
+        fs.Unreachable = true;
+        _tracker.MarkRequested("/data/PS5LM/models/a.gguf");
+
+        var status = await Create(fs).RefreshAsync(CancellationToken.None);
+
+        Assert.Equal(CompanionLifecycle.Disconnected, status.Lifecycle);
+        Assert.Null(status.LoadingModel);
     }
 
     [Fact]
@@ -352,6 +396,7 @@ public sealed class CompanionStatusServiceTests
         var generating = await service.RefreshAsync(CancellationToken.None);
 
         Assert.Equal(CompanionLifecycle.Ready, ready.Lifecycle);
+        Assert.Null(ready.LoadingModel);
         Assert.False(_tracker.IsLoading(TimeSpan.FromHours(1)));
         Assert.Equal(CompanionLifecycle.Generating, generating.Lifecycle);
         Assert.Equal(30, generating.Telemetry!.GenerationTokensPerSecond, 3);

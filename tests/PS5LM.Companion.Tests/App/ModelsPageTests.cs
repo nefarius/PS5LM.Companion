@@ -96,6 +96,71 @@ public sealed class ModelsPageTests
         });
     }
 
+    [Fact]
+    public async Task The_models_page_names_the_model_that_is_loading()
+    {
+        var fs = ConsoleFixtures.PS5LMInstalled()
+            .AddFile("/data/PS5LM/models/a.gguf", new byte[1])
+            .AddFile("/data/PS5LM/models/b.gguf", new byte[1]);
+        var runtime = new ConsoleRuntime(
+            "ps5",
+            new PS5Options { Host = "ps5", DisplayName = "Den" },
+            new FakeConsole(fs).ToConnectors(),
+            TimeProvider.System,
+            ConsoleSource.User);
+        runtime.Store.Publish((await runtime.Status.RefreshAsync(CancellationToken.None)) with
+        {
+            Lifecycle = CompanionLifecycle.Loading,
+            LoadingModel = "/data/PS5LM/models/b.gguf",
+        });
+        var registry = new PageRegistry(runtime);
+        await using var ctx = new BunitContext();
+        ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        ctx.Services.AddSingleton<IConsoleRegistry>(registry);
+        ctx.Services.AddSingleton(new TransferService(new FakeHub(), registry, new MemoryTransferStore(), new TransferOptions(), TimeProvider.System));
+        ctx.Services.AddSingleton(sp => new ModelDeletionService(sp.GetRequiredService<TransferService>()));
+        ctx.Services.AddMudServices();
+
+        var cut = ctx.Render<Models>(p => p.Add(c => c.ConsoleId, "ps5"));
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Contains("Loading b.gguf...", cut.Markup, StringComparison.Ordinal);
+            Assert.Contains("Loading", cut.Find(".model-loading-chip").TextContent, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public async Task The_models_page_reports_an_unnamed_load_started_on_the_console()
+    {
+        var fs = ConsoleFixtures.PS5LMInstalled().AddFile("/data/PS5LM/models/a.gguf", new byte[1]);
+        var runtime = new ConsoleRuntime(
+            "ps5",
+            new PS5Options { Host = "ps5", DisplayName = "Den" },
+            new FakeConsole(fs).ToConnectors(),
+            TimeProvider.System,
+            ConsoleSource.User);
+        runtime.Store.Publish((await runtime.Status.RefreshAsync(CancellationToken.None)) with
+        {
+            Lifecycle = CompanionLifecycle.Loading,
+        });
+        var registry = new PageRegistry(runtime);
+        await using var ctx = new BunitContext();
+        ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        ctx.Services.AddSingleton<IConsoleRegistry>(registry);
+        ctx.Services.AddSingleton(new TransferService(new FakeHub(), registry, new MemoryTransferStore(), new TransferOptions(), TimeProvider.System));
+        ctx.Services.AddSingleton(sp => new ModelDeletionService(sp.GetRequiredService<TransferService>()));
+        ctx.Services.AddMudServices();
+
+        var cut = ctx.Render<Models>(p => p.Add(c => c.ConsoleId, "ps5"));
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Contains("Loading a model on the console...", cut.Markup, StringComparison.Ordinal);
+            Assert.DoesNotContain("model-loading-chip", cut.Markup, StringComparison.Ordinal);
+        });
+    }
+
     private sealed class PageRegistry(ConsoleRuntime console) : IConsoleRegistry
     {
         public IReadOnlyList<ConsoleRuntime> All { get; } = [console];

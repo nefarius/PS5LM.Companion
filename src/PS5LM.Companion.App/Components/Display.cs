@@ -8,6 +8,7 @@ using MudBlazor;
 using PS5LM.Companion.Core.Consoles;
 using PS5LM.Companion.Core.Discovery;
 using PS5LM.Companion.Core.Domain;
+using PS5LM.Companion.Core.Models;
 using PS5LM.Companion.Core.Transfers;
 using PS5LM.Companion.Core.Updates;
 
@@ -289,13 +290,21 @@ internal static class Display
         return true;
     }
 
+    /// <summary>The file name of a model id or path, or the original text when it has no file name.</summary>
+    public static string ModelName(string model) => ModelNames.FileNameOf(model) ?? model;
+
     /// <summary>
     /// Why the Models entry should show a spinner, or <see langword="null"/> when nothing is happening.
     /// A load shows as <see cref="CompanionLifecycle.Loading"/>; an unload only shows while its command file
-    /// is still waiting on the console.
+    /// is still waiting on the console. A companion-initiated load names the model.
     /// </summary>
     public static string? ModelActivity(CompanionStatus status)
     {
+        if (status.LoadingModel is { } loading)
+        {
+            return $"Loading {ModelName(loading)}";
+        }
+
         if (status.Lifecycle == CompanionLifecycle.Loading)
         {
             return "Loading model";

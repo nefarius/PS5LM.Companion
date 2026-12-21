@@ -58,7 +58,8 @@ public sealed class ModelCatalog(IPS5FileSystem fileSystem)
     public async Task<IReadOnlyList<ModelFile>> ListAsync(
         Installation installation,
         string? loadedModelId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? loadingModelId = null)
     {
         var models = new List<ModelFile>();
         foreach (var root in await ModelRootsAsync(installation, cancellationToken))
@@ -78,7 +79,8 @@ public sealed class ModelCatalog(IPS5FileSystem fileSystem)
                     entry.Size,
                     root.Name,
                     ModelNames.IsSameModel(loadedModelId, entry.Name, appPath),
-                    root.Writable));
+                    root.Writable,
+                    ModelNames.IsSameModel(loadingModelId, entry.Name, appPath)));
             }
         }
 
