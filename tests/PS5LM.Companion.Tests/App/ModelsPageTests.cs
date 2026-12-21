@@ -127,6 +127,7 @@ public sealed class ModelsPageTests
         {
             Assert.Contains("Loading b.gguf...", cut.Markup, StringComparison.Ordinal);
             Assert.Contains("Loading", cut.Find(".model-loading-chip").TextContent, StringComparison.Ordinal);
+            Assert.Equal("true", cut.Find(".model-loading-chip .mud-progress-circular").GetAttribute("aria-hidden"));
         });
     }
 

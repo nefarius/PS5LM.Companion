@@ -96,7 +96,7 @@ else if (_settingsKnown)
                 @if (IsLoading(context))
                 {
                     <MudChip T="string" Size="Size.Small" Color="Color.Info" Class="ml-2 model-loading-chip">
-                        <MudProgressCircular Indeterminate="true" Size="Size.Small" Class="mr-1" />
+                        <MudProgressCircular Indeterminate="true" Size="Size.Small" Class="mr-1" aria-hidden="true" />
                         Loading
                     </MudChip>
                 }

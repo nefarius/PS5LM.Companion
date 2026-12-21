@@ -322,9 +322,17 @@ else
         _ => Color.Default,
     };
 
-    private static string LoadedOrLoading(ReplicaSnapshot replica) =>
-        replica.LoadedModel
-        ?? (replica.LoadingModel is { } loading ? $"Loading {Display.ModelName(loading)}" : "None");
+    private static string LoadedOrLoading(ReplicaSnapshot replica)
+    {
+        if (replica.LoadedModel is { } loaded)
+        {
+            return replica.LoadingModel is { } switching
+                ? $"{loaded} (loading {Display.ModelName(switching)})"
+                : loaded;
+        }
+
+        return replica.LoadingModel is { } loading ? $"Loading {Display.ModelName(loading)}" : "None";
+    }
 
     private static string Seconds(double? milliseconds) => milliseconds is { } ms ? $"{ms / 1000:0.00} s" : "-";
 

@@ -809,6 +809,24 @@ public sealed class InferenceGatewayTests
         Assert.Contains("The gateway is off", disabled, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task The_inference_page_shows_the_loaded_and_loading_models_during_a_switch()
+    {
+        await using var cluster = await Cluster.StartAsync(["a"]);
+        cluster.Factory.Registry.Find("a")!.Store.Publish(CompanionStatus.Initial with
+        {
+            Lifecycle = CompanionLifecycle.Ready,
+            LoadedModel = "/data/PS5LM/models/a.gguf",
+            LoadingModel = "/data/PS5LM/models/b.gguf",
+            UpdatedAt = DateTimeOffset.UtcNow,
+        });
+        using var client = cluster.Factory.CreateClient();
+
+        var html = await client.GetStringAsync("/inference");
+
+        Assert.Contains("/data/PS5LM/models/a.gguf (loading b.gguf)", html, StringComparison.Ordinal);
+    }
+
     private static Task WaitUntilAsync(Func<bool> condition) => WaitUntilAsync(() => Task.FromResult(condition()));
 
     private static async Task WaitUntilAsync(Func<Task<bool>> condition)
