@@ -112,15 +112,55 @@ public sealed class AppControlClientTests
     [Fact]
     public async Task VoidShell_launch_posts_the_title_id_as_text()
     {
-        var client = new VoidShellClient(Client(VoidShell, out var handler));
+        Task<string>? posted = null;
+        using var launch = Client(request =>
+        {
+            posted = request.Content!.ReadAsStringAsync();
+            return Json("""{"status":"ok"}""");
+        }, out var handler);
+        launch.BaseAddress = new Uri("http://ps5:7007/prefix/");
+        var client = new VoidShellClient(Client(_ => throw new InvalidOperationException(), out _), launch);
 
         var result = await client.LaunchAsync("PPSA99575", CancellationToken.None);
 
         Assert.True(result.Accepted);
+        Assert.False(result.Confirmed);
+        Assert.Equal("PPSA99575", await posted!);
         var request = handler.Requests.Single();
         Assert.Equal(HttpMethod.Post, request.Method);
-        Assert.Equal("/api/launch", request.RequestUri!.AbsolutePath);
+        Assert.Equal("/prefix/api/launch?wait=1&timeout_ms=10000", request.RequestUri!.PathAndQuery);
         Assert.Equal("text/plain", request.Content!.Headers.ContentType!.MediaType);
+    }
+
+    [Theory]
+    [InlineData("not JSON")]
+    [InlineData("{}")]
+    [InlineData("""{"status":"error"}""")]
+    [InlineData("""{"status":"ok","confirmed":false}""")]
+    [InlineData("""{"status":"ok","confirmed":true,"already_running":false,"running_app":"PPSA99581"}""")]
+    [InlineData("""{"status":"ok","confirmed":"yes"}""")]
+    public async Task Invalid_success_is_not_a_queued_launch(string body)
+    {
+        var client = new VoidShellClient(Client(_ => Json(body), out var handler));
+        var result = await client.LaunchAsync("PPSA99575", CancellationToken.None);
+        Assert.True(result.Dispatched);
+        Assert.False(result.Accepted);
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task Oversize_reply_and_transport_timeout_do_not_retry()
+    {
+        var large = new VoidShellClient(Client(_ => Json(new string(' ', 65536) + """{"status":"ok"}"""), out var handler));
+        Assert.False((await large.LaunchAsync("PPSA99575", CancellationToken.None)).Accepted);
+        Assert.Single(handler.Requests);
+
+        var client = new VoidShellClient(Client(_ => throw new TaskCanceledException(), out var timed));
+        var result = await client.LaunchAsync("PPSA99575", CancellationToken.None);
+        Assert.True(result.Dispatched);
+        Assert.False(result.Accepted);
+        Assert.Single(timed.Requests);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.LaunchAsync("PPSA99575", new CancellationToken(true)));
     }
 
     [Fact]

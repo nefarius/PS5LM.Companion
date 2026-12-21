@@ -28,6 +28,7 @@ public sealed class SetupSessionFactory(ILoggerFactory loggers, IArtifactStore a
             MaxResponseContentBufferSize = 16 * 1024 * 1024,
         };
         var voidShell = new HttpClient(local.CreateHandler()) { BaseAddress = shellAddress, Timeout = TimeSpan.FromSeconds(5) };
+        var launch = new HttpClient(local.CreateHandler()) { BaseAddress = shellAddress, Timeout = VoidShellClient.LaunchHttpTimeout };
         var probe = new HttpClient(local.CreateHandler()) { Timeout = TimeSpan.FromSeconds(5) };
         var files = new FtpFileSystem(options, loggers.CreateLogger<FtpFileSystem>(), local);
         var services = new SetupServices(
@@ -36,10 +37,10 @@ public sealed class SetupSessionFactory(ILoggerFactory loggers, IArtifactStore a
             files,
             new ConsoleProbe(options.Host, probe, local),
             new ElfldrSender(options.Host, options.ElfldrPort, local),
-            new VoidShellClient(voidShell),
+            new VoidShellClient(voidShell, launch),
             ui,
             time);
-        return new SetupSession(services, new Resources(files, manager, voidShell, probe, local));
+        return new SetupSession(services, new Resources(files, manager, voidShell, launch, probe, local));
     }
 
     private sealed class Resources(params IDisposable[] resources) : IDisposable

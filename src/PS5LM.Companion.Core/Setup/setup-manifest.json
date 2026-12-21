@@ -41,15 +41,15 @@
     {
       "id": "voidshell",
       "name": "VoidShell",
-      "version": "v1.3.0",
-      "url": "https://github.com/nefarius/voidshell/releases/download/v1.3.0/voidshell.elf",
-      "sha256": "7b2add957a65968786fe4930a7adb33144924a96bc57a01ed41368ff6c9f3ab2",
+      "version": "v1.4.0",
+      "url": "https://github.com/nefarius/voidshell/releases/download/v1.4.0/voidshell.elf",
+      "sha256": "ec0f875453ecdec4e39d0c82ebd6c36e97960d433533bb6afba480e96f21623d",
       "ready": { "port": 7007 },
       "readyTimeoutSeconds": 30,
       "pidFile": "/data/voidshell/voidshell.pid",
       "files": [
         {
-          "url": "https://github.com/nefarius/voidshell/releases/download/v1.3.0/index.html",
+          "url": "https://github.com/nefarius/voidshell/releases/download/v1.4.0/index.html",
           "sha256": "4f8f53b8d686eb7ac01def1cb93710ab7100ff4c2dd71d5bdf5f232e858ca3e6",
           "target": "/data/voidshell/www/index.html"
         }

@@ -15,8 +15,11 @@ namespace PS5LM.Companion.Infrastructure.Http;
 /// (absent on upstream and older fork builds). A probe accepts the port when either field is a non-empty string.
 /// Upstream-shaped stats are still accepted. Transport failures are an unavailable snapshot.
 /// </summary>
-public sealed class VoidShellClient(HttpClient http) : IAppControlProvider, IProcessControl
+public sealed class VoidShellClient(HttpClient http, HttpClient? launchHttp = null) : IAppControlProvider, IProcessControl
 {
+    public const int LaunchWaitTimeoutMs = 10_000;
+    public static readonly TimeSpan LaunchHttpTimeout = TimeSpan.FromSeconds(15);
+
     public AppProviderKind Kind => AppProviderKind.VoidShell;
 
     public async Task<AppProviderSnapshot> ProbeAsync(CancellationToken cancellationToken)
@@ -108,21 +111,70 @@ public sealed class VoidShellClient(HttpClient http) : IAppControlProvider, IPro
     {
         try
         {
-            using var content = new StringContent(titleId, Encoding.UTF8, "text/plain");
-            using var response = await http.PostAsync("api/launch", content, cancellationToken);
-            return response.IsSuccessStatusCode
-                ? new AppLaunchResult(true, true, "VoidShell queued the title; it does not confirm the launch succeeded.")
-                : new AppLaunchResult(true, false, $"HTTP {(int)response.StatusCode}.");
+            // Older builds ignore the query and queue the title. Never send a second POST.
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"api/launch?wait=1&timeout_ms={LaunchWaitTimeoutMs}")
+            {
+                Content = new StringContent(titleId, Encoding.UTF8, "text/plain"),
+            };
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(LaunchHttpTimeout);
+            using var response = await (launchHttp ?? http).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            try
+            {
+                await response.Content.LoadIntoBufferAsync(64 * 1024, deadline.Token);
+                using var body = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(deadline.Token));
+                return LaunchReply((int)response.StatusCode, body.RootElement, titleId);
+            }
+            catch (Exception ex) when (ex is JsonException or HttpRequestException or IOException)
+            {
+                return LaunchReply((int)response.StatusCode, default, titleId);
+            }
         }
-        catch (TimeoutRejectedException ex) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (ex is TimeoutRejectedException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {
-            // The POST may already be on the wire. Treat a timeout as dispatched so the launch is not retried.
-            return new AppLaunchResult(true, false, ex.Message);
+            return new AppLaunchResult(true, false, "Timed out waiting for VoidShell. The app may still start.");
         }
         catch (Exception ex) when (IsTransient(ex, cancellationToken))
         {
             return new AppLaunchResult(false, false, ex.Message);
         }
+    }
+
+    private static AppLaunchResult LaunchReply(int httpStatus, JsonElement body, string titleId)
+    {
+        string? Text(string key) => body.ValueKind == JsonValueKind.Object ? ReadNonEmptyString(body, key) : null;
+        var status = Text("status");
+        var running = Text("running_app");
+        if (httpStatus == 504 || status == "timeout")
+        {
+            var detail = running is null ? string.Empty : $" Running title: {running}.";
+            return new(true, false, $"Launch sent, but VoidShell timed out waiting for the app to start.{detail}");
+        }
+
+        if (httpStatus == 200 && status == "ok")
+        {
+            if (!body.TryGetProperty("confirmed", out var confirmed))
+            {
+                return new(true, true, "VoidShell queued the title; it does not confirm the launch succeeded.");
+            }
+
+            if (confirmed.ValueKind == JsonValueKind.True
+                && body.TryGetProperty("already_running", out var already)
+                && already.ValueKind is JsonValueKind.True or JsonValueKind.False
+                && (!body.TryGetProperty("title_id", out _) || string.Equals(Text("title_id"), titleId, StringComparison.OrdinalIgnoreCase))
+                && (!body.TryGetProperty("running_app", out _) || string.Equals(running, titleId, StringComparison.OrdinalIgnoreCase)))
+            {
+                return new(true, true, already.GetBoolean() ? "Already running." : "Launch confirmed.", Confirmed: true, AlreadyRunning: already.GetBoolean());
+            }
+        }
+
+        var error = Text("error") ?? (httpStatus == 200 ? "Invalid launch response." : $"HTTP {httpStatus}.");
+        if (Text("code") is { } code && code != "0x00000000")
+        {
+            error += $" ({code})";
+        }
+
+        return new(true, false, error, Conflict: httpStatus == 409);
     }
 
     /// <summary><c>GET /api/processes</c>; <see langword="null"/> when the answer is missing, which is how an older fork looks (404).</summary>

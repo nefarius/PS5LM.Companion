@@ -28,6 +28,7 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
     public const string ExporterClient = "exporter-probe";
     public const string PayloadManagerClient = "payload-manager";
     public const string VoidShellHttpClient = "voidshell";
+    public const string VoidShellLaunchClient = "voidshell-launch";
 
     /// <summary>Appended to a client name for the connection test, whose sockets are not reused.</summary>
     public const string FreshSuffix = "-check";
@@ -51,7 +52,8 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
         VoidShellClient? voidShell = null;
         if (options.VoidShellPort > 0)
         {
-            voidShell = new VoidShellClient(Client(VoidShellHttpClient, new UriBuilder(Uri.UriSchemeHttp, options.Host, options.VoidShellPort).Uri, freshHttp));
+            var address = new UriBuilder(Uri.UriSchemeHttp, options.Host, options.VoidShellPort).Uri;
+            voidShell = new VoidShellClient(Client(VoidShellHttpClient, address, freshHttp), Client(VoidShellLaunchClient, address, freshHttp));
             appControl.Add(voidShell);
         }
 

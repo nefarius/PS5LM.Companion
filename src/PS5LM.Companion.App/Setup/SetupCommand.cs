@@ -133,6 +133,7 @@ internal static class SetupCommand
         using var managerHttp = new HttpClient(dns.CreateHandler()) { BaseAddress = baseAddress, Timeout = TimeSpan.FromMinutes(10) };
         using var probeHttp = new HttpClient(dns.CreateHandler()) { Timeout = TimeSpan.FromSeconds(5) };
         using var voidShellHttp = new HttpClient(dns.CreateHandler()) { BaseAddress = new UriBuilder(Uri.UriSchemeHttp, host, options.VoidShellPort).Uri, Timeout = TimeSpan.FromSeconds(5) };
+        using var launchHttp = new HttpClient(dns.CreateHandler()) { BaseAddress = voidShellHttp.BaseAddress, Timeout = VoidShellClient.LaunchHttpTimeout };
         using var files = new FtpFileSystem(new PS5Options { Host = host, FtpPort = ftpPort }, NullLogger<FtpFileSystem>.Instance, dns);
         var services = new SetupServices(
             new PayloadManagerAdminClient(managerHttp),
@@ -140,7 +141,7 @@ internal static class SetupCommand
             files,
             new ConsoleProbe(host, probeHttp, dns),
             new ElfldrSender(host, options.ElfldrPort, dns),
-            new VoidShellClient(voidShellHttp),
+            new VoidShellClient(voidShellHttp, launchHttp),
             ui,
             TimeProvider.System);
 

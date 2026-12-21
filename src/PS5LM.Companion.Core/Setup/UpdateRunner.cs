@@ -892,7 +892,12 @@ public sealed class UpdateRunner
                 continue;
             }
 
-            Add(app.Name, SetupStatus.Ok, $"Launched {app.Name} again after the update.");
+            var detail = launch.AlreadyRunning
+                ? $"{app.Name} was already running after the update."
+                : launch.Confirmed
+                    ? $"Launched {app.Name} again after the update."
+                    : $"Queued {app.Name} again after the update; VoidShell did not confirm the launch.";
+            Add(app.Name, SetupStatus.Ok, detail);
         }
     }
 
