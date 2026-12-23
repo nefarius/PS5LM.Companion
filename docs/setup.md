@@ -182,7 +182,7 @@ firmware or `update --apps`.
 Upstream VoidShell v1.1.1 imports `sceAppInstUtilAppInstallTitleDir` statically. Firmware such as 13.40 does not export it, so the
 loader logs `Unable to resolve 'sceAppInstUtilAppInstallTitleDir'` and the payload exits before `main()` (found with klogsrv, kernel
 log on port 3232). The upstream fix ([amilarajans/voidshell#2](https://github.com/amilarajans/voidshell/pull/2)) has had no response,
-so the manifest uses the reproducible fork build [nefarius/voidshell `v1.4.1`](https://github.com/nefarius/voidshell/releases/tag/v1.4.1)
+so the manifest uses the reproducible fork build [nefarius/voidshell `v1.4.2`](https://github.com/nefarius/voidshell/releases/tag/v1.4.2)
 (Docker build, ps5-payload-sdk v0.45). It also adds `running_app` to `/api/stats`, the running title regardless of focus,
 which the companion uses for the app check, `firmware` (e.g. `13.40`), the console's system software version shown on the overview tiles and
 the status page, and working `/api/processes` and `/api/kill` endpoints on PS5 (`KERN_PROC_PROC` instead of `KERN_PROC_ALL`). Verified on FW 13.40 and 10.00.
@@ -193,7 +193,9 @@ The JSON `version` field stays frozen at `V1.1`. From `v1.1.1-nefarius.4` the fo
 
 `v1.4.1` fixes remote launch when PS5 UserService has not been initialized (`0x80960002`, reported as “no foreground user” by `v1.4.0`).
 
-Consoles still on `v1.3.0`, `v1.2.0`, `v1.1.1-nefarius.5` or older fork builds keep working: the companion reads `semver` from `/api/version` when present and falls back to the frozen `version`. `update --restart` still stops the running copy through that pid file, matching either elfldr's `payload.elf` name or `voidshell.elf`. The dashboard flags a live VoidShell only when it is older than the pin.
+`v1.4.2` fixes REST/PKG listener wake/restart races and self-heals PS5 `SceNet` socket invalidations (`errno 163`) without spinning CPU, joins background threads cleanly on `SIGTERM`, switches main-loop waits to `CLOCK_MONOTONIC`, and hardens HTTP/PKG parsing and mutex hygiene.
+
+Consoles still on `v1.4.1`, `v1.4.0`, `v1.3.0`, `v1.2.0`, `v1.1.1-nefarius.5` or older fork builds keep working: the companion reads `semver` from `/api/version` when present and falls back to the frozen `version`. `update --restart` still stops the running copy through that pid file, matching either elfldr's `payload.elf` name or `voidshell.elf`. The dashboard flags a live VoidShell only when it is older than the pin.
 
 **Upgrading from an older fork pin.** A normal `setup` rerun skips payloads that are already on the console, so it keeps the old
 build. Run [`update --restart`](update.md) to upload the new `voidshell.elf` and `index.html`, stop the running VoidShell, and launch the uploaded build:

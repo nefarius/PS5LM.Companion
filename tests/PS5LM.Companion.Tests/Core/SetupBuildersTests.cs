@@ -31,8 +31,8 @@ public sealed class SetupBuildersTests
             AutoloadListBuilder.Build(manifest.Payloads.Select(p => ($"local/{p.Id}", p.DelayAfterMs)), null));
         var voidshell = manifest.Payloads.Single(p => p.Id == "voidshell");
         Assert.False(voidshell.Optional);
-        Assert.Equal("v1.4.1", voidshell.Version);
-        const string voidshellRelease = "https://github.com/nefarius/voidshell/releases/download/v1.4.1/";
+        Assert.Equal("v1.4.2", voidshell.Version);
+        const string voidshellRelease = "https://github.com/nefarius/voidshell/releases/download/v1.4.2/";
         Assert.Equal(voidshellRelease + "voidshell.elf", voidshell.Url);
         var dashboard = Assert.Single(voidshell.Files!);
         Assert.Equal(voidshellRelease + "index.html", dashboard.Url);
