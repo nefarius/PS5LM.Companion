@@ -31,9 +31,12 @@ public sealed class SetupBuildersTests
             AutoloadListBuilder.Build(manifest.Payloads.Select(p => ($"local/{p.Id}", p.DelayAfterMs)), null));
         var voidshell = manifest.Payloads.Single(p => p.Id == "voidshell");
         Assert.False(voidshell.Optional);
-        Assert.Equal("v1.4.0", voidshell.Version);
-        Assert.StartsWith("https://github.com/nefarius/voidshell/releases/download/v1.4.0/", voidshell.Url, StringComparison.Ordinal);
-        Assert.Equal("/data/voidshell/www/index.html", voidshell.Files!.Single().Target);
+        Assert.Equal("v1.4.1", voidshell.Version);
+        const string voidshellRelease = "https://github.com/nefarius/voidshell/releases/download/v1.4.1/";
+        Assert.Equal(voidshellRelease + "voidshell.elf", voidshell.Url);
+        var dashboard = Assert.Single(voidshell.Files!);
+        Assert.Equal(voidshellRelease + "index.html", dashboard.Url);
+        Assert.Equal("/data/voidshell/www/index.html", dashboard.Target);
         Assert.False(voidshell.SelfReplacing);
         var shadow = manifest.Payloads.Single(p => p.Id == "shadowmountplus");
         Assert.True(shadow.SelfReplacing);
