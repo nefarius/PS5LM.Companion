@@ -216,13 +216,14 @@ so a failed start is a warning; that does not make the companion work without Vo
 ## ftpsrv fork build
 
 The manifest pins the reproducible fork build
-[nefarius/ftpsrv `v0.23-nefarius.3`](https://github.com/nefarius/ftpsrv/releases/tag/v0.23-nefarius.3):
+[nefarius/ftpsrv `v0.23-nefarius.4`](https://github.com/nefarius/ftpsrv/releases/tag/v0.23-nefarius.4):
 upstream [v0.23](https://github.com/ps5-payload-dev/ftpsrv/releases/tag/v0.23) (kernel offsets for firmware 14.00 to
 14.23, active-mode transfers, `PASV`/`PORT` switching, FTP bounce rejection, `APPE` creating a missing file, and
 partial-transfer recovery) with BFS-accelerated uploads from
 [ps5-payload-dev/ftpsrv#34](https://github.com/ps5-payload-dev/ftpsrv/pull/34), `fsync` durability on internal SSD
-`STOR`/`APPE`/`RNTO` mutations and their parent directories, and graceful `SIGTERM` self-replace handoff that wakes
-idle sessions and drains in-flight transfers. `sceFsBfsExtendFile` is resolved with `dlopen`/`dlsym` so a missing
+`STOR`/`APPE`/`RNTO` mutations and their parent directories, graceful `SIGTERM` self-replace handoff that wakes
+idle and passive-waiting sessions and drains in-flight transfers using a `CLOCK_MONOTONIC` condvar, 30 s control write
+timeouts, and listener `POLLERR`/`POLLHUP`/`POLLNVAL` rebind recovery. `sceFsBfsExtendFile` is resolved with `dlopen`/`dlsym` so a missing
 `libSceFsInternalForVsh` export does not prevent `ftpsrv` from starting. Offset-zero `STOR` on the internal SSD uses
 BFS preallocation and zero-extra-copy receives for both new and overwritten files. `APPE` without `REST` starts at the
 size of the opened file, and a failed upload does not extend a file when `REST` is past EOF. Built with `-O2` and
