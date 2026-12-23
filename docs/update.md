@@ -61,8 +61,8 @@ Exit codes: 0 current or updated, 1 bad arguments, 2 something failed, 3 `--chec
    (`running_app` from that fork) is skipped with a warning, and so is one whose running state the fork cannot report.
    `--restart-apps` instead writes the app's `quit` command file, waits until VoidShell reports that the title has exited,
    then overwrites it. The title stays closed while boot settings and payload restarts run, so ShadowMountPlus can hand
-   over. After those steps the companion asks VoidShell to relaunch the same app if listed. VoidShell v1.4.0 waits
-   up to 10 seconds for confirmation. Older builds report only that the launch was queued. A failure or timeout
+   over. After those steps the companion asks VoidShell to relaunch the same app if listed. VoidShell v1.4.0 and later can
+   wait up to 10 seconds for confirmation. Older builds report only that the launch was queued. A failure or timeout
    produces a warning without retrying or undoing the update. An app that was not running is updated
    and left stopped. `--check` never closes or launches an app. A truncated running title that fits more than one
    installed variant is treated as unknown and skipped.

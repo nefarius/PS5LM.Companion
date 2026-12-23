@@ -18,10 +18,10 @@ public sealed class ComponentUpdatesTests
     }
 
     [Theory]
-    [InlineData("0.6.6", "1.4.0")]
-    [InlineData("0.6.7", "2.0.0-nefarius.0")]
-    [InlineData("v0.6.6", "v1.4.0")]
     [InlineData("0.6.6", "1.4.1")]
+    [InlineData("0.6.7", "2.0.0-nefarius.0")]
+    [InlineData("v0.6.6", "v1.4.1")]
+    [InlineData("0.6.6", "1.4.2")]
     public void An_equal_or_newer_live_version_is_not_flagged(string manager, string voidShell)
     {
         Assert.Empty(ComponentUpdates.Live(Manifest, manager, voidShell));
@@ -30,31 +30,32 @@ public sealed class ComponentUpdatesTests
     [Fact]
     public void Previous_payload_manager_pin_is_flagged_as_outdated()
     {
-        var live = ComponentUpdates.Live(Manifest, "0.6.5", "1.4.0");
+        var live = ComponentUpdates.Live(Manifest, "0.6.5", "1.4.1");
 
         var update = Assert.Single(live);
         Assert.Equal(PayloadDependencies.ManagerId, update.Id);
         Assert.Equal("0.6.5 -> 0.6.6", update.Detail);
     }
 
-    [Fact]
-    public void Previous_voidshell_pin_is_flagged_as_outdated()
+    [Theory]
+    [InlineData("1.3.0")]
+    [InlineData("1.4.0")]
+    public void Previous_voidshell_pin_is_flagged_as_outdated(string version)
     {
-        var live = ComponentUpdates.Live(Manifest, Manifest.PayloadManager.Version, "1.3.0");
+        var live = ComponentUpdates.Live(Manifest, Manifest.PayloadManager.Version, version);
 
         var update = Assert.Single(live);
         Assert.Equal(PayloadDependencies.VoidShell, update.Id);
-        Assert.Equal("v1.4.0", update.Pinned);
-        Assert.Equal("1.3.0 -> v1.4.0", update.Detail);
+        Assert.Equal("v1.4.1", update.Pinned);
+        Assert.Equal($"{version} -> v1.4.1", update.Detail);
     }
 
     [Fact]
-    public void The_previous_voidshell_pin_is_older_than_1_4_0()
+    public void The_voidshell_release_is_newer_than_previous_pins()
     {
-        Assert.True(SemanticVersion.IsNewer("1.4.0", "1.3.0"));
-        Assert.False(SemanticVersion.IsNewer("1.3.0", "1.4.0"));
-        Assert.True(SemanticVersion.IsNewer("1.4.0", "1.1.1-nefarius.5"));
-        Assert.Empty(ComponentUpdates.Live(Manifest, Manifest.PayloadManager.Version, "1.4.0"));
+        Assert.True(SemanticVersion.IsNewer("1.4.1", "1.4.0"));
+        Assert.False(SemanticVersion.IsNewer("1.4.0", "1.4.1"));
+        Assert.True(SemanticVersion.IsNewer("1.4.1", "1.1.1-nefarius.5"));
     }
 
     [Fact]
