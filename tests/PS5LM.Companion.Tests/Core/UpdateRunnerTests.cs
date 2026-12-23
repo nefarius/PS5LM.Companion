@@ -327,8 +327,8 @@ public sealed class UpdateRunnerTests
     }
 
     [Theory]
-    [InlineData("1.4.1")]
     [InlineData("1.4.2")]
+    [InlineData("1.4.3")]
     [InlineData(null)]
     public async Task Current_stored_VoidShell_stays_current_when_the_live_version_is_not_older(string? liveSemVer)
     {
