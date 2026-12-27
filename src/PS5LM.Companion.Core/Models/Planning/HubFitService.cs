@@ -11,8 +11,8 @@ using PS5LM.Companion.Core.Transfers;
 namespace PS5LM.Companion.Core.Models.Planning;
 
 /// <summary>
-/// Decides whether files from a model hub are likely to load. A file whose weights already exceed the budget
-/// is rejected from its size. The others are planned from a GGUF header, a few at a time, and remembered by
+/// Decides whether files from a model hub are likely to load. Without MoE streaming, a file whose weights
+/// already exceed the budget is rejected from its size. The others are planned from a GGUF header, a few at a time, and remembered by
 /// content hash (or by repository and name when the hub has no hash).
 /// </summary>
 public sealed class HubFitService
@@ -39,23 +39,24 @@ public sealed class HubFitService
 
     /// <summary>The budget for one console. A missing log, a missing installation or an unreachable console uses the assumption.</summary>
     public Task<ModelBudget> ReadBudgetAsync(IPS5FileSystem fileSystem, StorageRoot? stateRoot, CancellationToken cancellationToken) =>
-        ReadBudgetAsync(fileSystem, stateRoot, allowAsymmetricKv: false, cancellationToken);
+        ReadBudgetAsync(fileSystem, stateRoot, allowAsymmetricKv: false, allowMoeStream: false, cancellationToken);
 
     /// <summary>
-    /// The budget for one console, including whether that console's installed PS5LM may plan with <c>q8_0/q4_0</c>.
+    /// The budget for one console, including the planning features its installed app supports.
     /// </summary>
     public Task<ModelBudget> ReadBudgetAsync(IPS5FileSystem fileSystem, Installation? installation, CancellationToken cancellationToken) =>
-        ReadBudgetAsync(fileSystem, installation?.StateRoot, ModelBudget.SupportsAsymmetricKv(installation), cancellationToken);
+        ReadBudgetAsync(fileSystem, installation?.StateRoot, ModelBudget.SupportsAsymmetricKv(installation), ModelBudget.SupportsMoeStream(installation), cancellationToken);
 
     private async Task<ModelBudget> ReadBudgetAsync(
         IPS5FileSystem fileSystem,
         StorageRoot? stateRoot,
         bool allowAsymmetricKv,
+        bool allowMoeStream,
         CancellationToken cancellationToken)
     {
         if (stateRoot is null)
         {
-            return ModelBudget.Assumed(_defaultBudgetGib, allowAsymmetricKv);
+            return ModelBudget.Assumed(_defaultBudgetGib, allowAsymmetricKv, allowMoeStream);
         }
 
         try
@@ -63,11 +64,11 @@ public sealed class HubFitService
             var root = stateRoot.FtpPath.TrimEnd('/');
             var log = await fileSystem.ReadTextAsync($"{root}/app.log", ModelBudget.MaxLogBytes, cancellationToken);
             var settings = await fileSystem.ReadTextAsync($"{root}/{VariantProfile.SettingsFile}", AutoLoadSettingsService.MaxSettingsBytes, cancellationToken);
-            return ModelBudget.Parse(log, settings, _defaultBudgetGib, allowAsymmetricKv);
+            return ModelBudget.Parse(log, settings, _defaultBudgetGib, allowAsymmetricKv, allowMoeStream);
         }
         catch (ConsoleUnreachableException)
         {
-            return ModelBudget.Assumed(_defaultBudgetGib, allowAsymmetricKv);
+            return ModelBudget.Assumed(_defaultBudgetGib, allowAsymmetricKv, allowMoeStream);
         }
     }
 
@@ -98,7 +99,7 @@ public sealed class HubFitService
             }
 
             var weight = weightByFile[file.Name];
-            if (ModelPlanner.WeightsAloneExceed(weight.Bytes, budget.Gib))
+            if (!budget.AllowMoeStream && ModelPlanner.WeightsAloneExceed(weight.Bytes, budget.Gib))
             {
                 yield return HubFileFit.TooBig(file.Name, "too big: the weights alone need more than is free");
                 continue;
@@ -199,11 +200,6 @@ public sealed class HubFitService
         ModelBudget budget,
         CancellationToken cancellationToken)
     {
-        if (!weight.Complete)
-        {
-            return HubFileFit.Unknown(file.Name, "not all parts of this split model are listed");
-        }
-
         var bytes = weight.Bytes;
         var key = CacheKey(repo, file, bytes, budget);
         if (_cache.TryGetValue(key, out var cached))
@@ -242,7 +238,8 @@ public sealed class HubFitService
             return HubFileFit.Unknown(name, info.Error ?? "The GGUF header could not be read.");
         }
 
-        var plan = ModelPlanner.Plan(info, budget.Gib, budget.CtxCap, budget.ForcedKvType, allowAsymmetricKv: budget.AllowAsymmetricKv);
+        var plan = ModelPlanner.Plan(info, budget.Gib, budget.CtxCap, budget.ForcedKvType,
+            allowAsymmetricKv: budget.AllowAsymmetricKv, allowMoeStream: budget.AllowMoeStream);
         return plan.Fits ? HubFileFit.Fits(name, plan) : HubFileFit.TooBig(name, plan.Why);
     }
 
@@ -276,5 +273,6 @@ public sealed class HubFitService
             budget.Gib.ToString("R", CultureInfo.InvariantCulture),
             budget.CtxCap.ToString(CultureInfo.InvariantCulture),
             budget.KvType,
-            budget.AllowAsymmetricKv ? "1" : "0");
+            budget.AllowAsymmetricKv ? "1" : "0",
+            budget.AllowMoeStream ? "1" : "0");
 }

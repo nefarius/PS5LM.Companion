@@ -16,7 +16,8 @@ public sealed record ConsoleConnectors(
     PayloadManagerRecovery? Recovery = null,
     SetupServices? UpdateCheck = null,
     SetupManifest? Manifest = null,
-    IPeerPin? Peer = null);
+    IPeerPin? Peer = null,
+    ILlamaApiKeySource? LlamaApiKey = null);
 
 /// <summary>Creates the network clients for one configured console.</summary>
 public interface IConsoleConnectorFactory

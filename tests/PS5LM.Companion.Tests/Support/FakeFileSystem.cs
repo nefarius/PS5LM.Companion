@@ -55,8 +55,14 @@ internal sealed class FakeFileSystem : IPS5FileSystem
     /// <summary>Runs before a text read looks the path up, so a test can create the file on a later read.</summary>
     public Action<string>? BeforeRead { get; set; }
 
-    /// <summary>Runs after a text write stores the file, so a test can simulate the app taking a command file.</summary>
+    /// <summary>Runs after a text write stores the file, before the write reports success.</summary>
     public Action<string>? AfterWrite { get; set; }
+
+    /// <summary>Runs immediately before a file rename changes the stored files.</summary>
+    public Action<string, string>? BeforeFileMove { get; set; }
+
+    /// <summary>Runs after a file rename, so tests can simulate pickup or a lost rename reply.</summary>
+    public Action<string>? AfterFileMove { get; set; }
 
     /// <summary>Removes a stored file, as the app does when it takes a command file.</summary>
     public void RemoveFile(string path) => _files.Remove(path);
@@ -272,6 +278,7 @@ internal sealed class FakeFileSystem : IPS5FileSystem
     public Task MoveAsync(string from, string to, CancellationToken cancellationToken) =>
         Run(() =>
         {
+            BeforeFileMove?.Invoke(from, to);
             if (!_files.Remove(from, out var bytes))
             {
                 throw new IOException($"{from} does not exist.");
@@ -279,6 +286,7 @@ internal sealed class FakeFileSystem : IPS5FileSystem
 
             AddFile(to, bytes);
             Moves.Add((from, to));
+            AfterFileMove?.Invoke(to);
             return true;
         });
 

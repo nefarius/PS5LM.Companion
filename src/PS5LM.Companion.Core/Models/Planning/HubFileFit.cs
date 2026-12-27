@@ -14,7 +14,7 @@ public enum HubFitKind
 public sealed record HubFileFit(string Name, HubFitKind Kind, string Label, string Detail)
 {
     public static HubFileFit Fits(string name, ModelPlan plan) =>
-        new(name, HubFitKind.Fits, $"Fits - {plan.Ctx / 1024}k, {plan.KvType}", plan.Why);
+        new(name, HubFitKind.Fits, $"Fits - {plan.Ctx / 1024}k, {plan.KvType}{(plan.MoeStream ? ", MoE stream" : string.Empty)}", plan.Why);
 
     public static HubFileFit TooBig(string name, string detail) => new(name, HubFitKind.TooBig, "Too big", detail);
 

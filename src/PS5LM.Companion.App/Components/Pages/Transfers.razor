@@ -129,7 +129,13 @@ else
         }
         @if (_budget is { } budget)
         {
-            <MudText Typo="Typo.caption" Class="mud-text-secondary">Fit uses @budget.Caption. It follows the app's planner and does not check whether this llama.cpp build knows the architecture. Downloading stays available either way.</MudText>
+            <MudText Typo="Typo.caption" Class="mud-text-secondary">
+                Fit uses @budget.Caption. It follows the app's planner and does not check whether this llama.cpp build knows the architecture. Downloading stays available either way.
+                @if (budget.AllowMoeStream)
+                {
+                    @:MoE stream fits estimate resident weights and expert cache; they do not guarantee that the model loads or runs well.
+                }
+            </MudText>
         }
     }
 </MudPaper>
@@ -328,17 +334,22 @@ else
         _target = null;
     }
 
+    private static string BudgetKey(string consoleId, Core.Discovery.Installation? installation) =>
+        $"{consoleId}:{installation?.StateRoot?.FtpPath ?? "none"}:{ModelBudget.SupportsMoeStream(installation)}";
+
     private async Task RefreshBudgetAsync()
     {
         var console = Target;
-        var key = console is null ? null : CurrentTargetsKey() ?? $"{console.Id}:none";
-        if (console is null || key is null)
+        if (console is null)
         {
             _budget = null;
             _budgetFor = null;
             _budgetReadAt = default;
             return;
         }
+
+        var installation = console.Status.LastInstallation;
+        var key = BudgetKey(console.Id, installation);
 
         // Progress wakes this page many times a second. The same console is reread on the interval above.
         if (_budgetLoading == key || (key == _budgetFor && Time.GetUtcNow() - _budgetReadAt < BudgetRefreshInterval))
@@ -350,11 +361,7 @@ else
         ModelBudget budget;
         try
         {
-            budget = await Fits.ReadBudgetAsync(console.FileSystem, console.Status.LastInstallation, CancellationToken.None);
-        }
-        catch (Core.Abstractions.ConsoleUnreachableException)
-        {
-            budget = Fits.AssumedBudget;
+            budget = await Fits.ReadBudgetAsync(console.FileSystem, installation, CancellationToken.None);
         }
         finally
         {
@@ -365,8 +372,7 @@ else
         }
 
         var current = Target;
-        var currentKey = current is null ? null : CurrentTargetsKey() ?? $"{current.Id}:none";
-        if (currentKey != key)
+        if (current is null || BudgetKey(current.Id, current.Status.LastInstallation) != key)
         {
             return;
         }
@@ -385,7 +391,8 @@ else
         && left.CtxCap == right.CtxCap
         && left.KvType == right.KvType
         && left.Gib == right.Gib
-        && left.AllowAsymmetricKv == right.AllowAsymmetricKv;
+        && left.AllowAsymmetricKv == right.AllowAsymmetricKv
+        && left.AllowMoeStream == right.AllowMoeStream;
 
     private bool SearchBlocked => _searching || _loadingRepo is not null || string.IsNullOrWhiteSpace(_query);
 
@@ -496,7 +503,7 @@ else
 
     private async Task CancelAsync(Transfer transfer) => await Transfers.CancelAsync(transfer.Id, CancellationToken.None);
 
-    private RepoFit? Hint(HubRepo repo) => _budget is null ? null : RepoFit.Estimate(repo.Parameters, repo.Architecture, _budget.Gib);
+    private RepoFit? Hint(HubRepo repo) => _budget is null ? null : RepoFit.Estimate(repo.Parameters, repo.Architecture, _budget.Gib, _budget.AllowMoeStream);
 
     private IEnumerable<HubRepo> VisibleRepos => _hideTooBig
         ? _repos.Where(repo => Hint(repo)?.Kind != RepoFitKind.TooBig)
@@ -521,7 +528,8 @@ else
     {
         RepoFitKind.LikelyFits => Color.Success,
         RepoFitKind.LowBitOnly => Color.Warning,
-        _ => Color.Error,
+        RepoFitKind.TooBig => Color.Error,
+        _ => Color.Default,
     };
 
     private static Color FitColor(HubFitKind kind) => kind switch
@@ -557,7 +565,7 @@ else
         {
             await foreach (var fit in Fits.CheckAsync(repo, files, budget, token))
             {
-                if (version != _requestVersion)
+                if (version != _requestVersion || token.IsCancellationRequested)
                 {
                     break;
                 }

@@ -787,12 +787,18 @@ public sealed class UpdateRunner
 
         var path = $"{root.FtpPath}/{VariantProfile.QuitCommandFile}";
         Ui.Info($"Closing {app.Name} before updating it");
-        await _services.Files.WriteTextAsync(path, "quit\n", cancellationToken);
 
+        var publishing = false;
         var taken = false;
         var withdrawn = false;
         try
         {
+            if (!await ConsoleCommandGate.WriteAtomicAsync(_services.Files, path, "quit\n", cancellationToken, () => publishing = true))
+            {
+                Add(app.Name, SetupStatus.Warn, $"A previous command for {app.Name} has not been picked up yet. Nothing was changed.");
+                return AppCloseAttempt.Failed;
+            }
+
             var pickupWait = _options.WaitOverride ?? TimeSpan.FromSeconds(20);
             var poll = _options.WaitOverride ?? TimeSpan.FromSeconds(1);
             var deadline = _services.Time.GetUtcNow() + pickupWait;
@@ -811,13 +817,13 @@ public sealed class UpdateRunner
                 }
             }
         }
-        catch (ConsoleUnreachableException) when (!cancellationToken.IsCancellationRequested)
+        catch (ConsoleUnreachableException) when (publishing && !cancellationToken.IsCancellationRequested)
         {
-            // Report the cleanup outcome even if the original address vanished while waiting for pickup.
+            // A failed rename may still have published quit. Report the cleanup outcome on the original peer.
         }
         finally
         {
-            if (!taken)
+            if (publishing && !taken)
             {
                 withdrawn = await WithdrawQuitAsync(path);
             }

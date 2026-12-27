@@ -362,6 +362,84 @@ public sealed class ModelPlanningTests
         Assert.False(ModelBudget.SupportsAsymmetricKv(null));
     }
 
+    [Theory]
+    [InlineData("llama", 2.5, 7168u)]
+    [InlineData("qwen4exp", 1.6, 7936u)]
+    public void Streamed_plans_include_only_resident_weights_and_the_rounded_expert_cache(string architecture, double residentGib, uint cacheMib)
+    {
+        var info = DenseKvModel() with { Architecture = architecture, FileBytes = 20ul << 30, ExpertCount = 8 };
+
+        var plan = ModelPlanner.Plan(info, Budget, ctxCap: 8192, kvType: "q8_0", allowMoeStream: true);
+
+        Assert.True(plan.Fits);
+        Assert.True(plan.MoeStream);
+        Assert.Equal(8192u, plan.Ctx);
+        Assert.Equal("q8_0", plan.KvType);
+        Assert.Equal(cacheMib, plan.MoeCacheMib);
+        Assert.Equal(residentGib + 0.75 + 0.53125 + (cacheMib / 1024.0), plan.TotalGib, 8);
+        Assert.Equal(Budget, plan.BudgetGib);
+        Assert.InRange(Budget - plan.TotalGib, 0.5, 0.75);
+        Assert.Contains($"{cacheMib} MiB MoE stream", plan.Why, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Streamed_plans_try_the_smaller_cache_only_after_the_larger_target_fails()
+    {
+        var info = DenseKvModel() with { FileBytes = 20ul << 30, ExpertCount = 64 };
+
+        var plan = ModelPlanner.Plan(info, 5.75, ctxCap: 8192, kvType: "q8_0", allowMoeStream: true);
+
+        Assert.True(plan.Fits);
+        Assert.True(plan.MoeStream);
+        Assert.Equal(4096u, plan.Ctx);
+        Assert.Equal(1536u, plan.MoeCacheMib);
+        Assert.False(ModelPlanner.Plan(info, 5.5, ctxCap: 8192, kvType: "q8_0", allowMoeStream: true).Fits);
+    }
+
+    [Fact]
+    public void Streamed_plans_keep_the_projector_and_both_copies_of_recurrent_state_resident()
+    {
+        var info = DenseKvModel() with
+        {
+            Architecture = "qwen4exp",
+            FileBytes = 20ul << 30,
+            ExpertCount = 64,
+            StateBytes = 1ul << 27,
+        };
+
+        var plan = ModelPlanner.Plan(info, Budget, ctxCap: 4096, kvType: "q4_0", projectorBytes: 1ul << 30, allowMoeStream: true);
+
+        Assert.True(plan.MoeStream);
+        Assert.Equal(6400u, plan.MoeCacheMib);
+        Assert.Equal(1.6 + 1 + (2 * 0.125) + 1.5 + 0.140625 + (6400 / 1024.0), plan.TotalGib, 8);
+        Assert.Equal(2048u, plan.Ubatch);
+    }
+
+    [Fact]
+    public void Only_oversized_valid_chat_moe_models_can_use_the_fallback()
+    {
+        var info = DenseKvModel() with { FileBytes = 20ul << 30, ExpertCount = 64 };
+
+        Assert.False(ModelPlanner.Plan(info, Budget).Fits);
+        Assert.False(ModelPlanner.Plan(info with { Ok = false }, Budget, allowMoeStream: true).Fits);
+        Assert.False(ModelPlanner.Plan(info with { Decision = "clef" }, Budget, allowMoeStream: true).Fits);
+        Assert.False(ModelPlanner.Plan(info with { ExpertCount = 7 }, Budget, allowMoeStream: true).Fits);
+        Assert.False(ModelPlanner.Plan(info with { FileBytes = 11ul << 30 }, Budget, allowMoeStream: true).Fits);
+        var ordinary = ModelPlanner.Plan(info with { FileBytes = 2ul << 30 }, Budget, allowMoeStream: true);
+        Assert.True(ordinary.Fits);
+        Assert.False(ordinary.MoeStream);
+        Assert.Equal(0u, ordinary.MoeCacheMib);
+    }
+
+    [Fact]
+    public void The_qwen4_preset_takes_precedence_over_the_gpt_oss_cap_only_on_supported_versions()
+    {
+        var info = DenseKvModel() with { Architecture = "qwen4exp", FileName = "qwen4exp-gpt-oss.gguf" };
+
+        Assert.Equal(16384u, ModelPlanner.Plan(info, Budget).Ctx);
+        Assert.Equal(65536u, ModelPlanner.Plan(info, Budget, allowMoeStream: true).Ctx);
+    }
+
     private static GgufModelInfo DenseKvModel() => new()
     {
         Ok = true,
@@ -393,6 +471,16 @@ public sealed class ModelPlanningTests
     [Fact]
     public void A_repository_without_a_parameter_count_has_no_hint() =>
         Assert.Null(RepoFit.Estimate(null, "llama", 11.38));
+
+    [Fact]
+    public void A_large_repository_on_a_streaming_console_needs_file_checks()
+    {
+        var hint = RepoFit.Estimate(200_000_000_000L, null, Budget, allowMoeStream: true);
+
+        Assert.NotNull(hint);
+        Assert.Equal(RepoFitKind.CheckFiles, hint.Kind);
+        Assert.Contains("some MoE models can stream", hint.Detail, StringComparison.Ordinal);
+    }
 
     [Theory]
     [InlineData(2u, true)]

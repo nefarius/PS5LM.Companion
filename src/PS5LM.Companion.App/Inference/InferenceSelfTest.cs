@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.ServerSentEvents;
 using System.Text;
 using System.Text.Json;
@@ -161,12 +162,12 @@ public sealed class InferenceSelfTest(InferenceRouter router, InferenceUpstream 
             }
             catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException)
             {
-                return Failure(consoleId, CheckOutcome.Failed, ex.Message);
+                return Failure(consoleId, CheckOutcome.Failed, "The console did not return a usable response.");
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // One console misbehaving must not throw away the results of the others.
-                return Failure(consoleId, CheckOutcome.Failed, $"Unexpected error: {ex.Message}");
+                return Failure(consoleId, CheckOutcome.Failed, "The console check failed unexpectedly.");
             }
         }
         finally
@@ -175,7 +176,8 @@ public sealed class InferenceSelfTest(InferenceRouter router, InferenceUpstream 
         }
     }
 
-    private async Task<ConsoleCheck> SendAsync(ConsoleRuntime console, (Uri Destination, string Authority) target, SelfTestKind kind, CancellationToken cancellationToken)
+    private async Task<ConsoleCheck> SendAsync(
+        ConsoleRuntime console, (Uri Destination, string Authority, IPAddress Peer) target, SelfTestKind kind, CancellationToken cancellationToken)
     {
         var stream = kind == SelfTestKind.Benchmark;
         // Whole-number temperature as an integer: older PS5LM builds stop on "0.0".
@@ -194,22 +196,46 @@ public sealed class InferenceSelfTest(InferenceRouter router, InferenceUpstream 
 
         var body = JsonSerializer.Serialize(payload);
         var address = new Uri(target.Destination, "/v1/chat/completions");
-        using var request = new HttpRequestMessage(HttpMethod.Post, address) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
-        request.Headers.Host = target.Authority;
-
-        var clock = Stopwatch.StartNew();
-        using var response = await upstream.Invoker.SendAsync(request, cancellationToken);
-        var firstByte = clock.Elapsed.TotalMilliseconds;
-        if (response.StatusCode != HttpStatusCode.OK)
+        var keys = console.LlamaApiKey;
+        var initial = keys?.Get(target.Peer);
+        var key = initial;
+        for (var attempt = 0; ; attempt++)
         {
-            var detail = (await response.Content.ReadAsStringAsync(cancellationToken)).Trim();
-            return Failure(console.Id, CheckOutcome.Failed, $"HTTP {(int)response.StatusCode}: {(detail.Length > 200 ? detail[..200] : detail)}") with { FirstByteMs = firstByte };
-        }
+            using var request = new HttpRequestMessage(HttpMethod.Post, address) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            request.Headers.Host = target.Authority;
+            if (key is not null)
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+            }
 
-        return stream
-            ? await ReadStreamAsync(console.Id, response, clock, firstByte, cancellationToken)
-            : await ReadJsonAsync(console.Id, response, clock, firstByte, cancellationToken);
+            var clock = Stopwatch.StartNew();
+            using var response = await upstream.Invoker.SendAsync(request, cancellationToken);
+            var firstByte = clock.Elapsed.TotalMilliseconds;
+            // Only our own synthetic request can be sent again. User inference is never replayed.
+            if (attempt == 0 && response.StatusCode == HttpStatusCode.Unauthorized && keys is not null)
+            {
+                response.Dispose();
+                if (await keys.RefreshAfterUnauthorizedAsync(target.Peer, key, cancellationToken) is { } refreshed)
+                {
+                    key = refreshed;
+                    continue;
+                }
+            }
+
+            if (response.StatusCode != HttpStatusCode.OK)
+            {
+                return Failure(console.Id, CheckOutcome.Failed, $"HTTP {(int)response.StatusCode} from the console.") with { FirstByteMs = firstByte };
+            }
+
+            var check = stream
+                ? await ReadStreamAsync(console.Id, response, clock, firstByte, cancellationToken)
+                : await ReadJsonAsync(console.Id, response, clock, firstByte, cancellationToken);
+            return check with { Reply = Redact(Redact(check.Reply, initial), key) };
+        }
     }
+
+    private static string? Redact(string? text, string? key) =>
+        text is null || key is null ? text : text.Replace(key, "[removed]", StringComparison.Ordinal);
 
     private static async Task<ConsoleCheck> ReadJsonAsync(string consoleId, HttpResponseMessage response, Stopwatch clock, double firstByte, CancellationToken cancellationToken)
     {

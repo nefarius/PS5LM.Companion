@@ -200,6 +200,51 @@ public sealed class DownloadsPageTests
     }
 
     [Fact]
+    public async Task Detecting_streaming_support_replans_open_files_and_unhides_repositories_with_large_weight_estimates()
+    {
+        var files = ConsoleFixtures.PS5LMInstalled(contentVersion: "01.012.000");
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 6, 0, 0, 0, TimeSpan.Zero));
+        var header = new GgufBuilder()
+            .Kv("general.architecture", "qwen4exp")
+            .Kv("qwen4exp.block_count", 4u)
+            .Kv("qwen4exp.attention.head_count", 4u)
+            .Kv("qwen4exp.embedding_length", 128u)
+            .Kv("qwen4exp.context_length", 8192u)
+            .Kv("qwen4exp.expert_count", 64u)
+            .Bytes();
+        await using var page = await OpenAsync(new ScriptedHub
+        {
+            Search = _ => Task.FromResult<IReadOnlyList<HubRepo>>([new HubRepo("acme/giant", 10, 200_000_000_000)]),
+            Files = _ => Task.FromResult<IReadOnlyList<HubFile>>([new HubFile("giant.gguf", 20L << 30, "abc")]),
+            Header = (_, _, _) => Task.FromResult<Stream>(new MemoryStream(header)),
+        }, files, time);
+
+        TypeQuery(page, "giant");
+        await SearchButton(page).ClickAsync();
+        await page.Cut.Find(".mud-list-item").ClickAsync();
+        page.WaitForAssertion(() => Assert.Contains("Too big", page.Markup, StringComparison.Ordinal));
+
+        await page.Cut.InvokeAsync(() => page.Cut.Find(".mud-switch input").Change(true));
+        page.WaitForAssertion(() =>
+        {
+            Assert.Empty(page.Cut.FindAll(".mud-list-item"));
+            Assert.DoesNotContain("giant.gguf", page.Markup, StringComparison.Ordinal);
+        });
+
+        files.AddFile("/data/homebrew/PPSA99575/sce_sys/param.json", """{"titleId":"PPSA99575","contentVersion":"01.013.000"}""");
+        page.Runtime.Status.InvalidateInstallation();
+        page.Runtime.Store.Publish(await page.Runtime.Status.RefreshAsync(CancellationToken.None));
+
+        page.WaitForAssertion(() =>
+        {
+            Assert.Contains("acme/giant", page.Cut.Find(".mud-list-item").TextContent, StringComparison.Ordinal);
+            Assert.Contains("check files", page.Markup, StringComparison.Ordinal);
+            Assert.Contains("giant.gguf", page.Markup, StringComparison.Ordinal);
+            Assert.Contains("Fits - 8k, f16, MoE stream", page.Markup, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
     public async Task Hiding_models_that_are_too_big_drops_that_file_and_keeps_the_smaller_one()
     {
         await using var page = await OpenAsync(new ScriptedHub

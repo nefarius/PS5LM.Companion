@@ -97,6 +97,7 @@ public sealed class AutoLoadSettingsService(
         await _gate.WaitAsync(cancellationToken);
         try
         {
+            await using var address = await fileSystem.HoldAddressAsync(cancellationToken);
             var document = await ReadAsync(root, cancellationToken);
             if (document.Error is not null || document.Object is null)
             {
@@ -136,17 +137,8 @@ public sealed class AutoLoadSettingsService(
             }
 
             var path = SettingsPath(root);
-            var temporary = path + ".tmp";
-            await fileSystem.WriteTextAsync(temporary, content, cancellationToken);
-            try
-            {
-                await fileSystem.MoveAsync(temporary, path, cancellationToken);
-            }
-            catch
-            {
-                await DiscardTemporaryAsync(temporary);
-                throw;
-            }
+            // PS5LM also writes settings.json.tmp. Stage under a name owned by this request.
+            await AtomicTextFile.WriteAsync(fileSystem, path, content, cancellationToken);
 
             var written = await fileSystem.ReadTextAsync(path, bytes, cancellationToken);
             if (!string.Equals(written, content, StringComparison.Ordinal))
@@ -159,20 +151,6 @@ public sealed class AutoLoadSettingsService(
         finally
         {
             _gate.Release();
-        }
-    }
-
-    private async Task DiscardTemporaryAsync(string temporary)
-    {
-        // Independent of the caller's token (it may be the reason the move failed), but bounded.
-        using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        try
-        {
-            await fileSystem.DeleteAsync(temporary, cleanup.Token);
-        }
-        catch (Exception ex) when (ex is ConsoleUnreachableException or OperationCanceledException)
-        {
-            // The leftover .tmp is ignored by the app.
         }
     }
 

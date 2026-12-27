@@ -66,20 +66,39 @@ public sealed class SetupRunnerTests
     }
 
     [Fact]
-    public async Task Setup_leaves_an_older_PS5LM_in_place()
+    public async Task Setup_installs_the_pinned_PS5LM_on_a_fresh_console()
     {
         using var harness = Ready();
         harness.MatchAppZipToUrl = true;
         harness.VoidShell.SetUp([SetupHarness.Ps5lmTitleId]);
-        const string Older = """{"titleId":"PPSA99575","contentVersion":"01.011.000"}""";
-        harness.Files.AddFile("/data/homebrew/PPSA99575/sce_sys/param.json", Older);
 
         var report = await harness.Runner(SetupHarness.Options("ps5lm")).RunAsync(CancellationToken.None);
 
         Assert.Equal(0, report.ExitCode);
-        Assert.Equal(Older, harness.Files.Text("/data/homebrew/PPSA99575/sce_sys/param.json"));
+        Assert.Equal(SetupHarness.ParamPs5lm013, harness.Files.Text("/data/homebrew/PPSA99575/sce_sys/param.json"));
+        Assert.Equal("ELF", harness.Files.Text("/data/homebrew/PPSA99575/eboot.bin"));
+        Assert.Equal("PS5LM FTP ELF", harness.Files.Text("/data/homebrew/PPSA99575/payloads/ps5lm-ftpsrv.elf"));
+    }
+
+    [Theory]
+    [InlineData(SetupHarness.ParamPs5lm012, true)]
+    [InlineData(SetupHarness.ParamPs5lm013, false)]
+    [InlineData("""{"titleId":"PPSA99575","contentVersion":"01.014.000"}""", false)]
+    [InlineData("unreadable param", true)]
+    public async Task Setup_leaves_an_installed_PS5LM_in_place(string installedParam, bool suggestsUpdate)
+    {
+        using var harness = Ready();
+        harness.MatchAppZipToUrl = true;
+        harness.VoidShell.SetUp([SetupHarness.Ps5lmTitleId]);
+        const string path = "/data/homebrew/PPSA99575/sce_sys/param.json";
+        harness.Files.AddFile(path, installedParam);
+
+        var report = await harness.Runner(SetupHarness.Options("ps5lm")).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, report.ExitCode);
+        Assert.Equal(installedParam, harness.Files.Text(path));
         Assert.Null(harness.Files.Text("/data/homebrew/PPSA99575/eboot.bin"));
-        Assert.Contains(report.Lines, l => l.Component == "PS5LM" && l.Status == SetupStatus.Warn && l.Message.Contains("update --apps", StringComparison.Ordinal));
+        Assert.Equal(suggestsUpdate, report.Lines.Any(l => l.Component == "PS5LM" && l.Status == SetupStatus.Warn && l.Message.Contains("update --apps to upgrade", StringComparison.Ordinal)));
     }
 
     [Fact]

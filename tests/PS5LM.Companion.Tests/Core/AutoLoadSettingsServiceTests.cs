@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 
 using Microsoft.Extensions.Time.Testing;
 
+using PS5LM.Companion.Core.Abstractions;
 using PS5LM.Companion.Core.Discovery;
 using PS5LM.Companion.Core.Domain;
 using PS5LM.Companion.Core.Models;
@@ -207,15 +208,46 @@ public sealed class AutoLoadSettingsServiceTests
     [Fact]
     public async Task The_write_goes_through_a_temporary_file_and_a_move()
     {
-        var fs = ConsoleFixtures.PS5LMInstalled().AddFile(Model, new byte[1]);
+        const string settings = "/data/PS5LM/settings.json";
+        const string appTemporary = settings + ".tmp";
+        var fs = ConsoleFixtures.PS5LMInstalled(contentVersion: "01.013.000")
+            .AddFile(Model, new byte[1])
+            .AddFile(appTemporary, "app's own staged settings");
 
-        var result = await Create(fs).SetAsync(true, Model, CancellationToken.None);
+        var service = Create(fs);
+        var result = await service.SetAsync(true, Model, CancellationToken.None);
 
         Assert.Equal(OperationOutcome.Completed, result.Outcome);
-        Assert.Equal(["/data/PS5LM/settings.json.tmp"], fs.Writes);
-        Assert.Equal([("/data/PS5LM/settings.json.tmp", "/data/PS5LM/settings.json")], fs.Moves);
-        Assert.False(fs.Files.ContainsKey("/data/PS5LM/settings.json.tmp"));
-        Assert.Contains("\"auto_load\": true", fs.Text("/data/PS5LM/settings.json"));
+        var temporary = Assert.Single(fs.Writes);
+        Assert.StartsWith(settings + ".companion-", temporary);
+        Assert.EndsWith(".tmp", temporary);
+        Assert.Equal((temporary, settings), Assert.Single(fs.Moves));
+        Assert.False(fs.Has(temporary));
+        Assert.Contains("\"auto_load\": true", fs.Text(settings));
+        Assert.Equal("app's own staged settings", fs.Text(appTemporary));
+
+        Assert.Equal(OperationOutcome.Completed, (await service.SetAsync(false, null, CancellationToken.None)).Outcome);
+        Assert.NotEqual(temporary, fs.Writes[1]);
+        Assert.False(fs.Has(fs.Writes[1]));
+        Assert.Equal("app's own staged settings", fs.Text(appTemporary));
+    }
+
+    [Fact]
+    public async Task A_failed_settings_upload_leaves_both_app_files_intact()
+    {
+        const string settings = "/data/PS5LM/settings.json";
+        const string appTemporary = settings + ".tmp";
+        var fs = ConsoleFixtures.PS5LMInstalled(contentVersion: "01.013.000")
+            .AddFile(Model, new byte[1])
+            .AddFile(appTemporary, "app's own staged settings");
+        fs.AfterWrite = _ => throw new ConsoleUnreachableException();
+
+        await Assert.ThrowsAsync<ConsoleUnreachableException>(() => Create(fs).SetAsync(true, Model, CancellationToken.None));
+
+        Assert.False(fs.Has(Assert.Single(fs.Writes)));
+        Assert.Empty(fs.Moves);
+        Assert.Equal("{}", fs.Text(settings));
+        Assert.Equal("app's own staged settings", fs.Text(appTemporary));
     }
 
     [Fact]
@@ -256,10 +288,12 @@ public sealed class AutoLoadSettingsServiceTests
         Assert.Equal("sandbox\n", fs.Text("/mnt/sandbox/PPSA99575_000/download0/PS5LM/settings.json"));
     }
 
-    [Fact]
-    public async Task V012_keys_survive_an_auto_load_write()
+    [Theory]
+    [InlineData("01.012.000", null)]
+    [InlineData("01.013.000", "fixture-key")]
+    public async Task Unrelated_app_settings_survive_an_auto_load_write(string contentVersion, string? apiKey)
     {
-        const string original = """
+        var original = JsonNode.Parse("""
             {
               "auto_load": false,
               "default_model": "",
@@ -267,9 +301,14 @@ public sealed class AutoLoadSettingsServiceTests
               "disk_cache": true,
               "disk_cache_mib": 512
             }
-            """;
-        var fs = ConsoleFixtures.PS5LMInstalled(contentVersion: "01.012.000")
-            .AddFile("/data/PS5LM/settings.json", original)
+            """)!.AsObject();
+        if (apiKey is not null)
+        {
+            original["api_key"] = apiKey;
+        }
+
+        var fs = ConsoleFixtures.PS5LMInstalled(contentVersion: contentVersion)
+            .AddFile("/data/PS5LM/settings.json", original.ToJsonString())
             .AddFile(Model, new byte[1]);
 
         var written = await Create(fs).SetAsync(true, Model, CancellationToken.None);
@@ -281,6 +320,8 @@ public sealed class AutoLoadSettingsServiceTests
         Assert.Equal("q8_0/q4_0", json["kv_type"]!.GetValue<string>());
         Assert.True(json["disk_cache"]!.GetValue<bool>());
         Assert.Equal(512, json["disk_cache_mib"]!.GetValue<int>());
+        Assert.Equal(apiKey is not null, json.ContainsKey("api_key"));
+        Assert.Equal(apiKey, json["api_key"]?.GetValue<string>());
     }
 
     [Fact]
@@ -326,7 +367,7 @@ public sealed class AutoLoadSettingsServiceTests
         var json = JsonNode.Parse(fs.Text($"{ftpRoot}/{VariantProfile.SettingsFile}")!)!;
         Assert.True(json["auto_load"]!.GetValue<bool>());
         Assert.Equal(appPath, json["default_model"]!.GetValue<string>());
-        Assert.False(fs.Files.ContainsKey($"{ftpRoot}/{VariantProfile.SettingsFile}.tmp"));
+        Assert.False(fs.Has(Assert.Single(fs.Writes)));
     }
 
     private AutoLoadSettingsService Create(FakeFileSystem fs)

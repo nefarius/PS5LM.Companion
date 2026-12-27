@@ -25,8 +25,11 @@ public sealed class VariantContractTests
             "ps5lm-091" => ConsoleFixtures.PS5LMInstalled(contentVersion: "01.009.001"),
             "ps5lm-011" => ConsoleFixtures.PS5LMInstalled(contentVersion: "01.011.000"),
             "ps5lm-012" => ConsoleFixtures.PS5LMInstalled(contentVersion: "01.012.000"),
+            "ps5lm-013" => ConsoleFixtures.PS5LMInstalled(contentVersion: "01.013.000"),
+            "ps5lm-unreadable" => ConsoleFixtures.PS5LMInstalled().AddFile("/data/homebrew/PPSA99575/sce_sys/param.json", "not json"),
             "ps5lm-app" => ConsoleFixtures.PS5LMInstalled(contentVersion: "01.011.000", appStorage: true),
             "ps5lm-012-app" => ConsoleFixtures.PS5LMInstalled(contentVersion: "01.012.000", appStorage: true),
+            "ps5lm-013-app" => ConsoleFixtures.PS5LMInstalled(contentVersion: "01.013.000", appStorage: true),
             "plus" => ConsoleFixtures.PS5LMPlusInstalled(),
             _ => ConsoleFixtures.PS5LMPlusInstalled(sandboxed: true),
         };
@@ -39,6 +42,8 @@ public sealed class VariantContractTests
         new("PS5LM 0.9.1", PS5Variant.PS5LM, "/data/PS5LM", "/data/PS5LM/models/a.gguf", "ps5lm-091"),
         new("PS5LM 0.11.0", PS5Variant.PS5LM, "/data/PS5LM", "/data/PS5LM/models/a.gguf", "ps5lm-011"),
         new("PS5LM 0.12.0", PS5Variant.PS5LM, "/data/PS5LM", "/data/PS5LM/models/a.gguf", "ps5lm-012"),
+        new("PS5LM 0.13.0", PS5Variant.PS5LM, "/data/PS5LM", "/data/PS5LM/models/a.gguf", "ps5lm-013"),
+        new("PS5LM (unreadable version)", PS5Variant.PS5LM, "/data/PS5LM", "/data/PS5LM/models/a.gguf", "ps5lm-unreadable"),
         new(
             "PS5LM 0.11.0 (app storage)",
             PS5Variant.PS5LM,
@@ -51,6 +56,12 @@ public sealed class VariantContractTests
             "/mnt/sandbox/PPSA99575_000/download0/PS5LM",
             "/download0/PS5LM/models/a.gguf",
             "ps5lm-012-app"),
+        new(
+            "PS5LM 0.13.0 (app storage)",
+            PS5Variant.PS5LM,
+            "/mnt/sandbox/PPSA99575_000/download0/PS5LM",
+            "/download0/PS5LM/models/a.gguf",
+            "ps5lm-013-app"),
         new("PS5LM Plus (data folder)", PS5Variant.PS5LMPlus, "/data/PS5LM", "/data/PS5LM/models/a.gguf", "plus"),
         new(
             "PS5LM Plus (sandbox)",

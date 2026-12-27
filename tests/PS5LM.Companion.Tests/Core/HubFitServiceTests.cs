@@ -83,7 +83,68 @@ public sealed class HubFitServiceTests
         var heavyFirst = heavyFits.Single(fit => fit.Name == "model-00001-of-00003.gguf");
         Assert.Equal(HubFitKind.TooBig, heavyFirst.Kind);
         Assert.Equal("too big: the weights alone need more than is free", heavyFirst.Detail);
+
+        var streaming = await Collect(service.CheckAsync("acme/m", heavy, ModelBudget.Assumed(11.38, allowMoeStream: true)));
+        Assert.Equal(HubFitKind.Unknown, streaming.Single(fit => fit.Name == heavy[0].Name).Kind);
+        Assert.Equal(HubFitKind.NotApplicable, streaming.Single(fit => fit.Name == heavy[1].Name).Kind);
         Assert.Equal(0, hub.Headers);
+    }
+
+    [Theory]
+    [InlineData("llama", 64u, HubFitKind.Fits)]
+    [InlineData("qwen4exp", 64u, HubFitKind.Fits)]
+    [InlineData("llama", 0u, HubFitKind.TooBig)]
+    public async Task Only_a_streaming_console_checks_oversized_headers(string architecture, uint experts, HubFitKind expected)
+    {
+        var hub = new HeaderHub { Header = ChatHeader(architecture, experts) };
+        var service = new HubFitService(hub);
+        HubFile[] files = [new("big.gguf", 20L << 30, "abc")];
+        var fs = new FakeFileSystem();
+        var root = new StorageRoot("Internal storage", "/data/PS5LM", "/data/PS5LM", Writable: true);
+        Assert.True(AppVersion.TryParseContentVersion("01.012.000", out var v012));
+        var installations = new[]
+        {
+            new Installation(VariantProfile.PS5LM, root, null) { AppVersion = v012 },
+            new Installation(VariantProfile.PS5LMPlus, root, null) { AppVersion = AppVersion.MoeStream },
+            new Installation(VariantProfile.PS5LM, root, null),
+        };
+
+        foreach (var installation in installations)
+        {
+            var budget = await service.ReadBudgetAsync(fs, installation, CancellationToken.None);
+            Assert.False(budget.AllowMoeStream);
+            var fit = (await Collect(service.CheckAsync("acme/m", files, budget))).Single();
+            Assert.Equal(HubFitKind.TooBig, fit.Kind);
+        }
+
+        Assert.Equal(0, hub.Headers);
+        fs.Unreachable = true;
+        var current = await service.ReadBudgetAsync(
+            fs, new Installation(VariantProfile.PS5LM, root, null) { AppVersion = AppVersion.MoeStream }, CancellationToken.None);
+        Assert.True(current.AllowMoeStream);
+        Assert.False(current.FromAppLog);
+        var result = (await Collect(service.CheckAsync("acme/m", files, current))).Single();
+        Assert.Equal(expected, result.Kind);
+        Assert.Equal(1, hub.Headers);
+        if (expected == HubFitKind.Fits)
+        {
+            Assert.Contains("MoE stream", result.Label, StringComparison.Ordinal);
+            Assert.Contains("MiB MoE stream", result.Detail, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task A_complete_split_can_stream_based_on_the_sum_of_its_parts()
+    {
+        var hub = new HeaderHub { Header = ChatHeader("qwen4exp", 64) };
+        var service = new HubFitService(hub);
+        HubFile[] files = [new("model-00001-of-00002.gguf", 8L << 30, "a"), new("model-00002-of-00002.gguf", 8L << 30, "b")];
+
+        var fits = await Collect(service.CheckAsync("acme/m", files, ModelBudget.Assumed(11.38, allowMoeStream: true)));
+
+        Assert.Contains("MoE stream", fits.Single(fit => fit.Name == files[0].Name).Label, StringComparison.Ordinal);
+        Assert.Equal(HubFitKind.NotApplicable, fits.Single(fit => fit.Name == files[1].Name).Kind);
+        Assert.Equal(1, hub.Headers);
     }
 
     [Fact]
@@ -270,6 +331,33 @@ public sealed class HubFitServiceTests
         Assert.Equal("Fits - 64k, q8_0/q4_0", current.Label);
         Assert.Equal(current.Label, again.Label);
     }
+
+    [Fact]
+    public async Task Streaming_permission_is_part_of_the_fit_cache_key_even_when_both_plans_read_the_header()
+    {
+        var hub = new HeaderHub { Header = ChatHeader("llama", 0) };
+        var service = new HubFitService(hub);
+        var budget = ModelBudget.Assumed(11.38);
+        HubFile[] files = [new("small.gguf", 1L << 30, "abc")];
+
+        var older = (await Collect(service.CheckAsync("acme/m", files, budget))).Single();
+        var current = (await Collect(service.CheckAsync("acme/m", files, budget with { AllowMoeStream = true }))).Single();
+        var again = (await Collect(service.CheckAsync("acme/m", files, budget with { AllowMoeStream = true }))).Single();
+
+        Assert.Equal(HubFitKind.Fits, older.Kind);
+        Assert.Equal(older, current);
+        Assert.Equal(current, again);
+        Assert.Equal(2, hub.Headers);
+    }
+
+    private static byte[] ChatHeader(string architecture, uint experts) => new GgufBuilder()
+        .Kv("general.architecture", architecture)
+        .Kv($"{architecture}.block_count", 4u)
+        .Kv($"{architecture}.attention.head_count", 4u)
+        .Kv($"{architecture}.embedding_length", 128u)
+        .Kv($"{architecture}.context_length", 8192u)
+        .Kv($"{architecture}.expert_count", experts)
+        .Bytes();
 
     private static async Task<List<HubFileFit>> Collect(IAsyncEnumerable<HubFileFit> fits)
     {

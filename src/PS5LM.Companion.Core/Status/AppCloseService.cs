@@ -71,12 +71,16 @@ public sealed class AppCloseService(
                 return new OperationResult(OperationOutcome.Conflict, "A previous command has not been picked up yet.");
             }
 
-            await fileSystem.WriteTextAsync(path, "quit\n", cancellationToken);
-
+            var publishing = false;
             var taken = false;
             var withdrawn = false;
             try
             {
+                if (!await ConsoleCommandGate.WriteAtomicAsync(fileSystem, path, "quit\n", cancellationToken, () => publishing = true))
+                {
+                    return new OperationResult(OperationOutcome.Conflict, "A previous command has not been picked up yet.");
+                }
+
                 var deadline = _time.GetUtcNow() + pickupWait;
                 while (true)
                 {
@@ -93,13 +97,13 @@ public sealed class AppCloseService(
                     }
                 }
             }
-            catch (ConsoleUnreachableException) when (!cancellationToken.IsCancellationRequested)
+            catch (ConsoleUnreachableException) when (publishing && !cancellationToken.IsCancellationRequested)
             {
-                // Report the cleanup outcome even if the original address vanished while waiting for pickup.
+                // A failed rename may still have published quit. Report the cleanup outcome on the original peer.
             }
             finally
             {
-                if (!taken)
+                if (publishing && !taken)
                 {
                     // Also on cancellation or an FTP failure: a stale quit file would end the next launch.
                     withdrawn = await WithdrawAsync(path);

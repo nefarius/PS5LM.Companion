@@ -28,8 +28,14 @@ public sealed record SelfTestResults(SelfTestRun? Check, SelfTestRun? Benchmark)
 
 internal static class SelfTestRoutes
 {
-    public static async Task RunAsync(InferenceSelfTest tests, string? alias, SelfTestKind kind, Func<IResult, Task> send, Func<SelfTestRun, Task> ok, CancellationToken ct)
+    public static async Task RunAsync(HttpRequest request, InferenceSelfTest tests, string? alias, SelfTestKind kind, Func<IResult, Task> send, Func<SelfTestRun, Task> ok, CancellationToken ct)
     {
+        if (!InferenceGateway.AllowsInferenceRequest(request))
+        {
+            await send(ApiResults.Error("The request origin or host is not allowed.", StatusCodes.Status403Forbidden));
+            return;
+        }
+
         var (start, run) = await tests.RunAsync(alias ?? string.Empty, kind, ct);
         switch (start)
         {
@@ -57,7 +63,7 @@ public sealed class RunInferenceTestEndpoint(InferenceSelfTest tests) : Endpoint
     }
 
     public override Task HandleAsync(CancellationToken ct) =>
-        SelfTestRoutes.RunAsync(tests, Route<string>("alias"), SelfTestKind.Check, r => Send.ResultAsync(r), run => Send.OkAsync(run, ct), ct);
+        SelfTestRoutes.RunAsync(HttpContext.Request, tests, Route<string>("alias"), SelfTestKind.Check, r => Send.ResultAsync(r), run => Send.OkAsync(run, ct), ct);
 }
 
 /// <summary>Streams a fixed prompt through every ready console of the pool and measures first-token time and tokens per second.</summary>
@@ -71,7 +77,7 @@ public sealed class RunInferenceBenchmarkEndpoint(InferenceSelfTest tests) : End
     }
 
     public override Task HandleAsync(CancellationToken ct) =>
-        SelfTestRoutes.RunAsync(tests, Route<string>("alias"), SelfTestKind.Benchmark, r => Send.ResultAsync(r), run => Send.OkAsync(run, ct), ct);
+        SelfTestRoutes.RunAsync(HttpContext.Request, tests, Route<string>("alias"), SelfTestKind.Benchmark, r => Send.ResultAsync(r), run => Send.OkAsync(run, ct), ct);
 }
 
 /// <summary>The latest test and benchmark of a pool since the companion started.</summary>

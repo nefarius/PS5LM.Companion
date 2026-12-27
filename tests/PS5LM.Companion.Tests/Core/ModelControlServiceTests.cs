@@ -27,12 +27,20 @@ public sealed class ModelControlServiceTests
     [Fact]
     public async Task Load_writes_the_apps_path_to_the_load_command_file_and_marks_a_pending_load()
     {
+        const string load = "/data/PS5LM/load";
         var fs = ConsoleFixtures.PS5LMInstalled().AddFile("/data/PS5LM/models/a.gguf", new byte[1]);
+        fs.AfterWrite = _ => Assert.False(fs.Has(load));
+        fs.BeforeFileMove = (_, _) => Assert.True(fs.HasDirectPeer);
 
         var result = await Create(fs).LoadAsync("/data/PS5LM/models/a.gguf", CancellationToken.None);
 
         Assert.Equal(OperationOutcome.Accepted, result.Outcome);
-        Assert.Equal("/data/PS5LM/models/a.gguf\n", fs.Text("/data/PS5LM/load"));
+        Assert.Equal("/data/PS5LM/models/a.gguf\n", fs.Text(load));
+        var temporary = Assert.Single(fs.Writes);
+        Assert.StartsWith(load + ".companion-", temporary);
+        Assert.EndsWith(".tmp", temporary);
+        Assert.Equal((temporary, load), Assert.Single(fs.Moves));
+        Assert.False(fs.Has(temporary));
         Assert.Equal(1, fs.AddressHolds);
         Assert.Equal(1, fs.WritesDuringHold);
         Assert.True(_tracker.IsLoading(TimeSpan.FromMinutes(1)));
@@ -40,6 +48,45 @@ public sealed class ModelControlServiceTests
         Assert.Equal("/data/PS5LM/models/a.gguf", _store.Current.LoadingModel);
         Assert.True(_store.Current.CommandPending);
         Assert.Equal(CompanionLifecycle.Loading, _store.Current.Lifecycle);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Unload_removes_its_staged_file_when_the_write_or_move_fails(bool failWrite)
+    {
+        var fs = ConsoleFixtures.PS5LMInstalled();
+        if (failWrite)
+        {
+            fs.AfterWrite = _ => throw new ConsoleUnreachableException();
+        }
+        else
+        {
+            fs.BeforeFileMove = (_, _) => throw new ConsoleUnreachableException();
+        }
+
+        await Assert.ThrowsAsync<ConsoleUnreachableException>(() => Create(fs).UnloadAsync(CancellationToken.None));
+
+        var temporary = Assert.Single(fs.Writes);
+        Assert.Contains(("Delete", temporary), fs.Operations);
+        Assert.False(fs.Has(temporary));
+        Assert.False(fs.Has("/data/PS5LM/unload"));
+        Assert.False(_store.Current.CommandPending);
+    }
+
+    [Fact]
+    public async Task Unload_does_not_replace_a_command_that_appears_while_staging()
+    {
+        const string unload = "/data/PS5LM/unload";
+        var fs = ConsoleFixtures.PS5LMInstalled();
+        fs.AfterWrite = _ => fs.AddFile(unload, "another client's command\n");
+
+        var result = await Create(fs).UnloadAsync(CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Conflict, result.Outcome);
+        Assert.Equal("another client's command\n", fs.Text(unload));
+        Assert.Empty(fs.Moves);
+        Assert.False(fs.Has(Assert.Single(fs.Writes)));
     }
 
     [Fact]
@@ -220,13 +267,17 @@ public sealed class ModelControlServiceTests
     [Fact]
     public async Task Unload_writes_a_dash_because_an_empty_file_would_be_ignored_and_clears_the_pending_load()
     {
+        const string unload = "/data/PS5LM/unload";
         var fs = ConsoleFixtures.PS5LMInstalled();
         _tracker.MarkRequested("x");
 
         var result = await Create(fs).UnloadAsync(CancellationToken.None);
 
         Assert.Equal(OperationOutcome.Accepted, result.Outcome);
-        Assert.Equal("-\n", fs.Text("/data/PS5LM/unload"));
+        Assert.Equal("-\n", fs.Text(unload));
+        var temporary = Assert.Single(fs.Writes);
+        Assert.Equal((temporary, unload), Assert.Single(fs.Moves));
+        Assert.False(fs.Has(temporary));
         Assert.False(_tracker.IsLoading(TimeSpan.FromMinutes(1)));
         Assert.Null(_store.Current.LoadingModel);
         Assert.True(_store.Current.CommandPending);

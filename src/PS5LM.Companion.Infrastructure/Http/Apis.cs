@@ -8,10 +8,10 @@ namespace PS5LM.Companion.Infrastructure.Http;
 public interface ILlamaServerApi
 {
     [Get("/metrics")]
-    Task<IApiResponse<string>> GetMetricsAsync(CancellationToken cancellationToken);
+    Task<IApiResponse<string>> GetMetricsAsync(CancellationToken cancellationToken, [Header("Authorization")] string? authorization = null);
 
     [Get("/v1/models")]
-    Task<IApiResponse<ModelListResponse>> GetModelsAsync(CancellationToken cancellationToken);
+    Task<IApiResponse<ModelListResponse>> GetModelsAsync(CancellationToken cancellationToken, [Header("Authorization")] string? authorization = null);
 }
 
 /// <summary>ps5-exporter's Prometheus endpoint (port 9100).</summary>

@@ -44,7 +44,9 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
 
     private ConsoleConnectors Create(PS5Options options, bool freshHttp)
     {
-        var llama = RestService.For<ILlamaServerApi>(Client(LlamaClient, new UriBuilder(Uri.UriSchemeHttp, options.Host, options.LlamaPort).Uri, freshHttp));
+        var llamaOrigin = new UriBuilder(Uri.UriSchemeHttp, options.Host, options.LlamaPort).Uri;
+        var llama = RestService.For<ILlamaServerApi>(Client(LlamaClient, llamaOrigin, freshHttp));
+        var keys = new ConsoleLlamaApiKey(new LlamaCredentialFiles(options).ReadAsync, time);
         var exporter = RestService.For<IPS5ExporterApi>(Client(ExporterClient, new UriBuilder(Uri.UriSchemeHttp, options.Host, options.ExporterPort).Uri, freshHttp));
         var manager = new Http.PayloadManagerClient(RestService.For<IPayloadManagerApi>(Client(PayloadManagerClient, options.PayloadManagerBaseAddress(), freshHttp)));
 
@@ -62,7 +64,7 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
         var artifacts = manifest is null ? null : Artifacts();
         return new ConsoleConnectors(
             files,
-            new LlamaServerProbe(llama, time),
+            new LlamaServerProbe(llama, time, dns, llamaOrigin, keys),
             new ExporterSensorProbe(exporter),
             manager,
             manager,
@@ -71,7 +73,8 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
             Recovery(options, voidShell, manifest, artifacts, freshHttp),
             UpdateCheck(options, files, voidShell, manifest, artifacts, freshHttp),
             manifest,
-            freshHttp ? null : new HostPeerPin(dns, options.Host));
+            freshHttp ? null : new HostPeerPin(dns, options.Host),
+            keys);
     }
 
     private SetupManifest? TryManifest()

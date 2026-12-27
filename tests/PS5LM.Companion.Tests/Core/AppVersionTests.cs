@@ -9,6 +9,8 @@ public sealed class AppVersionTests
     [InlineData("01.010.000", 0, 10, 0)]
     [InlineData("01.011.000", 0, 11, 0)]
     [InlineData("01.012.000", 0, 12, 0)]
+    [InlineData("01.013.000", 0, 13, 0)]
+    [InlineData("01.014.000", 0, 14, 0)]
     [InlineData("02.000.000", 1, 0, 0)]
     public void Content_version_decodes_to_major_minor_patch(string raw, int major, int minor, int patch)
     {
@@ -74,5 +76,16 @@ public sealed class AppVersionTests
         Assert.Equal(AppVersion.AsymmetricKv, content);
         Assert.Equal(AppVersion.AsymmetricKv, tag);
         Assert.True(AppVersion.OwnStorage.CompareTo(AppVersion.AsymmetricKv) < 0);
+    }
+
+    [Fact]
+    public void Moe_stream_starts_at_0_13_0()
+    {
+        Assert.True(AppVersion.TryParseContentVersion("01.013.000", out var content));
+        Assert.True(AppVersion.TryParseTag("v0.13.0", out var tag));
+
+        Assert.Equal(AppVersion.MoeStream, content);
+        Assert.Equal(AppVersion.MoeStream, tag);
+        Assert.True(AppVersion.AsymmetricKv.CompareTo(AppVersion.MoeStream) < 0);
     }
 }

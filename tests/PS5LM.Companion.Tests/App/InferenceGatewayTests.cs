@@ -4,9 +4,15 @@ using System.Text;
 using System.Text.Json;
 
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 using PS5LM.Companion.Core.Abstractions;
+using PS5LM.Companion.Core.Consoles;
+using PS5LM.Companion.Core.Discovery;
 using PS5LM.Companion.Core.Domain;
+using PS5LM.Companion.Infrastructure.Http;
 using PS5LM.Companion.Tests.Support;
 
 namespace PS5LM.Companion.Tests.App;
@@ -546,6 +552,151 @@ public sealed class InferenceGatewayTests
         var received = Assert.Single(cluster.Upstreams["a"].Requests);
         Assert.DoesNotContain(received.Headers.Keys, key => key.Equals("Proxy-Authorization", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(received.Headers.Keys, key => key.Equals("X-PS5LM-Session", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Theory]
+    [InlineData("http://attacker.example", null)]
+    [InlineData("null", null)]
+    [InlineData("http://localhost:81", "same-site")]
+    [InlineData(null, "cross-site")]
+    [InlineData("http://localhost", "cross-site")]
+    public async Task Cross_origin_or_cross_site_browser_requests_are_rejected_even_without_a_companion_token(string? origin, string? site)
+    {
+        await using var cluster = await Cluster.StartAsync(["a"]);
+        using var client = cluster.Factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/v1/chat/completions") { Content = Json("""{"model":"chat"}""") };
+        if (origin is not null)
+        {
+            request.Headers.TryAddWithoutValidation("Origin", origin);
+        }
+
+        if (site is not null)
+        {
+            request.Headers.Add("Sec-Fetch-Site", site);
+        }
+
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Empty(cluster.Upstreams["a"].Requests);
+        Assert.False(response.Headers.Contains("Access-Control-Allow-Origin"));
+    }
+
+    [Theory]
+    [InlineData("/v1/chat/completions")]
+    [InlineData("/api/inference/pools/chat/test")]
+    public async Task Anonymous_inference_requires_an_expected_host_even_when_origin_matches(string path)
+    {
+        await using var cluster = await Cluster.StartAsync(["a"]);
+        using var client = cluster.Factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = Json("""{"model":"chat"}""") };
+        request.Headers.Host = "public.example";
+        request.Headers.Add("Origin", "http://public.example");
+        request.Headers.Add("Sec-Fetch-Site", "same-origin");
+
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Empty(cluster.Upstreams["a"].Requests);
+    }
+
+    [Theory]
+    [InlineData("test")]
+    [InlineData("benchmark")]
+    public async Task Cross_site_browsers_cannot_trigger_authenticating_self_tests(string action)
+    {
+        await using var cluster = await Cluster.StartAsync(["a"]);
+        using var client = cluster.Factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/inference/pools/chat/{action}");
+        request.Headers.Add("Sec-Fetch-Site", "cross-site");
+
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Empty(cluster.Upstreams["a"].Requests);
+    }
+
+    [Fact]
+    public async Task Gateway_sends_only_the_console_key_and_does_not_retry_but_self_test_can_refresh_it()
+    {
+        await using var server = await FakeUpstream.StartAsync("console");
+        var stored = "old-console-key";
+        var reads = 0;
+        var keys = new ConsoleLlamaApiKey((_, _) =>
+        {
+            reads++;
+            return Task.FromResult<string?>(stored);
+        }, TimeProvider.System);
+        await keys.RefreshAfterUnauthorizedAsync(IPAddress.Loopback, null, CancellationToken.None);
+        stored = "new-console-key";
+        server.Handler = async (context, _) =>
+        {
+            if (context.Request.Headers.Authorization != "Bearer new-console-key")
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsync("Unauthorized");
+                return;
+            }
+
+            await context.Response.WriteAsJsonAsync(new { choices = new[] { new { message = new { content = "new-console-key accepted" } } } });
+        };
+        await using var factory = new CompanionFactory
+        {
+            ConsoleIds = ["a"],
+            AccessToken = "companion-key",
+            LlamaPorts = new Dictionary<string, int> { ["a"] = server.Port },
+            Settings = new Dictionary<string, string>
+            {
+                ["Inference:Pools:chat:Model"] = "qwen.gguf",
+                ["Inference:Pools:chat:Consoles:0"] = "a",
+            },
+        };
+        factory.Connectors["a"].Llama.Result = new LlamaProbeResult(LlamaServerState.Serving, FakeLlamaProbe.Metrics(10, 1), LoadedPath)
+        {
+            PeerAddress = "127.0.0.1",
+        };
+        await using var keyed = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IConsoleConnectorFactory>();
+            services.AddSingleton<IConsoleConnectorFactory>(new KeyedConnectors(factory.Connectors, keys));
+        }));
+        using var client = keyed.CreateClient();
+        foreach (var console in keyed.Services.GetRequiredService<IConsoleRegistry>().All)
+        {
+            console.Store.Publish(await console.Status.RefreshAsync(CancellationToken.None));
+        }
+
+        client.DefaultRequestHeaders.Authorization = new("Bearer", "companion-key");
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/v1/chat/completions") { Content = Json("""{"model":"chat"}""") };
+        request.Headers.Add("Origin", client.BaseAddress!.GetLeftPart(UriPartial.Authority));
+        request.Headers.Add("Sec-Fetch-Site", "same-origin");
+        request.Headers.Add("Sec-Fetch-Mode", "cors");
+        request.Headers.Add("Sec-Fetch-Dest", "empty");
+        request.Headers.Add("Sec-Fetch-User", "?1");
+        request.Headers.Add("x-api-key", "client-key");
+        request.Headers.Add("Cookie", "session=client-cookie");
+        using var rejected = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, rejected.StatusCode);
+        Assert.Equal(1, reads);
+        var forwarded = Assert.Single(server.Requests);
+        Assert.Equal("Bearer old-console-key", forwarded.Headers["Authorization"]);
+        Assert.DoesNotContain(forwarded.Headers.Keys, header => header.StartsWith("Sec-Fetch-", StringComparison.OrdinalIgnoreCase));
+        Assert.False(forwarded.Headers.ContainsKey("Origin"));
+        Assert.False(forwarded.Headers.ContainsKey("x-api-key"));
+        Assert.False(forwarded.Headers.ContainsKey("Cookie"));
+
+        using var test = await client.PostAsync("/api/inference/pools/chat/test", null);
+        var result = await test.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(HttpStatusCode.OK, test.StatusCode);
+        Assert.True(result.GetProperty("passed").GetBoolean());
+        Assert.Equal("[removed] accepted", result.GetProperty("consoles")[0].GetProperty("reply").GetString());
+        Assert.Equal(2, reads);
+        Assert.Equal(3, server.Requests.Count);
+        Assert.Equal("Bearer new-console-key", server.Requests.Last().Headers["Authorization"]);
+    }
+
+    private sealed class KeyedConnectors(IConsoleConnectorFactory inner, ILlamaApiKeySource keys) : IConsoleConnectorFactory
+    {
+        public ConsoleConnectors Create(string consoleId, PS5Options options) =>
+            inner.Create(consoleId, options) with { LlamaApiKey = keys };
     }
 
     [Fact]

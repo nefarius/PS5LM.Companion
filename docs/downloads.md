@@ -12,14 +12,17 @@ Search results that include a parameter count get a rough chip, from the weights
 | low-bit only | Only a 2.7-bit quant (about Q2_K) fits; a 4.5-bit quant does not |
 | too big | Even a 2.7-bit quant plus the reserve is larger than the free memory |
 
-A repository with no parameter count has no chip. The chip is not a verdict for a particular file. A switch, off by default, hides repositories whose chip says too big and files whose verdict is Too big, while likely fits, low-bit only, and repositories with no parameter count stay.
+A repository with no parameter count has no chip. The repository hint (`RepoFit`) is a weights-only estimate, not a
+verdict for a particular file; it does not account for MoE streaming. A switch, off by default, hides repositories
+whose chip says too big and files whose verdict is Too big. Leave it off when looking for streamed models: even a
+repository marked too big can contain a file that fits.
 
 Opening a repository checks each top-level model file:
 
-- Weights plus 1 GiB over the budget are **Too big** without reading the file. The text is the one the app uses: the weights alone need more than is free.
-- Anything smaller gets a range request for the first 16 MiB. The companion reads the GGUF metadata and runs the planner. A fit shows the context and the cache type, for example `Fits - 64k, q4_0`. The tooltip is the planner's line (`64k context, q4_0 cache: 11.2 of 11.4 GiB`).
+- Without MoE streaming support, weights plus 1 GiB over the budget are **Too big** without reading the file.
+- Other candidates get a range request for the first 16 MiB. The companion reads the GGUF metadata and runs the planner. A fit shows the context and the cache type, for example `Fits - 64k, q4_0`. The tooltip is the planner's line (`64k context, q4_0 cache: 11.2 of 11.4 GiB`).
 - A header that cannot be read, or a packing llama.cpp refuses (PrismML PQ2_0 and PTQ1_0), is **Unknown**.
-- A split model (`name-00001-of-00003.gguf`) is judged from the sum of its parts, on the first part, when every part is listed. A missing part is **Unknown** unless the parts that are listed are already too big. The other parts have no verdict.
+- A split model (`name-00001-of-00003.gguf`) is judged from the sum of its parts, on the first part, when every part is listed. A missing part is **Unknown**, except when streaming is unavailable and the listed parts already exceed the size limit. The other parts have no verdict.
 
 Two files are checked at a time. A result is remembered by the file name together with its SHA-256, or by the repository and name when the hub has no hash, and by the budget it was planned against. The name stays in the key because a preset can cap the context from the file name.
 
@@ -35,9 +38,26 @@ The last line that is not the CPU device is the free memory. `settings.json` sup
 
 Automatic planning may choose `q8_0/q4_0` only on PS5LM 0.12.0 or newer. That type stores keys as `q8_0` and values as `q4_0`. PS5LM 0.11.0 and older, PS5LM Plus, and a console whose `param.json` cannot be read, stay on `f16`, `q8_0` and `q4_0` unless `settings.json` forces `q8_0/q4_0`.
 
-While the page stays open it rereads the log and the settings every 30 seconds, and replans the open repository when the free memory or those limits change.
+While the page stays open it rereads the budget every 30 seconds, and replans the open repository when the memory,
+settings or supported planner modes change. Cached verdicts also distinguish these modes.
 
 PS5LM Plus's planner omits the extra compute-buffer terms, about half a GiB at most for a vision or decision model. The companion uses the PS5LM formula for both apps, which is slightly conservative for Plus.
+
+## Streamed MoE estimates
+
+Only a console identified as running PS5LM 0.13.0 or newer gets `--moe-stream` estimates. PS5LM 0.12.0 and older,
+PS5LM Plus, and consoles with a missing or unreadable version keep the previous planner. On a supported console,
+Downloads checks complete GGUFs even when their weights exceed the budget. It tries a normal fit first; if that
+fails, it can estimate a streamed fit for an oversized mixture-of-experts model with at least eight experts
+(including `qwen4exp`, which streams expert and embedding rows). This does not make oversized dense models fit.
+The planner recognizes `qwen4` in file names; the streaming decision uses the architecture and expert count
+from the GGUF metadata.
+
+A streamed fit includes the estimated cache size in the tooltip (`… MiB MoE stream`). The estimate keeps some
+weights resident and budgets for a cache, context and transient allocations. The model still needs its full size
+on disk, and speed depends on reading experts from the drive. The [upstream release notes](https://github.com/cobanov/PS5LM/releases/tag/v0.13.0)
+warn that a failed expert read can stop the app. Companion doesn't load the model or force streaming based on this
+estimate; PS5LM chooses its launch arguments on the console.
 
 ## Copying a model to other consoles
 

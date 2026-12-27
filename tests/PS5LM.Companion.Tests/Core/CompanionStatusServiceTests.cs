@@ -108,6 +108,8 @@ public sealed class CompanionStatusServiceTests
     }
 
     [Theory]
+    [InlineData("01.014.000", "0.14.0")]
+    [InlineData("01.013.000", "0.13.0")]
     [InlineData("01.012.000", "0.12.0")]
     [InlineData("01.011.000", "0.11.0")]
     [InlineData("01.009.001", "0.9.1")]
