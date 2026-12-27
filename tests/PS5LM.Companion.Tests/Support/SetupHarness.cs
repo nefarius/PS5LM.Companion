@@ -16,6 +16,7 @@ internal sealed class SetupHarness : IDisposable
     public const string ParamV1 = "{\"titleId\":\"PPSA99581\",\"v\":1}";
     public const string Ps5lmTitleId = "PPSA99575";
     public const string ParamPs5lm012 = "{\"titleId\":\"PPSA99575\",\"contentVersion\":\"01.012.000\"}";
+    public const string ParamPs5lm013 = "{\"titleId\":\"PPSA99575\",\"contentVersion\":\"01.013.000\"}";
 
     private static readonly Dictionary<string, (int Port, string? Process)> Effects = new()
     {
@@ -593,7 +594,7 @@ internal sealed class SetupHarness : IDisposable
             {
                 var plus = !owner.MatchAppZipToUrl
                     || url.Contains("PS5LM-Plus", StringComparison.OrdinalIgnoreCase);
-                File.WriteAllBytes(path, plus ? AppZip(ParamV1) : AppZip(ParamPs5lm012, Ps5lmTitleId));
+                File.WriteAllBytes(path, plus ? AppZip(ParamV1) : AppZip(ParamPs5lm013, Ps5lmTitleId));
             }
             else if (name == "index.html")
             {
@@ -616,6 +617,10 @@ internal sealed class SetupHarness : IDisposable
                 Add(zip, titleId + "/eboot.bin", "ELF");
                 Add(zip, titleId + "/sce_module/libc.prx", "PRX");
                 Add(zip, titleId + "/assets/logo.png", "PNG");
+                if (titleId == Ps5lmTitleId)
+                {
+                    Add(zip, titleId + "/payloads/ps5lm-ftpsrv.elf", "PS5LM FTP ELF");
+                }
             }
 
             return stream.ToArray();

@@ -91,9 +91,9 @@
       "id": "ps5lm",
       "name": "PS5LM",
       "titleId": "PPSA99575",
-      "version": "v0.12.0",
-      "url": "https://github.com/cobanov/PS5LM/releases/download/v0.12.0/ps5lm-app-v0.12.0.zip",
-      "sha256": "c6e512fed9ae8a00dc89bef0e922d456f0f2b48a376720676890d155a12dd64b"
+      "version": "v0.13.0",
+      "url": "https://github.com/cobanov/PS5LM/releases/download/v0.13.0/ps5lm-app-v0.13.0.zip",
+      "sha256": "5006b7185124a267aa961a2dcb8547595d6235401669687a6be29699394f3760"
     },
     {
       "id": "ps5lmplus",

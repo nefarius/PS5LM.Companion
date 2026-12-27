@@ -27,28 +27,50 @@ public sealed class AppCloseServiceTests
         return (new AppCloseService(fs, status, store, tracker, TimeSpan.FromMilliseconds(400), TimeSpan.FromMilliseconds(10)), fs, store);
     }
 
-    private static Task AppPicksUpQuit(FakeFileSystem fs) => Task.Run(async () =>
-    {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        while (!fs.Files.ContainsKey(QuitFile))
-        {
-            await Task.Delay(5, timeout.Token);
-        }
-
-        await fs.DeleteAsync(QuitFile, CancellationToken.None);
-    });
-
     [Fact]
     public async Task A_quit_request_the_app_takes_is_accepted()
     {
         var (service, fs, _) = Harness();
-        var app = AppPicksUpQuit(fs);
+        fs.AfterFileMove = path =>
+        {
+            Assert.True(fs.HasDirectPeer);
+            Assert.Equal(QuitFile, path);
+            Assert.Equal("quit\n", fs.Text(path));
+            fs.RemoveFile(path);
+        };
 
         var result = await service.CloseAsync(PS5Variant.PS5LM, CancellationToken.None);
-        await app;
 
         Assert.Equal(OperationOutcome.Accepted, result.Outcome);
+        var temporary = Assert.Single(fs.Writes);
+        Assert.EndsWith(".tmp", temporary);
+        Assert.Equal((temporary, QuitFile), Assert.Single(fs.Moves));
         Assert.DoesNotContain(QuitFile, fs.Files.Keys);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Failed_quit_rename_cleans_up_even_if_the_quit_file_was_published(bool published)
+    {
+        var (service, fs, _) = Harness();
+        if (published)
+        {
+            fs.AfterFileMove = _ => throw new ConsoleUnreachableException();
+        }
+        else
+        {
+            fs.BeforeFileMove = (_, _) => throw new ConsoleUnreachableException();
+        }
+
+        var result = await service.CloseAsync(PS5Variant.PS5LM, CancellationToken.None);
+
+        Assert.Equal(OperationOutcome.Unavailable, result.Outcome);
+        Assert.Contains("no longer present", result.Message);
+        var temporary = Assert.Single(fs.Writes);
+        Assert.Contains(("Delete", temporary), fs.Operations);
+        Assert.False(fs.Has(temporary));
+        Assert.False(fs.Has(QuitFile));
     }
 
     [Theory]
@@ -125,7 +147,7 @@ public sealed class AppCloseServiceTests
         var result = await service.CloseAsync(PS5Variant.PS5LM, CancellationToken.None);
 
         Assert.Equal(OperationOutcome.NoChange, result.Outcome);
-        Assert.DoesNotContain(QuitFile, fs.Writes);
+        Assert.Empty(fs.Writes);
     }
 
     [Theory]
@@ -138,7 +160,7 @@ public sealed class AppCloseServiceTests
         var result = await service.CloseAsync(PS5Variant.PS5LM, CancellationToken.None);
 
         Assert.Equal(OperationOutcome.Unavailable, result.Outcome);
-        Assert.DoesNotContain(QuitFile, fs.Writes);
+        Assert.Empty(fs.Writes);
     }
 
     [Fact]

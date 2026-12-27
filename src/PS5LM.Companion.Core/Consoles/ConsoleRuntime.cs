@@ -21,6 +21,7 @@ public sealed class ConsoleRuntime : IDisposable
         Description = Text(options.Description);
         Location = Text(options.Location);
         FileSystem = connectors.FileSystem;
+        LlamaApiKey = connectors.LlamaApiKey;
         Store = new CompanionStatusStore();
         CommandGate = new ConsoleCommandGate();
         LoadTracker = new LoadTracker(time);
@@ -79,6 +80,8 @@ public sealed class ConsoleRuntime : IDisposable
     public PS5Options Options { get; }
 
     public IPS5FileSystem FileSystem { get; }
+
+    public ILlamaApiKeySource? LlamaApiKey { get; }
 
     public CompanionStatusStore Store { get; }
 

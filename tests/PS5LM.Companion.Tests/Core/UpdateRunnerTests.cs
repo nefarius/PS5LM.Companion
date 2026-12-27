@@ -56,7 +56,7 @@ public sealed class UpdateRunnerTests
             return;
         }
 
-        harness.Files.AfterWrite = path =>
+        harness.Files.AfterFileMove = path =>
         {
             if (!path.EndsWith("/quit", StringComparison.Ordinal))
             {
@@ -1007,33 +1007,63 @@ public sealed class UpdateRunnerTests
         Assert.Contains(("/data/homebrew/PPSA99581/sce_module/libc.prx", "755"), harness.Files.Permissions);
     }
 
-    [Fact]
-    public async Task Update_apps_upgrades_PS5LM_0_11_to_0_12_and_leaves_0_13_alone()
+    [Theory]
+    [InlineData(SetupHarness.ParamPs5lm012)]
+    [InlineData("""{"titleId":"PPSA99575","contentVersion":null}""")]
+    public async Task Update_apps_upgrades_PS5LM_0_12_or_an_unknown_version_to_0_13(string installedParam)
     {
         using var harness = await PreparedAsync();
         harness.MatchAppZipToUrl = true;
         harness.VoidShell.SetUp([SetupHarness.Ps5lmTitleId]);
-        const string Older = """{"titleId":"PPSA99575","contentVersion":"01.011.000"}""";
-        const string Newer = """{"titleId":"PPSA99575","contentVersion":"01.013.000"}""";
         const string Param = "/data/homebrew/PPSA99575/sce_sys/param.json";
-        harness.Files.AddFile(Param, Older);
+        const string Settings = "/data/PS5LM/settings.json";
+        const string SettingsContent = """{"api_key":"fixture-key","auto_load":true}""";
+        harness.Files.AddFile(Param, installedParam);
+        harness.Files.AddFile(Settings, SettingsContent);
 
         var upgraded = await Runner(harness, apps: true, variant: "ps5lm").RunAsync(CancellationToken.None);
 
         Assert.Equal(0, upgraded.ExitCode);
-        Assert.Equal(SetupHarness.ParamPs5lm012, harness.Files.Text(Param));
+        Assert.Equal(SetupHarness.ParamPs5lm013, harness.Files.Text(Param));
+        Assert.Equal(SettingsContent, harness.Files.Text(Settings));
         Assert.Equal("ELF", harness.Files.Text("/data/homebrew/PPSA99575/eboot.bin"));
+        Assert.Equal("PS5LM FTP ELF", harness.Files.Text("/data/homebrew/PPSA99575/payloads/ps5lm-ftpsrv.elf"));
         Assert.Contains(("/data/homebrew/PPSA99575/eboot.bin", "755"), harness.Files.Permissions);
         Assert.Contains(("/data/homebrew/PPSA99575/sce_module/libc.prx", "755"), harness.Files.Permissions);
 
+        harness.Files.Permissions.Clear();
+        var current = await Runner(harness, apps: true, variant: "ps5lm").RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, current.ExitCode);
+        Assert.Contains(current.Lines, l => l.Component == "PS5LM" && l.Status == SetupStatus.Ok && l.Message == "v0.13.0 is current.");
+        Assert.Empty(harness.Files.Permissions);
+    }
+
+    [Fact]
+    public async Task Update_apps_leaves_PS5LM_0_14_in_place_unless_forced()
+    {
+        using var harness = await PreparedAsync();
+        harness.MatchAppZipToUrl = true;
+        harness.VoidShell.SetUp([SetupHarness.Ps5lmTitleId]);
+        const string Newer = """{"titleId":"PPSA99575","contentVersion":"01.014.000"}""";
+        const string Param = "/data/homebrew/PPSA99575/sce_sys/param.json";
         harness.Files.AddFile(Param, Newer);
         harness.Files.Permissions.Clear();
+
+        var check = await Runner(harness, apps: true, variant: "ps5lm", check: true).RunAsync(CancellationToken.None);
         var kept = await Runner(harness, apps: true, variant: "ps5lm").RunAsync(CancellationToken.None);
 
+        Assert.Equal(0, check.ExitCode);
+        Assert.DoesNotContain(check.Updates, update => update.Id == "ps5lm");
         Assert.Equal(0, kept.ExitCode);
         Assert.Equal(Newer, harness.Files.Text(Param));
         Assert.Empty(harness.Files.Permissions);
-        Assert.Contains(kept.Lines, l => l.Component == "PS5LM" && l.Status == SetupStatus.Warn && l.Message.Contains("newer than pinned v0.12.0", StringComparison.Ordinal));
+        Assert.Contains(kept.Lines, l => l.Component == "PS5LM" && l.Status == SetupStatus.Warn && l.Message.Contains("newer than pinned v0.13.0", StringComparison.Ordinal));
+
+        var forced = await Runner(harness, apps: true, variant: "ps5lm", force: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(0, forced.ExitCode);
+        Assert.Equal(SetupHarness.ParamPs5lm013, harness.Files.Text(Param));
     }
 
     [Fact]
@@ -1062,7 +1092,7 @@ public sealed class UpdateRunnerTests
 
         Assert.Equal(OldParam, harness.Files.Text(ParamPath));
         Assert.Contains(report.Lines, l => l.Component == "PS5LM Plus" && l.Status == SetupStatus.Warn && l.Message.Contains("running", StringComparison.Ordinal));
-        Assert.DoesNotContain(PlusQuit, harness.Files.Writes);
+        Assert.DoesNotContain(harness.Files.Moves, move => move.To == PlusQuit);
         Assert.Empty(harness.VoidShell.Launched);
     }
 
@@ -1082,7 +1112,11 @@ public sealed class UpdateRunnerTests
 
         Assert.Equal(0, report.ExitCode);
         Assert.Equal(SetupHarness.ParamV1, harness.Files.Text(ParamPath));
-        Assert.Contains(PlusQuit, harness.Files.Writes);
+        var (temporary, _) = Assert.Single(harness.Files.Moves, move => move.To == PlusQuit);
+        Assert.EndsWith(".tmp", temporary);
+        Assert.Contains(temporary, harness.Files.Writes);
+        Assert.DoesNotContain(PlusQuit, harness.Files.Writes);
+        Assert.False(harness.Files.Has(temporary));
         Assert.DoesNotContain(PlusQuit, harness.Files.Files.Keys);
         Assert.Equal([SetupHarness.TitleId], harness.VoidShell.Launched);
         Assert.Contains(report.Lines, l => l.Component == "PS5LM Plus" && l.Status == SetupStatus.Ok && l.Message.Contains("Closed", StringComparison.Ordinal));
@@ -1101,7 +1135,7 @@ public sealed class UpdateRunnerTests
 
         Assert.Equal(0, report.ExitCode);
         Assert.Equal(SetupHarness.ParamV1, harness.Files.Text(ParamPath));
-        Assert.DoesNotContain(PlusQuit, harness.Files.Writes);
+        Assert.DoesNotContain(harness.Files.Moves, move => move.To == PlusQuit);
         Assert.Empty(harness.VoidShell.Launched);
     }
 
@@ -1116,7 +1150,7 @@ public sealed class UpdateRunnerTests
         var current = await Runner(harness, apps: true, restartApps: true).RunAsync(CancellationToken.None);
 
         Assert.Equal(0, current.ExitCode);
-        Assert.DoesNotContain(PlusQuit, harness.Files.Writes);
+        Assert.DoesNotContain(harness.Files.Moves, move => move.To == PlusQuit);
         Assert.Empty(harness.VoidShell.Launched);
 
         const string Newer = """{"titleId":"PPSA99581","contentVersion":"01.012.000"}""";
@@ -1124,7 +1158,7 @@ public sealed class UpdateRunnerTests
         var kept = await Runner(harness, apps: true, restartApps: true).RunAsync(CancellationToken.None);
 
         Assert.Equal(Newer, harness.Files.Text(ParamPath));
-        Assert.DoesNotContain(PlusQuit, harness.Files.Writes);
+        Assert.DoesNotContain(harness.Files.Moves, move => move.To == PlusQuit);
         Assert.Empty(harness.VoidShell.Launched);
         Assert.Contains(kept.Lines, l => l.Component == "PS5LM Plus" && l.Status == SetupStatus.Warn && l.Message.Contains("newer than pinned", StringComparison.Ordinal));
     }
@@ -1139,7 +1173,7 @@ public sealed class UpdateRunnerTests
 
         Assert.Equal(3, report.ExitCode);
         Assert.Equal(OldParam, harness.Files.Text(ParamPath));
-        Assert.DoesNotContain(PlusQuit, harness.Files.Writes);
+        Assert.DoesNotContain(harness.Files.Moves, move => move.To == PlusQuit);
         Assert.Empty(harness.VoidShell.Launched);
     }
 
@@ -1157,22 +1191,40 @@ public sealed class UpdateRunnerTests
 
         Assert.Equal(OldParam, harness.Files.Text(ParamPath));
         Assert.Equal("""{"titleId":"PPSA99575","contentVersion":"01.011.000"}""", harness.Files.Text("/data/homebrew/PPSA99575/sce_sys/param.json"));
-        Assert.DoesNotContain(harness.Files.Writes, path => path.EndsWith("/quit", StringComparison.Ordinal));
+        Assert.DoesNotContain(harness.Files.Moves, move => move.To.EndsWith("/quit", StringComparison.Ordinal));
         Assert.Empty(harness.VoidShell.Launched);
         Assert.Contains(report.Lines, l => l.Status == SetupStatus.Warn && l.Message.Contains("Cannot tell", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task Restart_apps_skips_when_a_command_file_is_already_pending()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Restart_apps_preserves_a_quit_file_that_is_pending_before_publication(bool arrivesDuringUpload)
     {
         using var harness = await PreparedAsync();
         RunningOutdatedPlus(harness);
-        harness.Files.AddFile("/data/PS5LM/load", "/data/PS5LM/models/a.gguf\n");
+        const string pending = "another client's quit command\n";
+        if (arrivesDuringUpload)
+        {
+            harness.Files.AfterWrite = path =>
+            {
+                if (path.StartsWith(PlusQuit + ".companion-", StringComparison.Ordinal))
+                {
+                    harness.Files.AddFile(PlusQuit, pending);
+                }
+            };
+        }
+        else
+        {
+            harness.Files.AddFile(PlusQuit, pending);
+        }
 
         var report = await Runner(harness, apps: true, restartApps: true).RunAsync(CancellationToken.None);
 
         Assert.Equal(OldParam, harness.Files.Text(ParamPath));
-        Assert.DoesNotContain(PlusQuit, harness.Files.Writes);
+        Assert.Equal(pending, harness.Files.Text(PlusQuit));
+        Assert.DoesNotContain(harness.Files.Moves, move => move.To == PlusQuit);
+        Assert.DoesNotContain(harness.Files.Files.Keys, path => path.StartsWith(PlusQuit + ".companion-", StringComparison.Ordinal));
         Assert.Empty(harness.VoidShell.Launched);
         Assert.Contains(report.Lines, l => l.Component == "PS5LM Plus" && l.Status == SetupStatus.Warn && l.Message.Contains("previous command", StringComparison.Ordinal));
     }
@@ -1189,6 +1241,47 @@ public sealed class UpdateRunnerTests
         Assert.DoesNotContain(PlusQuit, harness.Files.Files.Keys);
         Assert.Empty(harness.VoidShell.Launched);
         Assert.Contains(report.Lines, l => l.Component == "PS5LM Plus" && l.Status == SetupStatus.Warn && l.Message.Contains("quit request", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Restart_apps_withdraws_an_ambiguous_quit_and_does_not_update_or_relaunch(bool published)
+    {
+        using var harness = await PreparedAsync();
+        RunningOutdatedPlus(harness, takeQuit: false);
+        if (published)
+        {
+            harness.Files.AfterFileMove = path =>
+            {
+                if (path == PlusQuit)
+                {
+                    Assert.True(harness.Files.HasDirectPeer);
+                    throw new ConsoleUnreachableException();
+                }
+            };
+        }
+        else
+        {
+            harness.Files.BeforeFileMove = (_, path) =>
+            {
+                if (path == PlusQuit)
+                {
+                    Assert.True(harness.Files.HasDirectPeer);
+                    throw new ConsoleUnreachableException();
+                }
+            };
+        }
+
+        var report = await Runner(harness, apps: true, restartApps: true).RunAsync(CancellationToken.None);
+
+        Assert.Equal(OldParam, harness.Files.Text(ParamPath));
+        Assert.False(harness.Files.Has(PlusQuit));
+        var temporary = Assert.Single(harness.Files.Writes, path => path.StartsWith(PlusQuit + ".companion-", StringComparison.Ordinal));
+        Assert.Contains(("Delete", temporary), harness.Files.Operations);
+        Assert.False(harness.Files.Has(temporary));
+        Assert.Empty(harness.VoidShell.Launched);
+        Assert.Contains(report.Lines, l => l.Component == "PS5LM Plus" && l.Status == SetupStatus.Warn && l.Message.Contains("no longer present", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1209,8 +1302,8 @@ public sealed class UpdateRunnerTests
     {
         using var harness = await PreparedAsync();
         RunningOutdatedPlus(harness);
-        var take = harness.Files.AfterWrite;
-        harness.Files.AfterWrite = path =>
+        var take = harness.Files.AfterFileMove;
+        harness.Files.AfterFileMove = path =>
         {
             take?.Invoke(path);
             if (path.EndsWith("/quit", StringComparison.Ordinal))
@@ -1245,6 +1338,7 @@ public sealed class UpdateRunnerTests
     [Theory]
     [InlineData("01.010.000", "/data/PS5LM", true)]
     [InlineData("01.011.000", "/mnt/sandbox/PPSA99575_000/download0/PS5LM", false)]
+    [InlineData("01.012.000", "/mnt/sandbox/PPSA99575_000/download0/PS5LM", false)]
     [InlineData(null, "/data/PS5LM", true)]
     public async Task Restart_apps_writes_quit_on_the_state_root_for_the_installed_version(string? contentVersion, string stateRoot, bool alsoCreateFallback)
     {
@@ -1255,17 +1349,13 @@ public sealed class UpdateRunnerTests
             : $"{{\"titleId\":\"PPSA99575\",\"contentVersion\":\"{contentVersion}\"}}";
         harness.Files.AddFile("/data/homebrew/PPSA99575/sce_sys/param.json", param);
         harness.Files.AddFile(stateRoot + "/settings.json", "{}");
-        if (alsoCreateFallback && contentVersion != "01.010.000")
-        {
-            harness.Files.AddFile("/mnt/sandbox/PPSA99575_000/download0/PS5LM/settings.json", "{}");
-        }
-        else if (contentVersion == "01.010.000")
+        if (alsoCreateFallback)
         {
             harness.Files.AddFile("/mnt/sandbox/PPSA99575_000/download0/PS5LM/settings.json", "{}");
         }
 
         harness.VoidShell.SetUp([SetupHarness.Ps5lmTitleId], runningKnown: true, active: SetupHarness.Ps5lmTitleId);
-        harness.Files.AfterWrite = path =>
+        harness.Files.AfterFileMove = path =>
         {
             if (!path.EndsWith("/quit", StringComparison.Ordinal))
             {
@@ -1279,9 +1369,8 @@ public sealed class UpdateRunnerTests
         var report = await Runner(harness, apps: true, variant: "ps5lm", restartApps: true).RunAsync(CancellationToken.None);
 
         Assert.Equal(0, report.ExitCode);
-        Assert.Equal(SetupHarness.ParamPs5lm012, harness.Files.Text("/data/homebrew/PPSA99575/sce_sys/param.json"));
-        Assert.Contains(stateRoot + "/quit", harness.Files.Writes);
-        Assert.DoesNotContain(harness.Files.Writes, path => path.EndsWith("/quit", StringComparison.Ordinal) && path != stateRoot + "/quit");
+        Assert.Equal(SetupHarness.ParamPs5lm013, harness.Files.Text("/data/homebrew/PPSA99575/sce_sys/param.json"));
+        Assert.Equal(stateRoot + "/quit", Assert.Single(harness.Files.Moves, move => move.To.EndsWith("/quit", StringComparison.Ordinal)).To);
         Assert.Equal([SetupHarness.Ps5lmTitleId], harness.VoidShell.Launched);
     }
 
@@ -1305,7 +1394,7 @@ public sealed class UpdateRunnerTests
         var report = await Runner(harness, apps: true, restartApps: true).RunAsync(CancellationToken.None);
 
         Assert.Equal(OldParam, harness.Files.Text(ParamPath));
-        Assert.DoesNotContain(PlusQuit, harness.Files.Writes);
+        Assert.DoesNotContain(harness.Files.Moves, move => move.To == PlusQuit);
         Assert.Empty(harness.VoidShell.Launched);
         Assert.Contains(report.Lines, l => l.Component == "PS5LM Plus" && l.Status == SetupStatus.Warn && l.Message.Contains("Cannot tell", StringComparison.Ordinal));
     }

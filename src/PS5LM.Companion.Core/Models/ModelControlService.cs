@@ -95,7 +95,11 @@ public sealed class ModelControlService(
                 return new OperationResult(OperationOutcome.NotFound, "That model is not on the console.");
             }
 
-            await fileSystem.WriteTextAsync($"{root.FtpPath}/{VariantProfile.LoadCommandFile}", model.AppPath + "\n", cancellationToken);
+            if (!await ConsoleCommandGate.WriteAtomicAsync(fileSystem, $"{root.FtpPath}/{VariantProfile.LoadCommandFile}", model.AppPath + "\n", cancellationToken))
+            {
+                return new OperationResult(OperationOutcome.Conflict, "A previous command has not been picked up yet.");
+            }
+
             loadTracker.MarkRequested(model.AppPath, store.Current.LoadedModel);
             store.Update(current =>
             {
@@ -129,7 +133,11 @@ public sealed class ModelControlService(
                 return new OperationResult(OperationOutcome.Conflict, "A previous command has not been picked up yet.");
             }
 
-            await fileSystem.WriteTextAsync($"{root.FtpPath}/{VariantProfile.UnloadCommandFile}", "-\n", cancellationToken);
+            if (!await ConsoleCommandGate.WriteAtomicAsync(fileSystem, $"{root.FtpPath}/{VariantProfile.UnloadCommandFile}", "-\n", cancellationToken))
+            {
+                return new OperationResult(OperationOutcome.Conflict, "A previous command has not been picked up yet.");
+            }
+
             loadTracker.Clear();
             store.Update(current => current with { CommandPending = true, LoadingModel = null });
             return new OperationResult(OperationOutcome.Accepted, "Unload requested; the app restarts without a model.");

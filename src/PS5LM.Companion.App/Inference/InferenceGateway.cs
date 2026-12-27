@@ -1,8 +1,10 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text.Json;
 
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 
 using PS5LM.Companion.Core.Inference;
 using PS5LM.Companion.Infrastructure;
@@ -35,13 +37,13 @@ public sealed class InferenceUpstream : IDisposable
 
     public HttpMessageInvoker Invoker { get; }
 
-    internal async Task<(Uri Destination, string Authority)?> TargetAsync(InferenceLease lease, CancellationToken token)
+    internal async Task<(Uri Destination, string Authority, IPAddress Peer)?> TargetAsync(InferenceLease lease, CancellationToken token)
     {
         var console = lease.Console;
         var origin = new UriBuilder(Uri.UriSchemeHttp, console.Host, console.Options.LlamaPort).Uri;
         if (!IPAddress.TryParse(lease.PeerAddress ?? console.Host, out var peer))
         {
-            peer = await LlamaServerProbe.VerifyDirectAsync(_dns, origin, lease.ObservedModel, token);
+            peer = await LlamaServerProbe.VerifyDirectAsync(_dns, origin, lease.ObservedModel, token, console.LlamaApiKey);
             if (peer is null)
             {
                 return null;
@@ -49,7 +51,7 @@ public sealed class InferenceUpstream : IDisposable
         }
 
         var authority = new UriBuilder(origin) { Host = origin.IdnHost }.Uri.Authority;
-        return (new UriBuilder(origin) { Host = peer.ToString() }.Uri, authority);
+        return (new UriBuilder(origin) { Host = peer.ToString() }.Uri, authority, peer);
     }
 
     public void Dispose() => Invoker.Dispose();
@@ -59,17 +61,31 @@ public sealed class InferenceUpstream : IDisposable
 /// Forwards the request to the console and drops the companion's own credentials on the way,
 /// so the access token never reaches the PS5.
 /// </summary>
-internal sealed class GatewayTransformer(string authority) : HttpTransformer
+internal sealed class GatewayTransformer(string authority, string? consoleKey = null) : HttpTransformer
 {
     public override async ValueTask TransformRequestAsync(HttpContext httpContext, HttpRequestMessage proxyRequest, string destinationPrefix, CancellationToken cancellationToken)
     {
         await base.TransformRequestAsync(httpContext, proxyRequest, destinationPrefix, cancellationToken);
-        proxyRequest.Headers.Remove("Authorization");
-        proxyRequest.Headers.Remove("x-api-key");
-        proxyRequest.Headers.Remove("Cookie");
-        proxyRequest.Headers.Remove("Proxy-Authorization");
-        proxyRequest.Headers.Remove(InferenceGateway.SessionHeader);
+        foreach (var header in httpContext.Request.Headers.Keys)
+        {
+            if (header.Equals("Authorization", StringComparison.OrdinalIgnoreCase)
+                || header.Equals("Proxy-Authorization", StringComparison.OrdinalIgnoreCase)
+                || header.Equals("x-api-key", StringComparison.OrdinalIgnoreCase)
+                || header.Equals("api-key", StringComparison.OrdinalIgnoreCase)
+                || header.Equals("Cookie", StringComparison.OrdinalIgnoreCase)
+                || header.Equals(InferenceGateway.SessionHeader, StringComparison.OrdinalIgnoreCase)
+                || header.Equals("Origin", StringComparison.OrdinalIgnoreCase)
+                || header.StartsWith("Sec-Fetch-", StringComparison.OrdinalIgnoreCase))
+            {
+                proxyRequest.Headers.Remove(header);
+            }
+        }
+
         proxyRequest.Headers.Host = authority;
+        if (consoleKey is not null)
+        {
+            proxyRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", consoleKey);
+        }
     }
 }
 
@@ -99,11 +115,89 @@ internal static class InferenceGateway
     public static void MapInferenceGateway(this WebApplication app)
     {
         var group = app.MapGroup("/v1");
+        group.AddEndpointFilter(async (invocation, next) =>
+        {
+            var context = invocation.HttpContext;
+            if (AllowsInferenceRequest(context.Request))
+            {
+                return await next(invocation);
+            }
+
+            await WriteError(context, StatusCodes.Status403Forbidden, "permission_error", "The request origin or host is not allowed.");
+            return Results.Empty;
+        });
         group.MapGet("/models", ListModels);
         foreach (var path in ForwardedPaths)
         {
             group.MapPost(path, Forward);
         }
+    }
+
+    internal static bool AllowsInferenceRequest(HttpRequest request)
+    {
+        var services = request.HttpContext.RequestServices;
+        var options = services.GetRequiredService<IOptions<CompanionOptions>>().Value;
+        if (string.IsNullOrWhiteSpace(options.AccessToken))
+        {
+            // Same-origin alone is not proof of intent on an anonymous LAN listener.
+            // Honor explicit host patterns without treating match-all entries as consent.
+            var host = request.Host.Host.TrimEnd('.');
+            var configured = services.GetRequiredService<IConfiguration>()["AllowedHosts"];
+            if (!IsLocalHost(host) && !IsExplicitlyAllowedHost(host, configured))
+            {
+                return false;
+            }
+        }
+
+        return IsSameOriginRequest(request);
+    }
+
+    private static bool IsExplicitlyAllowedHost(string host, string? configured)
+    {
+        if (host.Length == 0 || configured is null)
+        {
+            return false;
+        }
+
+        var patterns = configured.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(allowed => allowed.TrimEnd('.'))
+            .Where(allowed => allowed is not ("" or "*" or "0.0.0.0" or "[::]"))
+            .Select(allowed => new StringSegment(allowed))
+            .ToArray();
+        return HostString.MatchesAny(host, patterns);
+    }
+
+    private static bool IsLocalHost(string host) =>
+        host.Length > 0 && (IPAddress.TryParse(host.Trim('[', ']'), out _)
+            || !host.Contains('.')
+            || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".local", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".lan", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".home.arpa", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsSameOriginRequest(HttpRequest request)
+    {
+        // Same-site can still be a different origin, including another port or a sibling subdomain.
+        if (request.Headers.TryGetValue("Sec-Fetch-Site", out var site)
+            && (site.Count != 1 || site[0] is not ("same-origin" or "none")))
+        {
+            return false;
+        }
+
+        if (!request.Headers.TryGetValue("Origin", out var origins))
+        {
+            return true; // Non-browser callers do not send fetch metadata or Origin.
+        }
+
+        return origins.Count == 1
+            && Uri.TryCreate(origins[0], UriKind.Absolute, out var origin)
+            && origin.Scheme is ("http" or "https")
+            && origin.UserInfo.Length == 0 && origin.PathAndQuery == "/" && origin.Fragment.Length == 0
+            && Uri.TryCreate($"{request.Scheme}://{request.Host.ToUriComponent()}/", UriKind.Absolute, out var companion)
+            && origin.Scheme.Equals(companion.Scheme, StringComparison.OrdinalIgnoreCase)
+            && origin.IdnHost.Equals(companion.IdnHost, StringComparison.OrdinalIgnoreCase)
+            && origin.Port == companion.Port;
     }
 
     private static IResult ListModels(InferenceRouter router)
@@ -197,12 +291,11 @@ internal static class InferenceGateway
                     VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
                     AllowResponseBuffering = false,
                 },
-                new GatewayTransformer(target.Authority));
+                new GatewayTransformer(target.Authority, console.LlamaApiKey?.Get(target.Peer)));
 
             if (error != ForwarderError.None && !cancellation.IsCancellationRequested)
             {
-                var feature = context.Features.Get<IForwarderErrorFeature>();
-                logger.LogWarning(feature?.Exception, "Forwarding to console {Console} failed: {Error}", console.Id, error);
+                logger.LogWarning("Forwarding to console {Console} failed: {Error}", console.Id, error);
                 if (!context.Response.HasStarted)
                 {
                     await WriteError(context, context.Response.StatusCode, "api_error", $"The console '{console.Id}' failed to answer ({error}).");

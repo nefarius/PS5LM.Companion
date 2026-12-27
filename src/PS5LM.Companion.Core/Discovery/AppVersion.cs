@@ -18,6 +18,9 @@ public static class AppVersion
     /// <summary>v0.12.0, when PS5LM started accepting the asymmetric <c>q8_0/q4_0</c> KV cache type.</summary>
     public static SemanticVersion AsymmetricKv { get; } = Parsed("0.12.0");
 
+    /// <summary>v0.13.0, when PS5LM added automatic streamed-expert planning.</summary>
+    public static SemanticVersion MoeStream { get; } = Parsed("0.13.0");
+
     /// <summary>Parses a content version such as <c>01.009.001</c> (0.9.1) or <c>01.011.000</c> (0.11.0).</summary>
     public static bool TryParseContentVersion(string? raw, out SemanticVersion version)
     {

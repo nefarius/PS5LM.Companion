@@ -59,12 +59,16 @@ Optional port overrides: `PS5_LIVE_FTP_PORT` (default `2121`), `PS5_LIVE_PM_PORT
 - ftpsrv listens on 2121, accepts any login and answers Unix-style `LIST`.
 - Each app polls `{stateRoot}/load` and `{stateRoot}/unload` about once a second, reads the first line, deletes the
   file and restarts itself. An empty `unload` file is ignored, so the companion writes `-`.
+  Companion writes `load`, `unload`, and `quit` to temporary siblings and renames them into place so the polls
+  only see complete commands.
 - State root: `/data/PS5LM` for both apps when the HEN opens `/data`. When it does not, PS5LM Plus uses
   `/mnt/sandbox/PPSA99581_000/download0/PS5LM`, and PS5LM 0.11.0 or newer uses `/mnt/sandbox/PPSA99575_000/download0/PS5LM`.
   The app sees either as `/download0/PS5LM`. PS5LM 0.9.1 and 0.10.0 only use `/data/PS5LM`.
 - PS5LM 0.12.0 (`contentVersion` `01.012.000`) uses the same command files, port 8081 and state roots as 0.11.0.
   Hub Fit may plan `q8_0/q4_0` on that version. After `setup` or `update --apps`, `eboot.bin` and
   `sce_module/libc.prx` should be mode 755 when the FTP server accepted `CHMOD`.
+- PS5LM 0.13.0 (`contentVersion` `01.013.000`) keeps those same interfaces. It adds an optional inference API
+  key, keyless `Host` restrictions and same-origin browser access by default.
 - PS5LM's bundled `ps5lm-ftpsrv` listens on `127.0.0.1:2123` only. The companion still talks to `ftpsrv.elf` on
   port 2121. A process list that shows `ps5lm-ftpsrv` must not be treated as the companion FTP server.
 - llama-server (8081) only listens once a model is loaded; ps5-exporter listens on 9100.
@@ -89,7 +93,7 @@ Start the companion with `PS5__Consoles__<id>__Host=<console>` and open the dash
 7. **Storage**: with ps5-exporter running, free space shows on the dashboard and a download larger than the free
    space is refused before downloading. Without it, uploads are attempted.
 8. **App storage**: on a sandboxed PS5LM Plus, loading a model from `/app0/models` works and uploads land in the
-   sandbox folder. On PS5LM 0.11.0 or 0.12.0 with `/data` closed, load, unload and upload use
+   sandbox folder. On PS5LM 0.11.0 through 0.13.0 with `/data` closed, load, unload and upload use
    `/mnt/sandbox/PPSA99575_000/download0/PS5LM`. A console still on 0.9.1 or 0.10.0 keeps using `/data/PS5LM`.
    On 0.12.0, Downloads may show `q8_0/q4_0` when that cache fits. Confirm Payload Manager's process list can
    show `ps5lm-ftpsrv` while FTP on 2121 still answers, and that `update --restart` still hands over `ftpsrv.elf`.
@@ -125,3 +129,36 @@ Configure two consoles (`PS5__Consoles__a__Host`, `PS5__Consoles__b__Host`) and 
     console and host; cancelling leaves it in place. Delete is refused while a transfer or a copy is running.
 
 Record any difference (especially in ftpsrv listings, rename behaviour and command-file timing) as a test fixture.
+
+## PS5LM 0.13.0 release checks
+
+These are pending hardware checks for the Companion integration, not test results. Run them with a model loaded
+where an inference check needs port 8081.
+
+- [ ] **Keyless direct:** Configure a console IP or local name and leave the app's key off. Check direct
+  `/metrics` and `/v1/models`, Companion status, and a gateway request. Confirm normal polls do not fetch
+  `settings.json` or `env.txt` for authentication.
+- [ ] **Keyed direct and gateway:** Enable **Settings → Chat → API key**. Confirm a direct request to a
+  protected endpoint fails without the key and succeeds with the console Bearer key. Confirm Companion recovers
+  after a direct `401`, using FTP on the same verified console peer, and that status, self-test and gateway
+  requests work. Repeat with `LLAMA_API_KEY` from `env.txt`, rotate the key, then turn authentication off.
+  Check that logs, errors and UI do not expose the key, and that gateway requests are not replayed on `401`.
+- [ ] **Host and browser boundaries:** With the console key off, compare a keyless request through a local
+  console name with one through a configured public FQDN resolving to the same IP. The latter should be rejected
+  until the console explicitly allows it; verify the exact-origin mitigation in
+  [setup](setup.md#ps5lm-0130-inference-access). Check that a same-origin browser request to Companion `/v1/...`
+  works and a cross-origin browser request is rejected at Companion, including when Companion authentication is
+  off. Check that direct cross-origin browser requests to PS5LM are refused with the upstream defaults.
+- [ ] **Auto-load:** With `api_key` set, edit the startup model through Companion. Verify the key is unchanged
+  without recording its value, then restart the app and confirm that the selected model loads and the key
+  still works.
+- [ ] **Fit estimates:** Compare a known oversized, streamable MoE GGUF (include a `qwen4exp` example) with an
+  oversized dense model. Look for an `MiB MoE stream` result only for the eligible model on PS5LM 0.13.0.
+  Confirm the dense file still does not fit, and repeat the estimates on PS5LM 0.12.0, PS5LM Plus, and a test
+  console with an unreadable version. Those consoles should not show a streamed fit. On 0.13.0, also verify
+  actual load and generation from the target drive; the fit result is not proof of either.
+- [ ] **Atomic commands and mixed versions:** Repeat Load, Unload and Close on 0.13.0 and an older supported
+  app. Check FTP operations for temporary-file uploads followed by renames to the final command names. Verify
+  those commands are consumed and no temporary files remain. During a controlled rename failure, verify the
+  temporary file is cleaned up if FTP is still available. Check `update --apps --restart-apps` uses the same
+  publish sequence for `quit` and relaunches the app after the update.

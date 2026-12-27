@@ -13,7 +13,8 @@ namespace PS5LM.Companion.Core.Models.Planning;
 /// <param name="KvType"><c>auto</c>, <c>f16</c>, <c>q8_0</c>, <c>q8_0/q4_0</c> or <c>q4_0</c>.</param>
 /// <param name="FromAppLog">False when <see cref="Gib"/> is the configured assumption rather than a line from <c>app.log</c>.</param>
 /// <param name="AllowAsymmetricKv">True when the planner may pick <c>q8_0/q4_0</c> on its own. PS5LM 0.12.0 or newer.</param>
-public sealed partial record ModelBudget(double Gib, uint CtxCap, string KvType, bool FromAppLog, bool AllowAsymmetricKv = false)
+/// <param name="AllowMoeStream">True when the app can stream oversized MoE weights. PS5LM 0.13.0 or newer.</param>
+public sealed partial record ModelBudget(double Gib, uint CtxCap, string KvType, bool FromAppLog, bool AllowAsymmetricKv = false, bool AllowMoeStream = false)
 {
     /// <summary>The free memory PS5LM was calibrated against, used when <c>app.log</c> has no device line.</summary>
     public const double CalibratedGib = 11.38;
@@ -37,8 +38,8 @@ public sealed partial record ModelBudget(double Gib, uint CtxCap, string KvType,
         ? $"{OneDecimal(Gib)} GiB free on this console, from app.log"
         : $"assumed {OneDecimal(Gib)} GiB";
 
-    public static ModelBudget Assumed(double gib, bool allowAsymmetricKv = false) =>
-        new(Positive(gib), DefaultCtxCap, AutoKv, false, allowAsymmetricKv);
+    public static ModelBudget Assumed(double gib, bool allowAsymmetricKv = false, bool allowMoeStream = false) =>
+        new(Positive(gib), DefaultCtxCap, AutoKv, false, allowAsymmetricKv, allowMoeStream);
 
     /// <summary>
     /// True when automatic planning may choose <c>q8_0/q4_0</c>. Only PS5LM 0.12.0 or newer. A missing or
@@ -50,16 +51,21 @@ public sealed partial record ModelBudget(double Gib, uint CtxCap, string KvType,
         && installation.AppVersion is { } version
         && version.CompareTo(AppVersion.AsymmetricKv) >= 0;
 
+    public static bool SupportsMoeStream(Installation? installation) =>
+        installation?.Profile?.Variant == PS5Variant.PS5LM
+        && installation.AppVersion is { } version
+        && version.CompareTo(AppVersion.MoeStream) >= 0;
+
     /// <summary>
     /// The last non-CPU <c>device N name (description): free / total GiB free</c> line wins, which is how the app
     /// picks its GPU. <paramref name="settingsJson"/> supplies <c>ctx_cap</c> and <c>kv_type</c>; a missing or
     /// unreadable file keeps the app's defaults.
     /// </summary>
-    public static ModelBudget Parse(string? appLog, string? settingsJson, double fallbackGib, bool allowAsymmetricKv = false)
+    public static ModelBudget Parse(string? appLog, string? settingsJson, double fallbackGib, bool allowAsymmetricKv = false, bool allowMoeStream = false)
     {
         var (ctxCap, kvType) = ReadSettings(settingsJson);
         var free = DeviceGib(appLog);
-        return new ModelBudget(free ?? Positive(fallbackGib), ctxCap, kvType, free is not null, allowAsymmetricKv);
+        return new ModelBudget(free ?? Positive(fallbackGib), ctxCap, kvType, free is not null, allowAsymmetricKv, allowMoeStream);
     }
 
     public static string OneDecimal(double value) => value.ToString("0.0", CultureInfo.InvariantCulture);
