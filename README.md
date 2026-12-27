@@ -146,6 +146,10 @@ docker run -it --rm --pull always -v ps5lm-companion:/data containinger/ps5lm-co
 
 Setup installs the required [nefarius/voidshell fork](docs/setup.md#voidshell-fork-build) because upstream v1.1.1 does not start on some firmware (e.g. 13.40). The companion expects that build on port 7007 afterwards. Setup fails if it does not come up.
 
+The manifest pins OnionHEN v1.0.0-beta10, ShadowMountPlus 1.7beta13b (tag `1.17beta13b`), and PS5 Web File Manager v1.18.
+See [payload pin changes](docs/update.md#payload-pin-changes) for the 120 Hz allowlist, known Rest Mode issue,
+ShadowMountPlus configuration and permissions, and Web File Manager readiness limits.
+
 Exit code 0: nothing failed. 2: a component is not working. 1: bad arguments or manifest.
 
 ## Updating a console
@@ -159,7 +163,7 @@ docker run -it --rm --pull always -v ps5lm-companion:/data containinger/ps5lm-co
   update --host 192.168.1.50 --restart
 ```
 
-`--check` reports what is out of date and changes nothing. `--restart` stops a running VoidShell and launches the uploaded build, replaces a running `ftpsrv` on port 2121, and relaunches ShadowMountPlus so the new copy replaces the running one. Add `--apps` to update an installed PS5LM or PS5LM Plus app, `--restart-apps` with `--apps` to close a running app before that update and launch it again afterwards, and `--variant ps5lm` or `--variant ps5lmplus` to limit that to one title. `--settings` rewrites the autoload order, pauses, countdown and OnionHEN bundled-kstuff switch (v0.9.x only; v1.x does not bundle kstuff); repeat `--host` or pass `--all-consoles` to do that for a fleet. The new boot configuration takes effect at the next boot. OnionHEN v1.0.0-beta9 needs kstuff-lite in that list before it.
+`--check` reports what is out of date and changes nothing. `--restart` stops a running VoidShell and launches the uploaded build, replaces a running `ftpsrv` on port 2121, and relaunches ShadowMountPlus so the new copy replaces the running one when VoidShell confirms no title is running. Add `--apps` to update an installed PS5LM or PS5LM Plus app, `--restart-apps` with `--apps` to close a running app before that update and launch it again afterwards, and `--variant ps5lm` or `--variant ps5lmplus` to limit that to one title. `--settings` rewrites the autoload order, pauses, countdown and OnionHEN bundled-kstuff switch (v0.9.x only; v1.x does not bundle kstuff); repeat `--host` or pass `--all-consoles` to do that for a fleet. The new boot configuration takes effect at the next boot. OnionHEN v1.0.0-beta10, like beta9, needs kstuff-lite in that list before it.
 
 ## Dashboard
 

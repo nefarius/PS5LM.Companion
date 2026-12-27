@@ -50,7 +50,6 @@ Exit codes: 0 current or updated, 1 bad arguments, 2 something failed, 3 `--chec
    ShadowMountPlus sets `selfReplacing`: a new copy finds the running `shadowmountplus.elf`, signals it, and takes over (it waits up to 60 seconds).
    `--restart` launches that new copy directly and waits until the old process ids are gone and a new one with the same name exists.
    It does not launch while a title is running, or when VoidShell cannot say whether one is: the handoff unmounts titles ShadowMountPlus mounted.
-   The first launch of ShadowMountPlus 1.7beta12 migrates `/data/shadowmount/config.ini`, `autotune.ini` and `smb.json` to configuration v2 (`config.ini` and `profiles.ini`) and keeps the originals in `/data/shadowmount/config-v1-backup/`. To return to an older build, wait until Payload Manager's boot autoload has finished, then stop ShadowMountPlus, save the current `config.ini` and `profiles.ini` separately, and restore `config.ini`, `autotune.ini` and `smb.json` from that backup. An autoload that is still running can launch the stored 1.7beta12 after those files are restored. Repin `shadowmountplus` to that older build before this command: it then replaces the stored payload, and the next autoload starts that file. A source build uses the manifest you edited. The published image embeds its pin, so mount the repinned file and pass it with `--manifest` (`-v "$PWD/setup-manifest.json:/setup-manifest.json:ro"` and `--manifest /setup-manifest.json`). With the pin left at 1.7beta12, this command uploads that build again and its next launch migrates the restored files. Settings changed after the migration are not converted back. `update` does not edit those files.
    If the old process is still there, or no new process appears, the old build keeps running and a warning says the new one loads at the next autoload or reboot.
    ftpsrv sets `selfReplacing` and `handoffWhileTitleRuns` (the [nefarius/ftpsrv](https://github.com/nefarius/ftpsrv) build kills any other `ftpsrv.elf` when it starts, and a handoff only drops FTP briefly), so `--restart` replaces it even while a title runs or when VoidShell cannot say. That handoff reports success only once the new copy answers on the FTP port; if the process takes over but the port does not, the warning names the port.
    When ftpsrv does not answer at all, nothing can be compared over FTP: `update` uploads the pinned ftpsrv through Payload Manager without comparing, launches it, and then continues. The same happens once when ftpsrv answers but a stored file listed in its folder cannot be downloaded (the `550` bug): the pinned build is uploaded (over FTP through a `.part` rename if Payload Manager refuses a file in use) and handed over by name. If neither works the run says a hung ftpsrv needs a reboot. `--check` only reports.
@@ -66,6 +65,32 @@ Exit codes: 0 current or updated, 1 bad arguments, 2 something failed, 3 `--chec
    produces a warning without retrying or undoing the update. An app that was not running is updated
    and left stopped. `--check` never closes or launches an app. A truncated running title that fits more than one
    installed variant is treated as unknown and skipped.
+
+## Payload pin changes
+
+- **OnionHEN v1.0.0-beta10:** Companion retains the beta9 SHA-256 as a known digest for builds that require external
+  kstuff, so a console still on beta9 keeps kstuff-lite in autoload. The new [120 Hz allowlist](setup.md#onionhen-beta10-settings)
+  is not managed by Companion; a missing or empty list leaves titles at native output even when forced output is enabled.
+  Upstream still lists [onionHEN#192](https://github.com/aydencharles/onionHEN/issues/192) as a known Rest Mode issue.
+- **ShadowMountPlus 1.7beta13b** (tag `1.17beta13b`): The [execute-bit repair during scans](setup.md#shadowmountplus-configuration)
+  applies to supported writable local sources. Companion still tries `CHMOD` after uploading app executables and
+  still gates handoff on VoidShell confirming that no title is running.
+- **PS5 Web File Manager v1.18:** The separate `wfm-7zip-helper.elf` remains unmanaged. The [ready check](setup.md#ps5-web-file-manager)
+  tests TCP port 8888 only; a different listener there can pass it, and it does not check fallback ports or the HTTP service.
+
+### Rolling back ShadowMountPlus to configuration v1
+
+Both 1.7beta12 and 1.7beta13b migrate v1 settings on first launch and keep the originals in
+`/data/shadowmount/config-v1-backup/`. Switching between the two pins does not require restoring that backup.
+To return to a v1 build, wait for Payload Manager's boot autoload to finish, stop ShadowMountPlus, save the current
+`config.ini` and `profiles.ini` separately, and restore `config.ini`, `autotune.ini` and `smb.json` from the backup.
+An autoload still in progress could launch the stored v2 build and migrate the restored files again.
+
+Repin `shadowmountplus` to the v1 build before running `update` so it replaces the stored ELF before the next autoload.
+A source build can use the edited manifest; the published image embeds its pin, so mount the repinned file
+(`-v "$PWD/setup-manifest.json:/setup-manifest.json:ro"`) and pass `--manifest /setup-manifest.json`.
+Leaving either v2 build pinned makes its next launch migrate the restored files again.
+`update` does not edit these files or convert settings changed since migration back to v1.
 
 ## Boot settings
 
@@ -88,9 +113,10 @@ that are not pinned payloads are kept. The check flags only the pinned entries:
 
 Payload Manager older than 0.6.0 does not store `AUTOLOAD_DELAY` (`get_config` arrived in 0.6.0). Those consoles are not flagged
 and the list is not written. An OnionHEN slot that names a build older than 0.9.0 (`repo/onionhen@v0.0.13`) does not read
-`[kstuff] autoload`, so that switch is not flagged and not written, unless this run uploaded the pin or the stored ELF hashes
-to the pin. A `local/onionhen` slot has no revision: if this run uploaded the pin, or the stored ELF hashes to the pin, it
-follows the manifest version; otherwise it is treated as v0.9.x.
+`[kstuff] autoload`, so that switch is not flagged or written on those builds. A pin uploaded in this run or a stored ELF
+matching the pin follows the manifest version. Known prior v1 digests, including beta9, still identify builds requiring
+external kstuff. Both digest matches override a stale slot revision. A readable `local/onionhen` ELF with an unknown
+digest has no revision to fall back to and is treated as v0.9.x.
 A stored OnionHEN ELF that cannot be read or verified over FTP is unverified, regardless of its inventory slot revision. `[kstuff] autoload` is not compared or rewritten, and `--settings` does not enable autoload or change its list or countdown. Setup and update refuse to load OnionHEN while kstuff is running until the ELF can be verified or replaced, so a transient FTP read failure does not risk loading a second bundled kstuff. When no kstuff is running, `config.ini` is still missing, the companion pin is still v0.9.x, and the inventory slot also names v0.9.x, setup or update may still send OnionHEN so that build can create the file; boot settings stay untouched until the ELF can be read. Companion-initiated launch still refuses OnionHEN while kstuff is running until the ELF can be verified or replaced. Check warns when kstuff-lite and OnionHEN are both enabled in autoload while the ELF stays unverified.
 Downgrading the companion after a newer OnionHEN is already stored, without replacing that ELF to match the older pin, can make legacy boot-settings logic treat a v1 file like v0.9.x and strip kstuff-lite from autoload; restore a matching payload or stay on a companion that pins the installed OnionHEN before using Fix settings.
 FTP not answering is reported as not confirmed and is not drift; a kstuff-lite entry that is already in the list is left there.

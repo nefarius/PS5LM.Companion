@@ -118,10 +118,10 @@ chain is about a minute.
 | elfldr | 6 s | The new elfldr kills the old one (1 s per attempt) and retries a failed bind of port 9021 every 3 s (`socksrv.c` in ps5-payload-dev/elfldr v0.28). The Y2JB autoloader asks for 4 s after a replacement elfldr. Payload Manager's 5 s `ECONNREFUSED` retry can still run out while that bind retry is in progress, and 3 s was already short enough for kstuff-lite to hit a closed port and be skipped. |
 | kstuff-lite | 8 s | Kernel patching. ShadowMountPlus needs kstuff already active, and OnionHEN gives its own copy up to 15 s before it gives up. |
 | ftpsrv, VoidShell | 3 s | Light services. They do not touch ShellUI, and they are up before OnionHEN, so FTP and the shell still answer if OnionHEN freezes the home screen. The OnionHEN log is `/data/OnionHEN/OnionHEN.log`. |
-| OnionHEN | 25 s | Startup is sequential: private loader on 9020 (up to 10 s), util (up to 15 s), kstuff on v0.9.x only, daemon (up to 20 s), then the ShellUI injection (`launch_pipeline.c` in aydencharles/onionHEN). v1.0.0-beta4 removed the fixed 3 s startup sleep. v1.0.0-beta7 and the current pin v1.0.0-beta9 do not bundle kstuff; since v1.0.0-beta5 it waits up to 30 s for kstuff and then stops. A log on [onionHEN#119](https://github.com/aydencharles/onionHEN/issues/119) shows about 13 s from "Activating toolbox" to a ShellUI crash. The owner of [onionHEN#92](https://github.com/aydencharles/onionHEN/issues/92) asks for a delay before OnionHEN and no controller input while it loads. ShadowMountPlus, which starts scanning disks immediately, waits until that window has passed, so this pause stays at 25 s. |
+| OnionHEN | 25 s | Startup is sequential: private loader on 9020 (up to 10 s), util (up to 15 s), kstuff on v0.9.x only, daemon (up to 20 s), then the ShellUI injection (`launch_pipeline.c` in aydencharles/onionHEN). v1.0.0-beta4 removed the fixed 3 s startup sleep. The current pin v1.0.0-beta10 does not bundle kstuff; since v1.0.0-beta5 it waits up to 30 s for kstuff and then stops. A log on [onionHEN#119](https://github.com/aydencharles/onionHEN/issues/119) shows about 13 s from "Activating toolbox" to a ShellUI crash. The owner of [onionHEN#92](https://github.com/aydencharles/onionHEN/issues/92) asks for a delay before OnionHEN and no controller input while it loads. ShadowMountPlus, which starts scanning disks immediately, waits until that window has passed, so this pause stays at 25 s. |
 | ShadowMountPlus | 5 s | Its first scan and mounts are disk-heavy, so they come after OnionHEN has injected. |
 
-That is the boot order for a console on the current pin. OnionHEN v1.0.0-beta9 needs kstuff-lite already running, so a first
+That is the boot order for a console on the current pin. OnionHEN v1.0.0-beta10 needs kstuff-lite already running, so a first
 setup sends kstuff-lite before VoidShell and OnionHEN. A console still on OnionHEN v0.9.0 whose `config.ini` does not exist
 yet sends OnionHEN before VoidShell, and does not send kstuff-lite, because the bundled copy is the one kstuff for that boot.
 The list above is what the following boot uses, once the bundled copy has been switched off.
@@ -129,23 +129,33 @@ The list above is what the following boot uses, once the bundled copy has been s
 Payload Manager 0.6.0 is the oldest build whose `get_config` reports `AUTOLOAD_DELAY`. An older manager is not given a new list.
 The same 0.6.0 build is the first whose `/autoload_status` names the run (`waiting`, `countdown`, `executing`, and the finished states).
 0.5.x answers with the countdown seconds only, so a countdown above zero is waited out and a list that is already sending payloads is not visible.
-OnionHEN 0.9.0 is the oldest build that reads `[kstuff] autoload`. A stored slot that names an older build is left unchanged
-unless this run uploaded the pin or the stored ELF hashes to the pin (an FTP replace can leave a stale `repo/onionhen@v0.9.0`
-slot around a v1 file). A `local/onionhen` slot has no revision: the same hash or this-run upload follows the manifest;
-otherwise it is treated as v0.9.x so an un-updated console still gets the bundled-kstuff switch. A SHA-256 compare of the
-stored ELF needs no download. When that ELF cannot be read or verified over FTP, the model is unverified regardless of slot
+OnionHEN 0.9.0 is the oldest build that reads `[kstuff] autoload`. Uploading the pin in this run or matching its SHA-256
+makes boot settings use the manifest version. Known prior v1 digests, including v1.0.0-beta9, still identify builds that
+require external kstuff. These digest matches take precedence over a stale slot revision (an FTP replace can leave
+`repo/onionhen@v0.9.0` around a v1 ELF). With no match, a verified ELF follows its slot revision if it has one; a
+`local/onionhen` slot without a revision is treated as v0.9.x. A SHA-256 compare of the stored ELF needs no download.
+When that ELF cannot be read or verified over FTP, the model is unverified regardless of slot
 revision: bundled kstuff is left as it is, and autoload is not enabled or rewritten. Check does not
 recommend adding kstuff-lite to the autoload list while the build stays unverified. Companion-initiated
 launch may still send OnionHEN with no kstuff running when `config.ini` is missing and the inventory slot
 names v0.9.x (with a v0.9.x manifest pin) or an older build such as `repo/onionhen@v0.0.13`.
 
-One kstuff only. OnionHEN v1.0.0-beta9 does not bundle kstuff and requires the pinned kstuff-lite to be loaded first. OnionHEN
+One kstuff only. OnionHEN v1.0.0-beta10 does not bundle kstuff and requires the pinned kstuff-lite to be loaded first. OnionHEN
 v0.9.0 bundles kstuff-lite 1.11, the same build this manifest pins, and loads it unless `[kstuff] autoload` is false or
 `/mnt/usb0/no_kstuff` exists. A `/data/OnionHEN/no_kstuff` file on its own does nothing; the Toolbox writes it when it
 flips the config key, which is why setup writes both on v0.9.x. A second kstuff is a reported cause of kernel panics
 ([PS5 JB Guide](https://ps5-jb-guide.vercel.app/en/erros/duplicate-hen-kstuff-autoload),
 [onionHEN#109](https://github.com/aydencharles/onionHEN/issues/109)). Setup keeps the external kstuff-lite; on v0.9.x it
 turns the bundled copy off, and on v1.x there is no bundled copy.
+
+## OnionHEN beta10 settings
+
+In [OnionHEN v1.0.0-beta10](https://github.com/aydencharles/onionHEN/releases/tag/v1.0.0-beta10), forced 120 Hz
+output applies only to titles selected under **Game Tools → 120Hz & HFR/VRR → 120Hz Allowlist**. After upgrading from
+beta9, a missing or empty list leaves every title at its native output, even if **Force 120Hz output** is enabled.
+Companion does not manage `display.force_120hz_include`; it is separate from the `[app_jailbreak]` title list setup edits.
+Upstream still lists [onionHEN#192](https://github.com/aydencharles/onionHEN/issues/192) as a known Rest Mode issue:
+the Toolbox may fail to return after wake, sometimes freezing the system UI or showing a system software error.
 
 Existing OnionHEN plugins (`v0.0.1` / `v0.0.2`) should be upgraded to `v0.0.3` by hand. The companion does not manage them.
 
@@ -251,26 +261,29 @@ process name `ps5lm-ftpsrv`, starts on demand for the app's own `/data` writes, 
 
 ## ShadowMountPlus configuration
 
-ShadowMountPlus 1.7beta12 stores settings as configuration format v2. The first launch of that build converts an existing
+The manifest pins ShadowMountPlus [1.7beta13b](https://github.com/drakmor/ShadowMountPlus/releases/tag/1.17beta13b)
+(exact upstream tag `1.17beta13b`, release display `1.7beta13b`). Its scanner adds missing execute bits to folder-game
+`eboot.bin` and `.prx`/`.sprx` modules on supported writable local UFS or BFS sources, including eligible nullfs views.
+It skips images, read-only sources and symlinks. This does not replace Companion's upload-time `CHMOD` or change the
+[handoff gates](update.md#what-it-does).
+
+Both 1.7beta12 and 1.7beta13b use configuration format v2. The first launch of either build converts an existing v1
 `/data/shadowmount/config.ini`, `autotune.ini` and `smb.json` into `config.ini` (global settings and SMB connections) plus
-`profiles.ini` (per game and image). The originals stay in `/data/shadowmount/config-v1-backup/`. To return to an older
-build, wait until Payload Manager's boot autoload has finished, then stop ShadowMountPlus, save the current `config.ini`
-and `profiles.ini` separately, and restore `config.ini`, `autotune.ini` and `smb.json` from that backup. An autoload
-that is still running can launch the stored 1.7beta12 after those files are restored. Repin `shadowmountplus` to that
-older build and run [`update`](update.md) so the stored payload is replaced before the next autoload starts it. A
-source build uses the manifest you edited. The published image embeds its pin, so mount the repinned file and pass
-`--manifest /setup-manifest.json`, as described there. A `setup` rerun leaves the stored file as it is, so the next
-launch of 1.7beta12 migrates the restored files again.
-Settings changed after the migration are not converted back. The companion does not edit these files. Setup waits
-for VoidShell to list the title, and reads `/data/shadowmount/debug.log` for an `installed game` line only when
-VoidShell does not list it.
+`profiles.ini` (per game and image). The originals stay in `/data/shadowmount/config-v1-backup/`. Moving between these two
+pins does not require restoring v1 files. For an older build that uses v1, see [Rolling back ShadowMountPlus](update.md#rolling-back-shadowmountplus-to-configuration-v1).
+A `setup` rerun leaves the stored payload in place, so it cannot roll back either v2 pin.
+
+Companion does not edit these files. Setup waits for VoidShell to list the title, and reads `/data/shadowmount/debug.log`
+for an `installed game` line only when VoidShell does not list it.
 
 ## PS5 Web File Manager
 
+The manifest pins [v1.18](https://github.com/owendswang/ps5-web-file-manager/releases/tag/v1.18). Its separate
+`wfm-7zip-helper.elf` (upstream v26.06-1) remains unmanaged: Companion does not install, update, or check it.
 The ready check opens a TCP connection to port 8888 and waits up to 30 s. It passes when any service
-accepts that connection, and it does not check that Web File Manager is serving. When 8888 is already
-taken, the payload listens on the next free port, starting at 8889. The check still passes, because it
-only sees that port 8888 accepts a connection.
+accepts that connection; it does not verify the HTTP service, its version, or the helper. When 8888 is already
+taken, the payload tries the next free port, starting at 8889. The check cannot discover that port and can report
+ready just because the other listener accepts connections on 8888.
 
 ## Bumping a pin
 
