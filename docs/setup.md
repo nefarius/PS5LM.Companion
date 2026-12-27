@@ -29,6 +29,8 @@ The `docker` lines use the published [`containinger/ps5lm-companion`](https://hu
 
 In a container, mount `/data` so downloads are cached, and pass `--upgrade-payload-manager` because there is no terminal to ask.
 
+Exit codes: `0` nothing failed, `1` bad arguments or manifest, `2` a component is not working.
+
 ## Steps
 
 1. Payload Manager must answer on port 8084 and be 0.6.0 or newer. An older one is upgraded (below), after consent.
