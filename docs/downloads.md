@@ -4,18 +4,20 @@ The Downloads page estimates whether a search result can load on the selected co
 
 ## What the page shows
 
-Search results that include a parameter count get a rough chip, from the weights alone:
+Search results that include a parameter count get a rough chip based on estimated weights and the selected console's
+MoE streaming support:
 
 | Chip | Meaning |
 |---|---|
 | likely fits | A 4.5-bit quant, plus 1 GiB of reserve, fits in the free memory |
-| low-bit only | Only a 2.7-bit quant (about Q2_K) fits; a 4.5-bit quant does not |
-| too big | Even a 2.7-bit quant plus the reserve is larger than the free memory |
+| low-bit only | Without MoE streaming support, a 2.7-bit quant (about Q2_K) plus the reserve fits, but a 4.5-bit quant plus the reserve does not |
+| too big | Without MoE streaming support, even a 2.7-bit quant plus the reserve is larger than the free memory |
+| check files | With MoE streaming support, a 4.5-bit quant plus the reserve is larger than the free memory; lower-bit quants or streamed MoE files may still fit |
 
-A repository with no parameter count has no chip. The repository hint (`RepoFit`) is a weights-only estimate, not a
-verdict for a particular file; it does not account for MoE streaming. A switch, off by default, hides repositories
-whose chip says too big and files whose verdict is Too big. Leave it off when looking for streamed models: even a
-repository marked too big can contain a file that fits.
+A repository with no parameter count has no chip. The repository hint (`RepoFit`) is not a verdict for any
+particular file: open a repository marked **check files** to see which files fit. The hide-too-big switch is off
+by default and hides only repositories marked **too big** and files with a **Too big** verdict. Repositories
+marked **check files** stay visible.
 
 Opening a repository checks each top-level model file:
 

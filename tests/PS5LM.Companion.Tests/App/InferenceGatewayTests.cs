@@ -599,6 +599,28 @@ public sealed class InferenceGatewayTests
     }
 
     [Theory]
+    [InlineData("public.example", "public.example:8443", "http://public.example:8443", HttpStatusCode.OK)]
+    [InlineData("*.public.example", "chat.public.example:8443", "http://chat.public.example:8443", HttpStatusCode.OK)]
+    [InlineData("*.public.example", "chat.public.example:8443", "http://chat.public.example", HttpStatusCode.Forbidden)]
+    [InlineData("*;*.public.example", "public.example", "http://public.example", HttpStatusCode.Forbidden)]
+    [InlineData("*;*.public.example", "notpublic.example", "http://notpublic.example", HttpStatusCode.Forbidden)]
+    [InlineData("0.0.0.0;[::]", "public.example", "http://public.example", HttpStatusCode.Forbidden)]
+    public async Task Anonymous_inference_honors_scoped_host_patterns_and_still_requires_same_origin(
+        string allowedHosts, string host, string origin, HttpStatusCode expected)
+    {
+        await using var cluster = await Cluster.StartAsync(["a"], new Dictionary<string, string> { ["AllowedHosts"] = allowedHosts });
+        using var client = cluster.Factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/v1/chat/completions") { Content = Json("""{"model":"chat"}""") };
+        request.Headers.Host = host;
+        request.Headers.Add("Origin", origin);
+        request.Headers.Add("Sec-Fetch-Site", "same-origin");
+
+        using var response = await client.SendAsync(request);
+        Assert.Equal(expected, response.StatusCode);
+        Assert.Equal(expected == HttpStatusCode.OK ? 1 : 0, cluster.Upstreams["a"].Requests.Count);
+    }
+
+    [Theory]
     [InlineData("test")]
     [InlineData("benchmark")]
     public async Task Cross_site_browsers_cannot_trigger_authenticating_self_tests(string action)

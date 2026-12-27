@@ -4,6 +4,7 @@ using System.Text.Json;
 
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 
 using PS5LM.Companion.Core.Inference;
 using PS5LM.Companion.Infrastructure;
@@ -139,18 +140,31 @@ internal static class InferenceGateway
         if (string.IsNullOrWhiteSpace(options.AccessToken))
         {
             // Same-origin alone is not proof of intent on an anonymous LAN listener.
-            // Honor an explicit host allowlist without treating its default wildcard as consent.
+            // Honor explicit host patterns without treating match-all entries as consent.
             var host = request.Host.Host.TrimEnd('.');
             var configured = services.GetRequiredService<IConfiguration>()["AllowedHosts"];
-            if (!IsLocalHost(host)
-                && !(configured?.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-                    .Any(allowed => string.Equals(allowed.TrimEnd('.'), host, StringComparison.OrdinalIgnoreCase)) ?? false))
+            if (!IsLocalHost(host) && !IsExplicitlyAllowedHost(host, configured))
             {
                 return false;
             }
         }
 
         return IsSameOriginRequest(request);
+    }
+
+    private static bool IsExplicitlyAllowedHost(string host, string? configured)
+    {
+        if (host.Length == 0 || configured is null)
+        {
+            return false;
+        }
+
+        var patterns = configured.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(allowed => allowed.TrimEnd('.'))
+            .Where(allowed => allowed is not ("" or "*" or "0.0.0.0" or "[::]"))
+            .Select(allowed => new StringSegment(allowed))
+            .ToArray();
+        return HostString.MatchesAny(host, patterns);
     }
 
     private static bool IsLocalHost(string host) =>

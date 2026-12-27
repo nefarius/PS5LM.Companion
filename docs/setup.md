@@ -358,7 +358,9 @@ Browser clients using Companion's `/v1/...` must be on the Companion origin. Com
 before stripping `Origin` and `Sec-Fetch-*` headers on the server-to-server hop. The gateway preserves the
 configured console `Host` and doesn't override PS5LM's host rules. It never forwards the client's credentials;
 the console key and Companion's ingress authentication are separate. An anonymous Companion accepts inference
-and self-test requests only on local hostnames, literal IPs, or exact hostnames configured in `AllowedHosts`.
+and self-test requests only on local hostnames, literal IPs, or explicitly allowed hosts. In `AllowedHosts`,
+list exact hostnames or scoped patterns such as `*.example.com`, without ports. A match-all entry does not
+allow public hostnames through this check, and browser requests must still match the Companion origin, including its port.
 
 ## Not automated
 

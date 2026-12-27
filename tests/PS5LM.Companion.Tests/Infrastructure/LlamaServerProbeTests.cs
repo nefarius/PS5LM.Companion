@@ -156,11 +156,10 @@ public sealed class LlamaServerProbeTests
         await using var server = await FakeUpstream.StartAsync("console");
         var host = IPAddress.Loopback;
         using var dns = new ConsoleDnsCache(TimeProvider.System, TimeSpan.Zero, (_, _, _) => Task.FromResult(new[] { host }));
-        var reads = 0;
+        var readPeers = new List<IPAddress>();
         var keys = new ConsoleLlamaApiKey((peer, _) =>
         {
-            Assert.Equal(IPAddress.Loopback, peer);
-            reads++;
+            readPeers.Add(peer);
             host = IPAddress.Parse("127.0.0.2");
             return Task.FromResult<string?>("console-secret");
         }, TimeProvider.System);
@@ -182,11 +181,11 @@ public sealed class LlamaServerProbeTests
 
         var origin = new Uri($"http://console.lan:{server.Port}");
         Assert.Equal(IPAddress.Loopback, await LlamaServerProbe.VerifyDirectAsync(dns, origin, "m.gguf", CancellationToken.None, keys));
-        Assert.Equal(1, reads);
+        Assert.Equal(IPAddress.Loopback, Assert.Single(readPeers));
         Assert.All(server.Requests, request => Assert.Equal($"console.lan:{server.Port}", request.Headers["Host"]));
         Assert.Contains(server.Requests, request => request.Headers.TryGetValue("Authorization", out var value) && value == "Bearer console-secret");
         Assert.Null(await LlamaServerProbe.VerifyDirectAsync(dns, origin, "m.gguf", CancellationToken.None, keys));
-        Assert.Equal(1, reads);
+        Assert.Equal(IPAddress.Loopback, Assert.Single(readPeers));
     }
 
     [Fact]

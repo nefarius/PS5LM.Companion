@@ -334,8 +334,10 @@ else
         _target = null;
     }
 
+    // Both planner capabilities can change without moving the state folder.
     private static string BudgetKey(string consoleId, Core.Discovery.Installation? installation) =>
-        $"{consoleId}:{installation?.StateRoot?.FtpPath ?? "none"}:{ModelBudget.SupportsMoeStream(installation)}";
+        $"{consoleId}:{installation?.StateRoot?.FtpPath ?? "none"}:"
+        + $"{ModelBudget.SupportsAsymmetricKv(installation)}:{ModelBudget.SupportsMoeStream(installation)}";
 
     private async Task RefreshBudgetAsync()
     {
