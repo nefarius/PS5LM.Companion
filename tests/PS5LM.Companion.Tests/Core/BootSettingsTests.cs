@@ -525,16 +525,19 @@ public sealed class BootSettingsTests
     }
 
     [Theory]
-    [InlineData("1b9d2714729440f52a9e637f626027fa3ccfc8f3ebd56c723095ad4d6b31b922")] // v1.0.0-beta2
-    [InlineData("7a3dcbaef129e78a1bac3a5b7044ba8ff1fcb03a1e762a00ef32ab5a638e993b")] // v1.0.0-beta7
-    public void A_prior_v1_pin_sha_stays_external_when_the_manifest_moves(string priorPin)
+    [InlineData("1b9d2714729440f52a9e637f626027fa3ccfc8f3ebd56c723095ad4d6b31b922", "repo/onionhen@v0.9.0")] // v1.0.0-beta2
+    [InlineData("7a3dcbaef129e78a1bac3a5b7044ba8ff1fcb03a1e762a00ef32ab5a638e993b", "repo/onionhen@v0.9.0")] // v1.0.0-beta7
+    [InlineData("f2d4877d42f0a8ecb5595772eea76ecc415da4a71084e89151d745adf32c5515", "local/onionhen")] // v1.0.0-beta9
+    [InlineData("f2d4877d42f0a8ecb5595772eea76ecc415da4a71084e89151d745adf32c5515", "repo/onionhen@v0.9.0")] // v1.0.0-beta9
+    public void A_prior_v1_pin_sha_stays_external_when_the_manifest_moves(string priorPin, string slot)
     {
         var manifest = SetupManifest.LoadEmbedded();
         var pinSha = manifest.Payloads.Single(payload => payload.Id == "onionhen").Sha256;
 
+        Assert.NotEqual(pinSha, priorPin);
         Assert.Equal(
             OnionHenKstuffMode.ExternalRequired,
-            BootSettings.ClassifyStoredOnionHenFromSignals(priorPin, pinSha, "repo/onionhen@v0.9.0", manifest, hasStoredOnion: true));
+            BootSettings.ClassifyStoredOnionHenFromSignals(priorPin, pinSha, slot, manifest, hasStoredOnion: true));
     }
 
     [Fact]

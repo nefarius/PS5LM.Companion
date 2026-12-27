@@ -58,9 +58,9 @@
     {
       "id": "onionhen",
       "name": "OnionHEN",
-      "version": "v1.0.0-beta9",
-      "url": "https://github.com/aydencharles/onionHEN/releases/download/v1.0.0-beta9/OnionHEN.elf",
-      "sha256": "f2d4877d42f0a8ecb5595772eea76ecc415da4a71084e89151d745adf32c5515",
+      "version": "v1.0.0-beta10",
+      "url": "https://github.com/aydencharles/onionHEN/releases/download/v1.0.0-beta10/OnionHEN.elf",
+      "sha256": "5da49a32c9b555e075834224e10ef788bf6b8fb0978ddb7dac501795b2b0f44b",
       "ready": { "processes": ["onion_daemon.elf", "onion_util.elf"] },
       "delayAfterMs": 25000,
       "readyTimeoutSeconds": 60
@@ -68,9 +68,9 @@
     {
       "id": "shadowmountplus",
       "name": "ShadowMountPlus",
-      "version": "1.7beta12",
-      "url": "https://github.com/drakmor/ShadowMountPlus/releases/download/1.7beta12/shadowmountplus.elf",
-      "sha256": "8755172ec9bef1bff5453ea75606e0caf7c41b5963f94f5a1087e7e8c6d9b1bd",
+      "version": "1.17beta13b",
+      "url": "https://github.com/drakmor/ShadowMountPlus/releases/download/1.17beta13b/shadowmountplus.elf",
+      "sha256": "ae28a25402ffa3d11edf0de835aab052d2514ac7b1a4b0a50c38ddb853b5986e",
       "ready": { "processes": ["shadowmountplus.elf"] },
       "delayAfterMs": 5000,
       "readyTimeoutSeconds": 30,
@@ -79,9 +79,9 @@
     {
       "id": "ps5-web-file-manager",
       "name": "PS5 Web File Manager",
-      "version": "v1.17",
-      "url": "https://github.com/owendswang/ps5-web-file-manager/releases/download/v1.17/web-file-mgr-v1.17.elf",
-      "sha256": "0f15a7c4599b95f9e587ed72453b05dec117187dd6f2724c913d58050f2b0b06",
+      "version": "v1.18",
+      "url": "https://github.com/owendswang/ps5-web-file-manager/releases/download/v1.18/web-file-mgr-v1.18.elf",
+      "sha256": "256cea35bffa7e3135561af3dab61e6aa258e91ecd6b6b41348e9a5f382cd9f8",
       "ready": { "port": 8888 },
       "readyTimeoutSeconds": 30
     }

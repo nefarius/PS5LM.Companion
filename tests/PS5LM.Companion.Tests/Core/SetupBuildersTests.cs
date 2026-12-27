@@ -23,8 +23,8 @@ public sealed class SetupBuildersTests
         Assert.Equal(25000, manifest.Payloads.Single(p => p.Id == "onionhen").DelayAfterMs);
         Assert.Equal("0.6.6", manifest.PayloadManager.Version);
         Assert.Equal("pldmgr_v0.6.6.elf", manifest.PayloadManager.FileName);
-        Assert.Equal("v1.0.0-beta9", manifest.Payloads.Single(p => p.Id == "onionhen").Version);
-        Assert.Equal("v1.17", manifest.Payloads.Single(p => p.Id == "ps5-web-file-manager").Version);
+        Assert.Equal("v1.0.0-beta10", manifest.Payloads.Single(p => p.Id == "onionhen").Version);
+        Assert.Equal("v1.18", manifest.Payloads.Single(p => p.Id == "ps5-web-file-manager").Version);
         Assert.Equal(5000, manifest.Payloads.Single(p => p.Id == "shadowmountplus").DelayAfterMs);
         Assert.Equal(
             "local/elfldr,!6000,local/kstuff-lite,!8000,local/ftpsrv,!3000,local/voidshell,!3000,local/onionhen,!25000,local/shadowmountplus,!5000,local/ps5-web-file-manager",
@@ -39,6 +39,8 @@ public sealed class SetupBuildersTests
         Assert.Equal("/data/voidshell/www/index.html", dashboard.Target);
         Assert.False(voidshell.SelfReplacing);
         var shadow = manifest.Payloads.Single(p => p.Id == "shadowmountplus");
+        Assert.Equal("1.17beta13b", shadow.Version);
+        Assert.Equal("https://github.com/drakmor/ShadowMountPlus/releases/download/1.17beta13b/shadowmountplus.elf", shadow.Url);
         Assert.True(shadow.SelfReplacing);
         Assert.Null(shadow.PidFile);
         Assert.False(shadow.HandoffWhileTitleRuns);
