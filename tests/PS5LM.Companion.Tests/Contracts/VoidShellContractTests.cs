@@ -129,6 +129,19 @@ public sealed class VoidShellContractTests
     }
 
     [Fact]
+    public async Task Stats_with_the_frozen_version_do_not_need_the_version_endpoint()
+    {
+        var handler = new LibraryHandler("library.json", "stats.json", "V1.1");
+        var http = new HttpClient(handler) { BaseAddress = new Uri("http://voidshell.test/") };
+
+        var snapshot = await new VoidShellClient(http).ProbeAsync(CancellationToken.None);
+
+        Assert.True(snapshot.Available);
+        Assert.Equal("V1.1", snapshot.Version);
+        Assert.Equal(["/api/stats", "/api/library"], handler.Paths);
+    }
+
+    [Fact]
     public async Task Stats_without_a_firmware_field_leave_it_unknown()
     {
         var snapshot = await Probe("library.json", "stats-idle.json", "V1.1.1-nefarius.2");
@@ -154,8 +167,11 @@ public sealed class VoidShellContractTests
 
     private sealed class LibraryHandler(string library, string stats, string version) : HttpMessageHandler
     {
+        public List<string> Paths { get; } = [];
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            Paths.Add(request.RequestUri!.AbsolutePath);
             var name = request.RequestUri!.AbsolutePath switch
             {
                 "/api/version" => "version.json",

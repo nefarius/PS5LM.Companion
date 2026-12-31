@@ -67,5 +67,11 @@ internal sealed class FakeElfldrProbe : IElfldrProbe
 {
     public bool Listening { get; set; }
 
-    public Task<bool> IsListeningAsync(CancellationToken cancellationToken) => Task.FromResult(Listening);
+    public int Calls { get; private set; }
+
+    public Task<bool> IsListeningAsync(CancellationToken cancellationToken)
+    {
+        Calls++;
+        return Task.FromResult(Listening);
+    }
 }

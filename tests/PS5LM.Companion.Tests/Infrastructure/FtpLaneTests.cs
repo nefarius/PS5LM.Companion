@@ -18,6 +18,16 @@ public sealed class FtpLaneTests
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(5);
 
     [Fact]
+    public async Task A_finished_session_sends_quit_before_the_socket_closes()
+    {
+        await using var server = await GatedFtpServer.StartAsync();
+        using var fs = Client(server.Port);
+
+        Assert.False(await fs.FileExistsAsync("/missing/file", CancellationToken.None).WaitAsync(Bound));
+        Assert.Contains("QUIT", server.Transcript, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_listing_completes_while_an_upload_holds_the_bulk_lane()
     {
         await using var server = await GatedFtpServer.StartAsync(holdUploads: true);

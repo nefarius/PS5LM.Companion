@@ -480,9 +480,31 @@ public sealed class CompanionStatusServiceTests
         _time.Advance(TimeSpan.FromSeconds(1));
         var status = await service.RefreshAsync(CancellationToken.None);
 
-        // The cached installation is dropped when FTP fails, and the status turns disconnected.
+        // A transient FTP miss reports disconnected and keeps the last successful installation.
         Assert.Equal(CompanionLifecycle.Disconnected, status.Lifecycle);
-        Assert.Null(service.LastInstallation);
+        Assert.NotNull(service.LastInstallation);
+    }
+
+    [Fact]
+    public async Task A_transient_ftp_failure_does_not_rediscover_on_the_next_poll()
+    {
+        var fs = ConsoleFixtures.PS5LMInstalled();
+        var service = Create(fs);
+        await service.RefreshAsync(CancellationToken.None);
+        var listed = fs.ListedPaths.ToList();
+
+        fs.Unreachable = true;
+        _time.Advance(TimeSpan.FromSeconds(1));
+        await service.RefreshAsync(CancellationToken.None);
+
+        fs.Unreachable = false;
+        _time.Advance(TimeSpan.FromSeconds(1));
+        await service.RefreshAsync(CancellationToken.None);
+
+        Assert.Equal(1, listed.Count(path => path == "/data/homebrew"));
+        Assert.Equal(1, fs.ListedPaths.Count(path => path == "/data/homebrew"));
+        Assert.Equal("/data/PS5LM", fs.ListedPaths[^1]);
+        Assert.DoesNotContain("/data/homebrew", fs.ListedPaths.Skip(listed.Count));
     }
 
     [Fact]
@@ -493,13 +515,51 @@ public sealed class CompanionStatusServiceTests
 
         var first = await service.RefreshAsync(CancellationToken.None);
         var listed = fs.Lists;
+        Assert.Equal(1, fs.ListedPaths.Count(path => path == "/data/PS5LM"));
         var second = await service.RefreshAsync(CancellationToken.None);
 
         Assert.True(first.Capabilities.SettingsRead);
         Assert.False(first.CommandPending);
         Assert.True(second.Capabilities.SettingsRead);
         Assert.Equal(0, fs.ExistsChecks);
+        Assert.Equal(2, listed);
+        Assert.Equal(2, fs.ListedPaths.Count(path => path == "/data/PS5LM"));
         Assert.Equal(listed + 1, fs.Lists);
+    }
+
+    [Fact]
+    public async Task A_discovery_tick_lists_the_state_root_only_once()
+    {
+        var fs = ConsoleFixtures.PS5LMInstalled(contentVersion: "01.009.001");
+        var service = Create(fs);
+
+        await service.RefreshAsync(CancellationToken.None);
+        _time.Advance(TimeSpan.FromSeconds(_options.DiscoveryCacheSeconds));
+        await service.RefreshAsync(CancellationToken.None);
+
+        Assert.Equal(2, fs.ListedPaths.Count(path => path == "/data/homebrew"));
+        Assert.Equal(2, fs.ListedPaths.Count(path => path == "/data/PS5LM"));
+    }
+
+    [Fact]
+    public async Task The_elfldr_probe_is_cached_until_discovery_expires_or_is_invalidated()
+    {
+        var elfldr = new FakeElfldrProbe { Listening = true };
+        var service = new CompanionStatusService(
+            _options, ConsoleFixtures.PS5LMInstalled(), _llama, _sensors, new FakePayloadCatalog(), elfldr, _tracker, _time);
+
+        await service.RefreshAsync(CancellationToken.None);
+        _time.Advance(TimeSpan.FromSeconds(1));
+        await service.RefreshAsync(CancellationToken.None);
+        Assert.Equal(1, elfldr.Calls);
+
+        service.InvalidateInstallation();
+        await service.RefreshAsync(CancellationToken.None);
+        Assert.Equal(2, elfldr.Calls);
+
+        _time.Advance(TimeSpan.FromSeconds(_options.DiscoveryCacheSeconds));
+        await service.RefreshAsync(CancellationToken.None);
+        Assert.Equal(3, elfldr.Calls);
     }
 
     [Fact]

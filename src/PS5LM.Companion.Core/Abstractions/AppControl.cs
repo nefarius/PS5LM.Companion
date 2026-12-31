@@ -58,4 +58,9 @@ public interface IAppControlProvider
     Task<AppProviderSnapshot> ProbeAsync(CancellationToken cancellationToken);
 
     Task<AppLaunchResult> LaunchAsync(string titleId, CancellationToken cancellationToken);
+
+    /// <summary>Drops any cached library so the next probe reads it again. Default is a no-op.</summary>
+    void InvalidateCache()
+    {
+    }
 }

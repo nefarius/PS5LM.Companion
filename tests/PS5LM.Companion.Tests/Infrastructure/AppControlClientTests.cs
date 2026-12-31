@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text;
 
+using Microsoft.Extensions.Time.Testing;
+
 using Polly.Timeout;
 
 using PS5LM.Companion.Core.Abstractions;
@@ -167,11 +169,11 @@ public sealed class AppControlClientTests
     public async Task The_fork_reports_its_semver_next_to_the_unchanged_version_and_upstream_has_none()
     {
         var fork = new VoidShellClient(Client(
-            r => r.RequestUri!.AbsolutePath == "/api/version" ? Json("""{"version":"V1.1","semver":" 1.1.1-nefarius.4 "}""") : VoidShell(r),
+            r => r.RequestUri!.AbsolutePath == "/api/stats" ? Json("""{"state":"GAME","active_game":"PPSA9957","version":"V1.1","semver":" 1.1.1-nefarius.4 "}""") : VoidShell(r),
             out _));
         var upstream = new VoidShellClient(Client(VoidShell, out _));
         var malformed = new VoidShellClient(Client(
-            r => r.RequestUri!.AbsolutePath == "/api/version" ? Json("""{"version":"V1.1","semver":7}""") : VoidShell(r),
+            r => r.RequestUri!.AbsolutePath == "/api/stats" ? Json("""{"state":"GAME","active_game":"PPSA9957","version":"V1.1","semver":7}""") : VoidShell(r),
             out _));
 
         var forkSnapshot = await fork.ProbeAsync(CancellationToken.None);
@@ -189,7 +191,7 @@ public sealed class AppControlClientTests
     public async Task A_version_body_with_only_semver_is_still_VoidShell()
     {
         var client = new VoidShellClient(Client(
-            r => r.RequestUri!.AbsolutePath == "/api/version" ? Json("""{"semver":"1.2.0"}""") : VoidShell(r),
+            r => r.RequestUri!.AbsolutePath == "/api/stats" ? Json("""{"state":"GAME","running_app":"PPSA99575","semver":"1.2.0"}""") : VoidShell(r),
             out _));
 
         var snapshot = await client.ProbeAsync(CancellationToken.None);
@@ -197,6 +199,51 @@ public sealed class AppControlClientTests
         Assert.True(snapshot.Available);
         Assert.Null(snapshot.Version);
         Assert.Equal("1.2.0", snapshot.SemVer);
+    }
+
+    [Fact]
+    public async Task Stats_with_a_version_skips_the_version_endpoint()
+    {
+        var client = new VoidShellClient(Client(VoidShell, out var handler));
+
+        var snapshot = await client.ProbeAsync(CancellationToken.None);
+
+        Assert.True(snapshot.Available);
+        Assert.Equal("V1.1", snapshot.Version);
+        Assert.Equal(["/api/stats", "/api/library"], handler.Requests.Select(request => request.RequestUri!.AbsolutePath).ToArray());
+    }
+
+    [Fact]
+    public async Task Stats_without_a_version_falls_back_to_the_version_endpoint()
+    {
+        var client = new VoidShellClient(Client(
+            r => r.RequestUri!.AbsolutePath == "/api/stats" ? Json("""{"state":"GAME","active_game":"PPSA9957"}""") : VoidShell(r),
+            out var handler));
+
+        var snapshot = await client.ProbeAsync(CancellationToken.None);
+
+        Assert.True(snapshot.Available);
+        Assert.Equal("V1.1", snapshot.Version);
+        Assert.Equal(["/api/stats", "/api/version", "/api/library"], handler.Requests.Select(request => request.RequestUri!.AbsolutePath).ToArray());
+    }
+
+    [Fact]
+    public async Task A_cached_library_is_reused_until_it_expires_or_a_launch_runs()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 10, 23, 12, 0, 0, TimeSpan.Zero));
+        var client = new VoidShellClient(Client(VoidShell, out var handler), time: time, libraryCacheSeconds: 30);
+
+        await client.ProbeAsync(CancellationToken.None);
+        await client.ProbeAsync(CancellationToken.None);
+        Assert.Equal(1, handler.Requests.Count(request => request.RequestUri!.AbsolutePath == "/api/library"));
+
+        time.Advance(TimeSpan.FromSeconds(30));
+        await client.ProbeAsync(CancellationToken.None);
+        Assert.Equal(2, handler.Requests.Count(request => request.RequestUri!.AbsolutePath == "/api/library"));
+
+        await client.LaunchAsync("PPSA99575", CancellationToken.None);
+        await client.ProbeAsync(CancellationToken.None);
+        Assert.Equal(3, handler.Requests.Count(request => request.RequestUri!.AbsolutePath == "/api/library"));
     }
 
     [Fact]
