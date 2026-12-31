@@ -58,9 +58,9 @@
     {
       "id": "onionhen",
       "name": "OnionHEN",
-      "version": "v1.0.0-beta10",
-      "url": "https://github.com/aydencharles/onionHEN/releases/download/v1.0.0-beta10/OnionHEN.elf",
-      "sha256": "5da49a32c9b555e075834224e10ef788bf6b8fb0978ddb7dac501795b2b0f44b",
+      "version": "v1.1.0",
+      "url": "https://github.com/aydencharles/onionHEN/releases/download/v1.1.0/OnionHEN.elf",
+      "sha256": "a88f144b6b4b9c034ed54589be2193dcfa05c913f7391f5071ed78d5b5c36b67",
       "ready": { "processes": ["onion_daemon.elf", "onion_util.elf"] },
       "delayAfterMs": 25000,
       "readyTimeoutSeconds": 60
