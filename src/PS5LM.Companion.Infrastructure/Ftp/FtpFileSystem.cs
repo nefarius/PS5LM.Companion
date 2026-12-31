@@ -33,6 +33,9 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
     /// <summary>Waiting this long behind another operation is worth a log line.</summary>
     private static readonly TimeSpan SlowGateWait = TimeSpan.FromSeconds(1);
 
+    /// <summary>How long a clean QUIT may take before the session is disposed anyway.</summary>
+    private static readonly TimeSpan QuitTimeout = TimeSpan.FromSeconds(1);
+
     /// <summary>How long undoing or tidying up after a move may take, independent of the caller's token.</summary>
     private static readonly TimeSpan RecoveryTimeout = TimeSpan.FromSeconds(15);
 
@@ -490,7 +493,7 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
                 logger.LogWarning(
-                    "FTP {Operation} on {Host}:{Port} timed out connecting after {ElapsedMs} ms",
+                    "FTP {Operation} on {Host}:{Port} timed out resolving host after {ElapsedMs} ms",
                     name, options.Host, options.FtpPort, (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                 throw new ConsoleUnreachableException($"Timed out connecting to {options.Host}:{options.FtpPort}.");
             }
@@ -542,7 +545,7 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
             {
                 if (client is not null)
                 {
-                    await client.DisposeAsync();
+                    await CloseAsync(client);
                 }
             }
         }
@@ -608,6 +611,37 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
         var hold = new HeldAddress(this, _held.Value, dns?.HoldHost(options.Host));
         _held.Value = hold;
         return ValueTask.FromResult<IAsyncDisposable>(hold);
+    }
+
+    /// <summary>
+    /// Sends QUIT so ftpsrv can close with FIN, then disposes the session. Transport and timeout errors are ignored:
+    /// the operation already finished, and a stuck QUIT must not hold the lane.
+    /// </summary>
+    private static async Task CloseAsync(AsyncFtpClient client)
+    {
+        try
+        {
+            if (client.IsConnected)
+            {
+                using var quit = new CancellationTokenSource(QuitTimeout);
+                await client.Disconnect(quit.Token);
+            }
+        }
+        catch (Exception)
+        {
+            // QUIT is best-effort. Disposal still has to run, and a close error must not mask the operation.
+        }
+        finally
+        {
+            try
+            {
+                await client.DisposeAsync();
+            }
+            catch (Exception)
+            {
+                // The caller already finished the FTP operation.
+            }
+        }
     }
 
     private async Task<IReadOnlyList<string>> ConnectTargetsAsync(CancellationToken cancellationToken)

@@ -49,6 +49,9 @@ internal sealed class FakeFileSystem : IPS5FileSystem
     /// <summary>How many directory listings were requested.</summary>
     public int Lists { get; private set; }
 
+    /// <summary>Paths passed to <see cref="TryListAsync"/>, in order.</summary>
+    public List<string> ListedPaths { get; } = [];
+
     /// <summary>How many single-file existence checks were requested.</summary>
     public int ExistsChecks { get; private set; }
 
@@ -144,6 +147,7 @@ internal sealed class FakeFileSystem : IPS5FileSystem
     public Task<IReadOnlyList<RemoteEntry>?> TryListAsync(string path, CancellationToken cancellationToken)
     {
         Lists++;
+        ListedPaths.Add(path);
         return Run<IReadOnlyList<RemoteEntry>?>(() =>
         {
             var trimmed = path.TrimEnd('/');

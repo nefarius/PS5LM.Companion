@@ -21,7 +21,8 @@ public sealed class ComponentUpdateService
     private ComponentUpdateSnapshot _snapshot = ComponentUpdateSnapshot.Empty;
     private IReadOnlyList<ComponentUpdate> _live = [];
     private string? _managerVersion;
-    private string? _voidShellSemVer;
+    private string? _lastKnownManagerVersion;
+    private string? _lastKnownVoidShellSemVer;
     private bool _seenLive;
     private TaskCompletionSource _due = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -62,23 +63,41 @@ public sealed class ComponentUpdateService
         }
     }
 
-    /// <summary>Remembers the latest live flags and requests an early hash check when a version string changes.</summary>
+    /// <summary>
+    /// Remembers the latest live flags and requests an early hash check when a previously observed non-empty
+    /// version is replaced by a different non-empty version. A timed-out probe that returns null, and the next
+    /// poll that recovers the same version, do not schedule a hash check.
+    /// </summary>
     public void NoteLive(IReadOnlyList<ComponentUpdate> live, string? managerVersion, string? voidShellSemVer)
     {
         bool request;
         lock (_stateGate)
         {
             _live = live;
-            var changed = !string.Equals(_managerVersion, managerVersion, StringComparison.Ordinal)
-                          || !string.Equals(_voidShellSemVer, voidShellSemVer, StringComparison.Ordinal);
+            var changed = ObservedVersionChanged(_lastKnownManagerVersion, managerVersion)
+                          || ObservedVersionChanged(_lastKnownVoidShellSemVer, voidShellSemVer);
             request = changed && _seenLive && _snapshot.CheckedAt is not null;
             _managerVersion = managerVersion;
-            _voidShellSemVer = voidShellSemVer;
+            RememberVersion(ref _lastKnownManagerVersion, managerVersion);
+            RememberVersion(ref _lastKnownVoidShellSemVer, voidShellSemVer);
             _seenLive = true;
             if (request)
             {
                 _due.TrySetResult();
             }
+        }
+    }
+
+    private static bool ObservedVersionChanged(string? lastKnown, string? observed) =>
+        !string.IsNullOrWhiteSpace(observed)
+        && !string.IsNullOrWhiteSpace(lastKnown)
+        && !string.Equals(lastKnown, observed, StringComparison.Ordinal);
+
+    private static void RememberVersion(ref string? lastKnown, string? observed)
+    {
+        if (!string.IsNullOrWhiteSpace(observed))
+        {
+            lastKnown = observed;
         }
     }
 

@@ -8,94 +8,97 @@ using PS5LM.Companion.Core.Abstractions;
 namespace PS5LM.Companion.Infrastructure.Http;
 
 /// <summary>
-/// REST API of the required nefarius VoidShell fork (port 7007 by default): <c>/api/version</c>, <c>/api/library</c>,
-/// <c>/api/stats</c> (<c>running_app</c> and <c>firmware</c>) and <c>POST /api/launch</c> with the title ID as plain text. Releases from <c>v1.1.1-nefarius.4</c> also serve
+/// REST API of the required nefarius VoidShell fork (port 7007 by default): <c>/api/stats</c> (version, <c>semver</c>,
+/// <c>running_app</c> and <c>firmware</c>), <c>/api/library</c>, <c>/api/version</c> when stats omits both version fields,
+/// and <c>POST /api/launch</c> with the title ID as plain text. Releases from <c>v1.1.1-nefarius.4</c> also serve
 /// <c>GET /api/processes</c> and <c>POST /api/kill</c> (pid as plain text), used to stop a stuck Payload Manager.
 /// The JSON <c>version</c> field is frozen at <c>V1.1</c> and deprecated; <c>semver</c> is the canonical release
 /// (absent on upstream and older fork builds). A probe accepts the port when either field is a non-empty string.
 /// Upstream-shaped stats are still accepted. Transport failures are an unavailable snapshot.
 /// </summary>
-public sealed class VoidShellClient(HttpClient http, HttpClient? launchHttp = null) : IAppControlProvider, IProcessControl
+public sealed class VoidShellClient(
+    HttpClient http,
+    HttpClient? launchHttp = null,
+    TimeProvider? time = null,
+    int libraryCacheSeconds = 0) : IAppControlProvider, IProcessControl
 {
     public const int LaunchWaitTimeoutMs = 10_000;
     public static readonly TimeSpan LaunchHttpTimeout = TimeSpan.FromSeconds(15);
 
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly Lock _libraryGate = new();
+    private LibraryCache? _library;
+    private int _libraryGeneration;
+
     public AppProviderKind Kind => AppProviderKind.VoidShell;
+
+    public void InvalidateCache()
+    {
+        lock (_libraryGate)
+        {
+            _libraryGeneration++;
+            _library = null;
+        }
+    }
 
     public async Task<AppProviderSnapshot> ProbeAsync(CancellationToken cancellationToken)
     {
         try
         {
-            using var versionDoc = await GetJsonAsync("api/version", cancellationToken);
-            if (versionDoc is null)
-            {
-                return AppProviderSnapshot.Unavailable(Kind, "Port answered but is not VoidShell.");
-            }
-
-            var version = ReadNonEmptyString(versionDoc.RootElement, "version");
-            var semVer = ReadNonEmptyString(versionDoc.RootElement, "semver");
+            // The nefarius fork already reports version and semver on /api/stats. Querying stats first
+            // lets a poll skip /api/version when those fields are present. Connection: close on VoidShell
+            // means each skipped request is one fewer short-lived TCP session.
+            using var stats = await GetJsonAsync("api/stats", cancellationToken);
+            var version = stats is null ? null : ReadNonEmptyString(stats.RootElement, "version");
+            var semVer = stats is null ? null : ReadNonEmptyString(stats.RootElement, "semver");
             if (version is null && semVer is null)
             {
-                return AppProviderSnapshot.Unavailable(Kind, "Port answered but is not VoidShell.");
+                using var versionDoc = await GetJsonAsync("api/version", cancellationToken);
+                if (versionDoc is null)
+                {
+                    return AppProviderSnapshot.Unavailable(Kind, "Port answered but is not VoidShell.");
+                }
+
+                version = ReadNonEmptyString(versionDoc.RootElement, "version");
+                semVer = ReadNonEmptyString(versionDoc.RootElement, "semver");
+                if (version is null && semVer is null)
+                {
+                    return AppProviderSnapshot.Unavailable(Kind, "Port answered but is not VoidShell.");
+                }
             }
 
-            var installed = new List<string>();
-            using (var library = await GetJsonAsync("api/library", cancellationToken))
+            var installed = await ReadLibraryAsync(cancellationToken);
+            if (installed is null)
             {
-                if (library is null)
-                {
-                    return AppProviderSnapshot.Unavailable(Kind, "VoidShell's library could not be read.");
-                }
-
-                if (!library.RootElement.TryGetProperty("games", out var games) || games.ValueKind != JsonValueKind.Array)
-                {
-                    return AppProviderSnapshot.Unavailable(Kind, "VoidShell's library could not be read.");
-                }
-
-                foreach (var game in games.EnumerateArray())
-                {
-                    if (game.ValueKind != JsonValueKind.Object)
-                    {
-                        continue;
-                    }
-
-                    var exists = !game.TryGetProperty("exists", out var existsElement) || existsElement.ValueKind != JsonValueKind.False;
-                    if (exists && game.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String && id.GetString() is { Length: > 0 } value)
-                    {
-                        installed.Add(value);
-                    }
-                }
+                return AppProviderSnapshot.Unavailable(Kind, "VoidShell's library could not be read.");
             }
 
             var runningKnown = false;
             string? firmware = null;
             string? active = null;
-            using (var stats = await GetJsonAsync("api/stats", cancellationToken))
+            if (stats is not null)
             {
-                if (stats is not null)
+                runningKnown = true;
+                if (stats.RootElement.TryGetProperty("firmware", out var firmwareElement) && firmwareElement.ValueKind == JsonValueKind.String
+                    && firmwareElement.GetString() is { Length: > 0 } text)
                 {
-                    runningKnown = true;
-                    if (stats.RootElement.TryGetProperty("firmware", out var firmwareElement) && firmwareElement.ValueKind == JsonValueKind.String
-                        && firmwareElement.GetString() is { Length: > 0 } text)
-                    {
-                        firmware = text.Trim();
-                    }
+                    firmware = text.Trim();
+                }
 
-                    var state = stats.RootElement.TryGetProperty("state", out var stateElement) && stateElement.ValueKind == JsonValueKind.String
-                        ? stateElement.GetString()
-                        : null;
-                    if (stats.RootElement.TryGetProperty("running_app", out var running) && running.ValueKind == JsonValueKind.String)
-                    {
-                        // The fork reports the running big app regardless of focus; empty means nothing runs.
-                        active = running.GetString();
-                    }
-                    else if (stats.RootElement.TryGetProperty("active_game", out var game) && game.ValueKind == JsonValueKind.String
-                        && (state is null || string.Equals(state, "GAME", StringComparison.OrdinalIgnoreCase)))
-                    {
-                        // Upstream: active_game keeps the last title after it exits and follows focus, so only
-                        // state GAME counts (MENU is the system UI). Without a state field, trust the title.
-                        active = game.GetString();
-                    }
+                var state = stats.RootElement.TryGetProperty("state", out var stateElement) && stateElement.ValueKind == JsonValueKind.String
+                    ? stateElement.GetString()
+                    : null;
+                if (stats.RootElement.TryGetProperty("running_app", out var running) && running.ValueKind == JsonValueKind.String)
+                {
+                    // The fork reports the running big app regardless of focus; empty means nothing runs.
+                    active = running.GetString();
+                }
+                else if (stats.RootElement.TryGetProperty("active_game", out var game) && game.ValueKind == JsonValueKind.String
+                    && (state is null || string.Equals(state, "GAME", StringComparison.OrdinalIgnoreCase)))
+                {
+                    // Upstream: active_game keeps the last title after it exits and follows focus, so only
+                    // state GAME counts (MENU is the system UI). Without a state field, trust the title.
+                    active = game.GetString();
                 }
             }
 
@@ -106,6 +109,62 @@ public sealed class VoidShellClient(HttpClient http, HttpClient? launchHttp = nu
             return AppProviderSnapshot.Unavailable(Kind, ex.Message);
         }
     }
+
+    private async Task<IReadOnlyList<string>?> ReadLibraryAsync(CancellationToken cancellationToken)
+    {
+        var cache = TimeSpan.FromSeconds(libraryCacheSeconds);
+        int generation;
+        lock (_libraryGate)
+        {
+            generation = _libraryGeneration;
+            if (_library is { } cached && cache > TimeSpan.Zero && cached.Generation == generation)
+            {
+                var age = _time.GetElapsedTime(cached.FetchedAt);
+                if (age >= TimeSpan.Zero && age < cache)
+                {
+                    return cached.Titles;
+                }
+            }
+        }
+
+        using var library = await GetJsonAsync("api/library", cancellationToken);
+        if (library is null
+            || !library.RootElement.TryGetProperty("games", out var games)
+            || games.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var installed = new List<string>();
+        foreach (var game in games.EnumerateArray())
+        {
+            if (game.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            var exists = !game.TryGetProperty("exists", out var existsElement) || existsElement.ValueKind != JsonValueKind.False;
+            if (exists && game.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String && id.GetString() is { Length: > 0 } value)
+            {
+                installed.Add(value);
+            }
+        }
+
+        if (cache > TimeSpan.Zero)
+        {
+            lock (_libraryGate)
+            {
+                if (_libraryGeneration == generation)
+                {
+                    _library = new LibraryCache(installed, _time.GetTimestamp(), generation);
+                }
+            }
+        }
+
+        return installed;
+    }
+
+    private sealed record LibraryCache(IReadOnlyList<string> Titles, long FetchedAt, int Generation);
 
     public async Task<AppLaunchResult> LaunchAsync(string titleId, CancellationToken cancellationToken)
     {
@@ -123,19 +182,23 @@ public sealed class VoidShellClient(HttpClient http, HttpClient? launchHttp = nu
             {
                 await response.Content.LoadIntoBufferAsync(64 * 1024, deadline.Token);
                 using var body = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(deadline.Token));
+                InvalidateCache();
                 return LaunchReply((int)response.StatusCode, body.RootElement, titleId);
             }
             catch (Exception ex) when (ex is JsonException or HttpRequestException or IOException)
             {
+                InvalidateCache();
                 return LaunchReply((int)response.StatusCode, default, titleId);
             }
         }
         catch (Exception ex) when (ex is TimeoutRejectedException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {
+            InvalidateCache();
             return new AppLaunchResult(true, false, "Timed out waiting for VoidShell. The app may still start.");
         }
         catch (Exception ex) when (IsTransient(ex, cancellationToken))
         {
+            InvalidateCache();
             return new AppLaunchResult(false, false, ex.Message);
         }
     }

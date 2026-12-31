@@ -17,6 +17,16 @@ public sealed record Installation(VariantProfile? Profile, StorageRoot? StateRoo
     public SemanticVersion? AppVersion { get; init; }
 }
 
+/// <summary>The installation plus the chosen state-root listing, so a caller can reuse that listing.</summary>
+/// <param name="Installation">The detected app and state root.</param>
+/// <param name="StateRootListing">
+/// Entries of <see cref="Installation.StateRoot"/> when that folder was listed. Null when there is no state root,
+/// or when the chosen folder could not be listed.
+/// </param>
+internal sealed record InstallationDiscovery(
+    Installation Installation,
+    IReadOnlyList<RemoteEntry>? StateRootListing);
+
 /// <summary>
 /// Works out which app is installed and where its state lives, using FTP only, since llama-server
 /// does not listen before a model is loaded.
@@ -25,6 +35,13 @@ public static class InstallationDetector
 {
     /// <exception cref="ConsoleUnreachableException">The console's FTP service is down.</exception>
     public static async Task<Installation> DetectAsync(
+        IPS5FileSystem fs,
+        PS5Variant configured,
+        CancellationToken cancellationToken) =>
+        (await DetectWithListingAsync(fs, configured, cancellationToken)).Installation;
+
+    /// <exception cref="ConsoleUnreachableException">The console's FTP service is down.</exception>
+    internal static async Task<InstallationDiscovery> DetectWithListingAsync(
         IPS5FileSystem fs,
         PS5Variant configured,
         CancellationToken cancellationToken)
@@ -38,12 +55,12 @@ public static class InstallationDetector
             switch (installed.Count)
             {
                 case 0:
-                    return new Installation(null, null, "Neither PS5LM nor PS5LM Plus is installed under /data/homebrew.");
+                    return Missing(new Installation(null, null, "Neither PS5LM nor PS5LM Plus is installed under /data/homebrew."));
                 case > 1:
-                    return new Installation(
+                    return Missing(new Installation(
                         null,
                         null,
-                        "PS5LM and PS5LM Plus are both installed; set PS5:Consoles:{id}:Variant to choose which one to manage.");
+                        "PS5LM and PS5LM Plus are both installed; set PS5:Consoles:{id}:Variant to choose which one to manage."));
                 default:
                     profile = installed[0];
                     break;
@@ -51,15 +68,18 @@ public static class InstallationDetector
         }
         else if (!HasDirectory(homebrew, profile.TitleId))
         {
-            return new Installation(null, null, $"{profile.DisplayName} is configured (PS5:Consoles:{{id}}:Variant) but is not installed at {profile.InstallPath}.");
+            return Missing(new Installation(null, null, $"{profile.DisplayName} is configured (PS5:Consoles:{{id}}:Variant) but is not installed at {profile.InstallPath}."));
         }
 
         var version = await ReadAppVersionAsync(fs, profile, cancellationToken);
-        var root = await FindStateRootAsync(fs, profile, version, cancellationToken);
-        return root is null
+        var (root, listing) = await FindStateRootAsync(fs, profile, version, cancellationToken);
+        var installation = root is null
             ? new Installation(profile, null, $"{profile.DisplayName} has not created its state folder yet; start the app once.") { AppVersion = version }
             : new Installation(profile, root, null) { AppVersion = version };
+        return new InstallationDiscovery(installation, listing);
     }
+
+    private static InstallationDiscovery Missing(Installation installation) => new(installation, null);
 
     private static async Task<SemanticVersion?> ReadAppVersionAsync(
         IPS5FileSystem fs,
@@ -70,7 +90,7 @@ public static class InstallationDetector
         return AppVersion.TryParseParam(param, out var version) ? version : null;
     }
 
-    private static async Task<StorageRoot?> FindStateRootAsync(
+    private static async Task<(StorageRoot? Root, IReadOnlyList<RemoteEntry>? Entries)> FindStateRootAsync(
         IPS5FileSystem fs,
         VariantProfile profile,
         SemanticVersion? installed,
@@ -96,19 +116,19 @@ public static class InstallationDetector
                 {
                     if (entries is not null)
                     {
-                        return root;
+                        return (root, entries);
                     }
 
                     // A folder ftpsrv will not list can still be the state root when its parent shows it.
                     if (await fs.DirectoryExistsAsync(root.FtpPath, cancellationToken))
                     {
-                        return root;
+                        return (root, entries);
                     }
                 }
 
-                return null;
+                return (null, null);
             case 1:
-                return withState[0].Root;
+                return (withState[0].Root, withState[0].Entries);
             default:
                 // Stale files can sit in /data/PS5LM after the app moved. The newer app.log is the live one;
                 // missing or equal times keep the earlier root, which is /data/PS5LM.
@@ -125,7 +145,8 @@ public static class InstallationDetector
     private static bool HasState(IReadOnlyList<RemoteEntry>? entries) =>
         entries?.Any(entry => !entry.IsDirectory && entry.Name is VariantProfile.SettingsFile or "app.log") == true;
 
-    private static StorageRoot Freshest(IReadOnlyList<(StorageRoot Root, IReadOnlyList<RemoteEntry>? Entries)> candidates)
+    private static (StorageRoot Root, IReadOnlyList<RemoteEntry>? Entries) Freshest(
+        IReadOnlyList<(StorageRoot Root, IReadOnlyList<RemoteEntry>? Entries)> candidates)
     {
         var best = candidates[0];
         var bestTime = LogModified(best.Entries);
@@ -139,7 +160,7 @@ public static class InstallationDetector
             }
         }
 
-        return best.Root;
+        return best;
     }
 
     private static DateTimeOffset? LogModified(IReadOnlyList<RemoteEntry>? entries) =>

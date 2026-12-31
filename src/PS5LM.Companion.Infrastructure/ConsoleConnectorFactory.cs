@@ -55,7 +55,11 @@ public sealed class ConsoleConnectorFactory(IHttpClientFactory httpClients, ILog
         if (options.VoidShellPort > 0)
         {
             var address = new UriBuilder(Uri.UriSchemeHttp, options.Host, options.VoidShellPort).Uri;
-            voidShell = new VoidShellClient(Client(VoidShellHttpClient, address, freshHttp), Client(VoidShellLaunchClient, address, freshHttp));
+            voidShell = new VoidShellClient(
+                Client(VoidShellHttpClient, address, freshHttp),
+                Client(VoidShellLaunchClient, address, freshHttp),
+                time,
+                freshHttp ? 0 : options.DiscoveryCacheSeconds);
             appControl.Add(voidShell);
         }
 

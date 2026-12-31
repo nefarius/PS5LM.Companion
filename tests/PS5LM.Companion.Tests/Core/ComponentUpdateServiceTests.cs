@@ -194,6 +194,29 @@ public sealed class ComponentUpdateServiceTests
         TimeProvider.System);
 
     [Fact]
+    public async Task A_transient_null_live_version_does_not_request_an_early_hash_check()
+    {
+        using var harness = await PreparedAsync();
+        var store = new CompanionStatusStore();
+        store.Publish(CompanionStatus.Initial with { UpdatedAt = DateTimeOffset.UtcNow });
+        var service = Service(harness, store);
+        await service.CheckAsync(CancellationToken.None);
+        service.ClearDue();
+
+        service.NoteLive([], "0.6.6", "1.4.2");
+        Assert.False(service.IsDue);
+
+        service.NoteLive([], null, null);
+        Assert.False(service.IsDue);
+
+        service.NoteLive([], "0.6.6", "1.4.2");
+        Assert.False(service.IsDue);
+
+        service.NoteLive([], "0.6.7", "1.4.3");
+        Assert.True(service.IsDue);
+    }
+
+    [Fact]
     public async Task Concurrent_store_updates_are_not_lost()
     {
         var store = new CompanionStatusStore();

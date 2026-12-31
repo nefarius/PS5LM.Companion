@@ -19,7 +19,7 @@ stored in `data/consoles.json` and apply without a restart. A stored console who
 | `PS5:Consoles:{id}:Variant` | auto | `PS5LM` or `PS5LMPlus`; required when both apps are installed |
 | `PS5:Consoles:{id}:PollIntervalSeconds` | 3 | Status refresh interval in seconds. HTTP probes keep their connections between refreshes |
 | `PS5:DnsCacheSeconds` | 300 | How long a console host lookup is reused, in seconds. `0` resolves on every connection. Lookups ask for IPv4 first and try IPv6 only when the name has no IPv4 address. A saved edit retires cached answers and HTTP pools only for hosts no other console uses. Shared names follow normal expiry. Connection tests use fresh lookups without changing live answers. Web setup and update jobs keep their own answers for the duration of the job. |
-| `PS5:Consoles:{id}:DiscoveryCacheSeconds` / `LoadGraceSeconds` | 30 / 600 | How long an app installation lookup is reused; how long the status stays "loading" after a load request while port 8081 is closed |
+| `PS5:Consoles:{id}:DiscoveryCacheSeconds` / `LoadGraceSeconds` | 30 / 600 | How long an app installation lookup, the VoidShell title library, and the elfldr listening probe are reused (`0` disables those caches); how long the status stays "loading" after a load request while port 8081 is closed |
 | `PS5:Consoles:{id}:UpdateCheckIntervalMinutes` | 360 | Background hash check for pinned payloads; `0` disables scheduled checks (the status page can still run one) |
 | `Companion:AccessToken` | none | Shared secret for the dashboard and `/api` (bearer token or login cookie) |
 | `Companion:AllowAnonymous` | false | Allow a network listener without a token (trusted networks only). A blank `Companion:AccessToken` is rejected at startup, never read as anonymous |
