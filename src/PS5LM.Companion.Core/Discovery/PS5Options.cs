@@ -58,7 +58,10 @@ public sealed class PS5Options
     [Range(1, 300)]
     public int PollIntervalSeconds { get; set; } = 3;
 
-    /// <summary>How long an installation lookup is reused, in seconds.</summary>
+    /// <summary>
+    /// How long an installation lookup, the VoidShell title library, and the elfldr listening probe are reused,
+    /// in seconds. 0 disables those caches.
+    /// </summary>
     [Range(0, 3600)]
     public int DiscoveryCacheSeconds { get; set; } = 30;
 

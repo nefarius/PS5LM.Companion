@@ -191,14 +191,35 @@ public sealed class AppControlClientTests
     public async Task A_version_body_with_only_semver_is_still_VoidShell()
     {
         var client = new VoidShellClient(Client(
-            r => r.RequestUri!.AbsolutePath == "/api/stats" ? Json("""{"state":"GAME","running_app":"PPSA99575","semver":"1.2.0"}""") : VoidShell(r),
-            out _));
+            r => r.RequestUri!.AbsolutePath switch
+            {
+                "/api/stats" => Json("""{"state":"GAME","running_app":"PPSA99575"}"""),
+                "/api/version" => Json("""{"semver":"1.2.0"}"""),
+                _ => VoidShell(r),
+            },
+            out var handler));
 
         var snapshot = await client.ProbeAsync(CancellationToken.None);
 
         Assert.True(snapshot.Available);
         Assert.Null(snapshot.Version);
         Assert.Equal("1.2.0", snapshot.SemVer);
+        Assert.Contains("/api/version", handler.Requests.Select(request => request.RequestUri!.AbsolutePath));
+    }
+
+    [Fact]
+    public async Task A_stats_body_with_only_semver_is_still_VoidShell()
+    {
+        var client = new VoidShellClient(Client(
+            r => r.RequestUri!.AbsolutePath == "/api/stats" ? Json("""{"state":"GAME","running_app":"PPSA99575","semver":"1.2.0"}""") : VoidShell(r),
+            out var handler));
+
+        var snapshot = await client.ProbeAsync(CancellationToken.None);
+
+        Assert.True(snapshot.Available);
+        Assert.Null(snapshot.Version);
+        Assert.Equal("1.2.0", snapshot.SemVer);
+        Assert.DoesNotContain("/api/version", handler.Requests.Select(request => request.RequestUri!.AbsolutePath));
     }
 
     [Fact]

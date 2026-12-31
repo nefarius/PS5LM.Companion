@@ -71,6 +71,7 @@ internal sealed class FakeElfldrProbe : IElfldrProbe
 
     public Task<bool> IsListeningAsync(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         Calls++;
         return Task.FromResult(Listening);
     }

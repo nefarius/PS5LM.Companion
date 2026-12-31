@@ -32,6 +32,7 @@ public sealed class CompanionStatusService(
     private FtpView? _lastFtp;
     private bool? _elfldrListening;
     private long _elfldrAtTicks;
+    private int _cacheGeneration;
 
     /// <summary>
     /// FTP is the slowest source, and ftpsrv crawls while the app loads a model. The status is published with the
@@ -45,6 +46,7 @@ public sealed class CompanionStatusService(
     /// <summary>Forgets the cached installation, e.g. after the user changed the console settings.</summary>
     public void InvalidateInstallation()
     {
+        Interlocked.Increment(ref _cacheGeneration);
         Volatile.Write(ref _installationAtTicks, 0);
         Volatile.Write(ref _elfldrAtTicks, 0);
         if (appControl is not { Count: > 0 })
@@ -305,18 +307,19 @@ public sealed class CompanionStatusService(
 
     private async Task<FtpView> ReadFtpAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
+        var generation = Volatile.Read(ref _cacheGeneration);
         try
         {
             IReadOnlyList<RemoteEntry>? discoveredListing = null;
             var reusedListing = false;
             var cachedAt = Volatile.Read(ref _installationAtTicks);
-            if (_installation is null || cachedAt == 0 || now.UtcTicks - cachedAt >= TimeSpan.FromSeconds(options.DiscoveryCacheSeconds).Ticks)
+            if (_installation is null || !CacheFresh(now, cachedAt, options.DiscoveryCacheSeconds))
             {
                 var found = await InstallationDetector.DetectWithListingAsync(fileSystem, options.Variant, cancellationToken);
                 _installation = found.Installation;
                 discoveredListing = found.StateRootListing;
-                reusedListing = found.HasStateRootListing;
-                Volatile.Write(ref _installationAtTicks, Math.Max(1, now.UtcTicks));
+                reusedListing = found.Installation.StateRoot is not null;
+                StampCache(ref _installationAtTicks, now, generation);
             }
 
             var root = _installation.StateRoot;
@@ -336,26 +339,46 @@ public sealed class CompanionStatusService(
         }
         catch (ConsoleUnreachableException ex)
         {
-            // Keep the last successful installation. A single timeout must not force the next tick through
-            // a full rediscovery while the console is still hiccuping.
+            // Keep the last successful installation. Stamp the failed attempt so an expired cache does not
+            // rerun full discovery on every poll while the console is still unreachable.
+            if (_installation is not null)
+            {
+                StampCache(ref _installationAtTicks, now, generation);
+            }
+
             return new FtpView(false, null, false, false, ex.Message);
         }
     }
 
     private async Task<bool> ReadElfldrAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var cache = TimeSpan.FromSeconds(options.DiscoveryCacheSeconds);
+        var generation = Volatile.Read(ref _cacheGeneration);
         var cachedAt = Volatile.Read(ref _elfldrAtTicks);
-        if (_elfldrListening is { } cached && cachedAt != 0 && cache > TimeSpan.Zero
-            && now.UtcTicks - cachedAt < cache.Ticks)
+        if (_elfldrListening is { } cached && CacheFresh(now, cachedAt, options.DiscoveryCacheSeconds))
         {
             return cached;
         }
 
         var listening = await elfldr.IsListeningAsync(cancellationToken);
         _elfldrListening = listening;
-        Volatile.Write(ref _elfldrAtTicks, Math.Max(1, now.UtcTicks));
+        StampCache(ref _elfldrAtTicks, now, generation);
         return listening;
+    }
+
+    private static bool CacheFresh(DateTimeOffset now, long cachedAt, int cacheSeconds) =>
+        cachedAt != 0 && cacheSeconds > 0 && now.UtcTicks >= cachedAt
+        && now.UtcTicks - cachedAt < TimeSpan.FromSeconds(cacheSeconds).Ticks;
+
+    private void StampCache(ref long cachedAt, DateTimeOffset now, int generation)
+    {
+        if (Volatile.Read(ref _cacheGeneration) == generation)
+        {
+            Volatile.Write(ref cachedAt, Math.Max(1, now.UtcTicks));
+        }
+        else
+        {
+            Volatile.Write(ref cachedAt, 0);
+        }
     }
 
     private sealed record FtpView(bool Reachable, Installation? Installation, bool CommandPending, bool SettingsPresent, string? Failure, bool Stale = false);

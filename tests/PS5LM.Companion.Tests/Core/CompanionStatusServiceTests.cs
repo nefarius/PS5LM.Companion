@@ -508,6 +508,25 @@ public sealed class CompanionStatusServiceTests
     }
 
     [Fact]
+    public async Task A_failed_rediscovery_does_not_repeat_full_discovery_on_the_next_poll()
+    {
+        var fs = ConsoleFixtures.PS5LMInstalled();
+        var service = Create(fs);
+        await service.RefreshAsync(CancellationToken.None);
+
+        _time.Advance(TimeSpan.FromSeconds(_options.DiscoveryCacheSeconds));
+        fs.Unreachable = true;
+        await service.RefreshAsync(CancellationToken.None);
+        var homebrew = fs.ListedPaths.Count(path => path == "/data/homebrew");
+
+        _time.Advance(TimeSpan.FromSeconds(1));
+        await service.RefreshAsync(CancellationToken.None);
+
+        Assert.Equal(homebrew, fs.ListedPaths.Count(path => path == "/data/homebrew"));
+        Assert.NotNull(service.LastInstallation);
+    }
+
+    [Fact]
     public async Task A_refresh_lists_the_state_folder_once_for_commands_and_settings()
     {
         var fs = ConsoleFixtures.PS5LMInstalled(contentVersion: "01.009.001");

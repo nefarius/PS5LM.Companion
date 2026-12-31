@@ -26,15 +26,19 @@ public sealed class VoidShellClient(
     public static readonly TimeSpan LaunchHttpTimeout = TimeSpan.FromSeconds(15);
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
-    private IReadOnlyList<string>? _library;
-    private long _libraryAtTicks;
+    private readonly Lock _libraryGate = new();
+    private LibraryCache? _library;
+    private int _libraryGeneration;
 
     public AppProviderKind Kind => AppProviderKind.VoidShell;
 
     public void InvalidateCache()
     {
-        _library = null;
-        Volatile.Write(ref _libraryAtTicks, 0);
+        lock (_libraryGate)
+        {
+            _libraryGeneration++;
+            _library = null;
+        }
     }
 
     public async Task<AppProviderSnapshot> ProbeAsync(CancellationToken cancellationToken)
@@ -109,11 +113,18 @@ public sealed class VoidShellClient(
     private async Task<IReadOnlyList<string>?> ReadLibraryAsync(CancellationToken cancellationToken)
     {
         var cache = TimeSpan.FromSeconds(libraryCacheSeconds);
-        var cachedAt = Volatile.Read(ref _libraryAtTicks);
-        if (_library is { } cached && cachedAt != 0 && cache > TimeSpan.Zero
-            && _time.GetUtcNow().UtcTicks - cachedAt < cache.Ticks)
+        int generation;
+        lock (_libraryGate)
         {
-            return cached;
+            generation = _libraryGeneration;
+            if (_library is { } cached && cache > TimeSpan.Zero && cached.Generation == generation)
+            {
+                var age = _time.GetElapsedTime(cached.FetchedAt);
+                if (age >= TimeSpan.Zero && age < cache)
+                {
+                    return cached.Titles;
+                }
+            }
         }
 
         using var library = await GetJsonAsync("api/library", cancellationToken);
@@ -141,12 +152,19 @@ public sealed class VoidShellClient(
 
         if (cache > TimeSpan.Zero)
         {
-            _library = installed;
-            Volatile.Write(ref _libraryAtTicks, Math.Max(1, _time.GetUtcNow().UtcTicks));
+            lock (_libraryGate)
+            {
+                if (_libraryGeneration == generation)
+                {
+                    _library = new LibraryCache(installed, _time.GetTimestamp(), generation);
+                }
+            }
         }
 
         return installed;
     }
+
+    private sealed record LibraryCache(IReadOnlyList<string> Titles, long FetchedAt, int Generation);
 
     public async Task<AppLaunchResult> LaunchAsync(string titleId, CancellationToken cancellationToken)
     {
@@ -180,6 +198,7 @@ public sealed class VoidShellClient(
         }
         catch (Exception ex) when (IsTransient(ex, cancellationToken))
         {
+            InvalidateCache();
             return new AppLaunchResult(false, false, ex.Message);
         }
     }

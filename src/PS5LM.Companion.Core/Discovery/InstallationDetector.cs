@@ -19,15 +19,13 @@ public sealed record Installation(VariantProfile? Profile, StorageRoot? StateRoo
 
 /// <summary>The installation plus the chosen state-root listing, so a caller can reuse that listing.</summary>
 /// <param name="Installation">The detected app and state root.</param>
-/// <param name="StateRootListing">Entries of <see cref="Installation.StateRoot"/> when that folder was listed.</param>
-/// <param name="HasStateRootListing">
-/// True when discovery already listed the chosen state root. The listing may still be null when the folder
-/// could not be listed.
+/// <param name="StateRootListing">
+/// Entries of <see cref="Installation.StateRoot"/> when that folder was listed. Null when there is no state root,
+/// or when the chosen folder could not be listed.
 /// </param>
 internal sealed record InstallationDiscovery(
     Installation Installation,
-    IReadOnlyList<RemoteEntry>? StateRootListing,
-    bool HasStateRootListing);
+    IReadOnlyList<RemoteEntry>? StateRootListing);
 
 /// <summary>
 /// Works out which app is installed and where its state lives, using FTP only, since llama-server
@@ -74,14 +72,14 @@ public static class InstallationDetector
         }
 
         var version = await ReadAppVersionAsync(fs, profile, cancellationToken);
-        var (root, listing, listed) = await FindStateRootAsync(fs, profile, version, cancellationToken);
+        var (root, listing) = await FindStateRootAsync(fs, profile, version, cancellationToken);
         var installation = root is null
             ? new Installation(profile, null, $"{profile.DisplayName} has not created its state folder yet; start the app once.") { AppVersion = version }
             : new Installation(profile, root, null) { AppVersion = version };
-        return new InstallationDiscovery(installation, listing, listed);
+        return new InstallationDiscovery(installation, listing);
     }
 
-    private static InstallationDiscovery Missing(Installation installation) => new(installation, null, false);
+    private static InstallationDiscovery Missing(Installation installation) => new(installation, null);
 
     private static async Task<SemanticVersion?> ReadAppVersionAsync(
         IPS5FileSystem fs,
@@ -92,7 +90,7 @@ public static class InstallationDetector
         return AppVersion.TryParseParam(param, out var version) ? version : null;
     }
 
-    private static async Task<(StorageRoot? Root, IReadOnlyList<RemoteEntry>? Entries, bool Listed)> FindStateRootAsync(
+    private static async Task<(StorageRoot? Root, IReadOnlyList<RemoteEntry>? Entries)> FindStateRootAsync(
         IPS5FileSystem fs,
         VariantProfile profile,
         SemanticVersion? installed,
@@ -118,24 +116,23 @@ public static class InstallationDetector
                 {
                     if (entries is not null)
                     {
-                        return (root, entries, true);
+                        return (root, entries);
                     }
 
                     // A folder ftpsrv will not list can still be the state root when its parent shows it.
                     if (await fs.DirectoryExistsAsync(root.FtpPath, cancellationToken))
                     {
-                        return (root, entries, true);
+                        return (root, entries);
                     }
                 }
 
-                return (null, null, false);
+                return (null, null);
             case 1:
-                return (withState[0].Root, withState[0].Entries, true);
+                return (withState[0].Root, withState[0].Entries);
             default:
                 // Stale files can sit in /data/PS5LM after the app moved. The newer app.log is the live one;
                 // missing or equal times keep the earlier root, which is /data/PS5LM.
-                var freshest = Freshest(withState);
-                return (freshest.Root, freshest.Entries, true);
+                return Freshest(withState);
         }
     }
 

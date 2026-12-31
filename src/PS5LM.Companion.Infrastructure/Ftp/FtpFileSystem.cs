@@ -627,12 +627,21 @@ public sealed class FtpFileSystem(PS5Options options, ILogger<FtpFileSystem> log
                 await client.Disconnect(quit.Token);
             }
         }
-        catch (Exception ex) when (ex is FtpException or SocketException or TimeoutException or IOException
-                                       or OperationCanceledException or ObjectDisposedException or InvalidOperationException)
+        catch (Exception)
         {
+            // QUIT is best-effort. Disposal still has to run, and a close error must not mask the operation.
         }
-
-        await client.DisposeAsync();
+        finally
+        {
+            try
+            {
+                await client.DisposeAsync();
+            }
+            catch (Exception)
+            {
+                // The caller already finished the FTP operation.
+            }
+        }
     }
 
     private async Task<IReadOnlyList<string>> ConnectTargetsAsync(CancellationToken cancellationToken)
