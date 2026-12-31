@@ -23,7 +23,7 @@ public sealed class SetupBuildersTests
         Assert.Equal(25000, manifest.Payloads.Single(p => p.Id == "onionhen").DelayAfterMs);
         Assert.Equal("0.6.6", manifest.PayloadManager.Version);
         Assert.Equal("pldmgr_v0.6.6.elf", manifest.PayloadManager.FileName);
-        Assert.Equal("v1.0.0-beta10", manifest.Payloads.Single(p => p.Id == "onionhen").Version);
+        Assert.Equal("v1.1.0", manifest.Payloads.Single(p => p.Id == "onionhen").Version);
         Assert.Equal("v1.18", manifest.Payloads.Single(p => p.Id == "ps5-web-file-manager").Version);
         Assert.Equal(5000, manifest.Payloads.Single(p => p.Id == "shadowmountplus").DelayAfterMs);
         Assert.Equal(

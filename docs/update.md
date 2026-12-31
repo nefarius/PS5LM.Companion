@@ -68,10 +68,11 @@ Exit codes: 0 current or updated, 1 bad arguments, 2 something failed, 3 `--chec
 
 ## Payload pin changes
 
-- **OnionHEN v1.0.0-beta10:** Companion retains the beta9 SHA-256 as a known digest for builds that require external
-  kstuff, so a console still on beta9 keeps kstuff-lite in autoload. The new [120 Hz allowlist](setup.md#onionhen-beta10-settings)
-  is not managed by Companion; a missing or empty list leaves titles at native output even when forced output is enabled.
-  Upstream still lists [onionHEN#192](https://github.com/aydencharles/onionHEN/issues/192) as a known Rest Mode issue.
+- **OnionHEN v1.1.0:** Companion retains the beta9 and beta10 SHA-256 digests as known builds that require external
+  kstuff, so consoles still storing beta9 or beta10 keep kstuff-lite in autoload. Existing settings, cheats, patches and
+  the [120 Hz allowlist](setup.md#onionhen-v110-settings) carry over from beta10 (the allowlist remains unmanaged
+  by Companion). Upstream adds Toolbox support up to fw 14.42 and still lists
+  [onionHEN#192](https://github.com/aydencharles/onionHEN/issues/192) as a known Rest Mode issue.
 - **ShadowMountPlus 1.7beta13b** (tag `1.17beta13b`): The [execute-bit repair during scans](setup.md#shadowmountplus-configuration)
   applies to supported writable local sources. Companion still tries `CHMOD` after uploading app executables and
   still gates handoff on VoidShell confirming that no title is running.
@@ -114,7 +115,7 @@ that are not pinned payloads are kept. The check flags only the pinned entries:
 Payload Manager older than 0.6.0 does not store `AUTOLOAD_DELAY` (`get_config` arrived in 0.6.0). Those consoles are not flagged
 and the list is not written. An OnionHEN slot that names a build older than 0.9.0 (`repo/onionhen@v0.0.13`) does not read
 `[kstuff] autoload`, so that switch is not flagged or written on those builds. A pin uploaded in this run or a stored ELF
-matching the pin follows the manifest version. Known prior v1 digests, including beta9, still identify builds requiring
+matching the pin follows the manifest version. Known prior v1 digests, including beta9 and beta10, still identify builds requiring
 external kstuff. Both digest matches override a stale slot revision. A readable `local/onionhen` ELF with an unknown
 digest has no revision to fall back to and is treated as v0.9.x.
 A stored OnionHEN ELF that cannot be read or verified over FTP is unverified, regardless of its inventory slot revision. `[kstuff] autoload` is not compared or rewritten, and `--settings` does not enable autoload or change its list or countdown. Setup and update refuse to load OnionHEN while kstuff is running until the ELF can be verified or replaced, so a transient FTP read failure does not risk loading a second bundled kstuff. When no kstuff is running, `config.ini` is still missing, the companion pin is still v0.9.x, and the inventory slot also names v0.9.x, setup or update may still send OnionHEN so that build can create the file; boot settings stay untouched until the ELF can be read. Companion-initiated launch still refuses OnionHEN while kstuff is running until the ELF can be verified or replaced. Check warns when kstuff-lite and OnionHEN are both enabled in autoload while the ELF stays unverified.

@@ -529,6 +529,8 @@ public sealed class BootSettingsTests
     [InlineData("7a3dcbaef129e78a1bac3a5b7044ba8ff1fcb03a1e762a00ef32ab5a638e993b", "repo/onionhen@v0.9.0")] // v1.0.0-beta7
     [InlineData("f2d4877d42f0a8ecb5595772eea76ecc415da4a71084e89151d745adf32c5515", "local/onionhen")] // v1.0.0-beta9
     [InlineData("f2d4877d42f0a8ecb5595772eea76ecc415da4a71084e89151d745adf32c5515", "repo/onionhen@v0.9.0")] // v1.0.0-beta9
+    [InlineData("5da49a32c9b555e075834224e10ef788bf6b8fb0978ddb7dac501795b2b0f44b", "local/onionhen")] // v1.0.0-beta10
+    [InlineData("5da49a32c9b555e075834224e10ef788bf6b8fb0978ddb7dac501795b2b0f44b", "repo/onionhen@v0.9.0")] // v1.0.0-beta10
     public void A_prior_v1_pin_sha_stays_external_when_the_manifest_moves(string priorPin, string slot)
     {
         var manifest = SetupManifest.LoadEmbedded();

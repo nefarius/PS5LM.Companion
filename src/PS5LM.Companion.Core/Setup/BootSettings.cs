@@ -33,6 +33,7 @@ public static class BootSettings
         "1b9d2714729440f52a9e637f626027fa3ccfc8f3ebd56c723095ad4d6b31b922", // v1.0.0-beta2
         "7a3dcbaef129e78a1bac3a5b7044ba8ff1fcb03a1e762a00ef32ab5a638e993b", // v1.0.0-beta7
         "f2d4877d42f0a8ecb5595772eea76ecc415da4a71084e89151d745adf32c5515", // v1.0.0-beta9
+        "5da49a32c9b555e075834224e10ef788bf6b8fb0978ddb7dac501795b2b0f44b", // v1.0.0-beta10
     ];
 
     /// <summary>Payload Manager 0.6.0 is the first release whose <c>get_config</c> reports <c>AUTOLOAD_DELAY</c>.</summary>
